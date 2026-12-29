@@ -289,7 +289,7 @@ init:
 source:
   proto: [contract/proto]
   contract: { path: contract, version: 1.2.0 } # the contract this service takes, at this version
-blueprint: gen/station.blueprint.json
+blueprint: generated/station.blueprint.json
 outputs:
   - language: typescript
     out: generated
@@ -355,7 +355,7 @@ clean: true
 ### What init writes
 
 Init plans its files from the choices and the contract's blueprint, generates, then moves every file
-into place, all or nothing. The blueprint goes under `gen/`, and beadc's code under `generated/`,
+into place, all or nothing. The blueprint goes under `generated/`, and beadc's code there too,
 `src/generated/` in Rust.
 
 | File                                | TypeScript                                                                                                                            | C#                                                                                                                                                                         | Rust                                                                                       |

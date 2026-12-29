@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -35,12 +34,28 @@ public sealed partial class ReadmeTests
     [InlineData(DotnetReadme)]
     [InlineData("builder/README.md")]
     [InlineData("examples/hello/README.md")]
-    public void The_CSharp_examples_in_a_README_compile(string readme)
+    [InlineData(Cookbook)]
+    [InlineData(GettingStarted)]
+    public void The_CSharp_examples_in_the_document_compile(string readme)
     {
-        var errors = new List<string>();
-        var lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Readmes", readme));
+        var path = Path.Combine(AppContext.BaseDirectory, "Readmes", readme);
+        var blocks = ReadBlocks(path, readme);
         var references = References(readme);
-        var blocks = 0;
+        Assert.NotEmpty(blocks);
+        var errors = readme is Cookbook or GettingStarted
+            ? CompileGuide(readme, blocks, references)
+            : blocks.SelectMany(block =>
+            {
+                return Compile(readme, block, references);
+            });
+        var failures = errors.ToArray();
+        Assert.True(failures.Length == 0, string.Join('\n', failures));
+    }
+
+    private static List<Block> ReadBlocks(string path, string document)
+    {
+        var lines = File.ReadAllLines(path);
+        var blocks = new List<Block>();
 
         for (var index = 0; index < lines.Length; index++)
         {
@@ -58,14 +73,12 @@ public sealed partial class ReadmeTests
                 continue;
             }
 
-            Assert.True(index < lines.Length, $"{readme}:{start}: the C# fence is unclosed");
+            Assert.True(index < lines.Length, $"{document}:{start}: the C# fence is unclosed");
             var block = string.Join('\n', lines[start..index]);
-            errors.AddRange(Compile(readme, new Block(start + 1, block), references));
-            blocks++;
+            blocks.Add(new Block(start + 1, block));
         }
 
-        Assert.True(blocks > 0, $"{readme} has no C# blocks");
-        Assert.True(errors.Count == 0, string.Join('\n', errors));
+        return blocks;
     }
 
     private static int ClosingFence(string[] lines, int start, string fence)
@@ -90,10 +103,16 @@ public sealed partial class ReadmeTests
         var trusted = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")
             ?? throw new InvalidOperationException("The runtime reports no assembly paths.");
         var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
+        var aspNet = readme is Cookbook or GettingStarted
+            ? Path.GetDirectoryName(typeof(Microsoft.AspNetCore.Builder.WebApplication).Assembly.Location)
+            : null;
         MetadataReference[] references = trusted.Split(Path.PathSeparator)
             .Where(path =>
             {
-                return Path.GetDirectoryName(path) == runtime || Libraries.Contains(Path.GetFileNameWithoutExtension(path));
+                var directory = Path.GetDirectoryName(path);
+                var name = Path.GetFileNameWithoutExtension(path);
+                return directory == runtime || Libraries.Contains(name)
+                    || (aspNet is not null && (directory == aspNet || name is "xunit.v3.assert" or "xunit.v3.core"));
             })
             .Select(path =>
             {
@@ -141,17 +160,7 @@ public sealed partial class ReadmeTests
             [Parse(ConsumerTests.ImplicitUsings), Parse(header), Parse(AppTypes(block.Code)), example],
             references, options);
 
-        return app.GetDiagnostics(TestContext.Current.CancellationToken)
-            .Where(diagnostic =>
-            {
-                return diagnostic.Severity == DiagnosticSeverity.Error;
-            })
-            .Select(diagnostic =>
-            {
-                var span = diagnostic.Location.GetMappedLineSpan();
-                var where = span.Path == readme ? span.StartLinePosition.Line + 1 : block.Line;
-                return $"{readme}:{where}: {diagnostic.Id}: {diagnostic.GetMessage(CultureInfo.InvariantCulture)}";
-            });
+        return Diagnostics(app, readme, block.Line);
     }
 
     private static string ContextFor(string code)

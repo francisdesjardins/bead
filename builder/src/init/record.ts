@@ -58,6 +58,9 @@ export interface IRecord {
 
 // constants
 
+/** The folder init has beadc write in, the contract's blueprint among it. */
+export const GENERATED = 'generated';
+
 /** The release a contract init gives its contract, which its owner moves at each release. */
 export const FIRST_CONTRACT_VERSION = '0.1.0';
 
@@ -180,7 +183,7 @@ export const recordText = (record: IRecord): string => {
       : [
           `  contract: { path: ${record.sourceContract.path}, version: ${record.sourceContract.version} } # the contract this service takes, at this version`,
         ]),
-    `blueprint: gen/${record.name}.blueprint.json`,
+    `blueprint: ${GENERATED}/${record.name}.blueprint.json`,
     ...(record.output === undefined ? [] : ['outputs:', ...outputOf(record.output)]),
     "# the output folders are beadc's own: generate takes out what it no longer writes there",
     'clean: true',

@@ -4902,7 +4902,13 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         var adapter = AdapterOf((options) =>
         {
-            return options with { Delivery = BrokerDelivery.AtMostOnce };
+            // The scripted broker reads no packets during the pause. Keep the MQTT heartbeat on
+            // the test clock while the actual TCP writes and the test's patience use real time.
+            return options with
+            {
+                Delivery = BrokerDelivery.AtMostOnce,
+                Platform = new SteppingClock(DateTimeOffset.UnixEpoch),
+            };
         });
         await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
@@ -4913,12 +4919,18 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             return adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = payload });
         }).ToArray();
 
-        // the socket's write completion needs real I/O while its broker reads nothing
-        await Task.Delay(300, Cancelled);
-        Assert.True(publishing.Count((sent) => { return sent.IsCompleted; }) < 64);
-        Assert.False(publishing[^1].IsCompleted);
-        Assert.True(adapter.IsLinked);
-        link.Resume();
+        try
+        {
+            // the socket's write completion needs real I/O while its broker reads nothing
+            await Task.Delay(300, Cancelled);
+            Assert.True(publishing.Count((sent) => { return sent.IsCompleted; }) < 64);
+            Assert.False(publishing[^1].IsCompleted);
+            Assert.True(adapter.IsLinked);
+        }
+        finally
+        {
+            link.Resume();
+        }
         foreach (var sent in publishing)
         {
             Assert.Equal(BrokerPublished.Taken, await sent.WaitAsync(Patience, Cancelled));

@@ -303,8 +303,15 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
   );
   // * the list each side's class is built over: `All` where it holds the service whole, an internal
   // one beside it otherwise
-  const servedOf = servedSide?.whole === false ? 'Served' : 'All';
-  const calledOf = calledSide?.whole === false ? 'Called' : 'All';
+  const selectionMemberOf = (preferred: string): string => {
+    return service.procedures.some((procedure) => {
+      return upperFirst(procedure.procedureName) === preferred;
+    })
+      ? preferred + '_'
+      : preferred;
+  };
+  const servedOf = servedSide?.whole === false ? selectionMemberOf('Served') : 'All';
+  const calledOf = calledSide?.whole === false ? selectionMemberOf('Called') : 'All';
   const hooks = servedSide?.hooks ?? [];
   const hookNames = hooks
     .map((hook) => {

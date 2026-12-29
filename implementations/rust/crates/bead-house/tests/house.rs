@@ -115,8 +115,8 @@ fn crates() -> Vec<PathBuf> {
 }
 
 // every source the side builds: each crate's src, tests and benches, the fuzz targets, and the Rust
-// outputs beadc's goldens hold, which bead-goldens mounts. bead-readme mounts the generated Hello
-// service from examples/hello.
+// outputs beadc's goldens hold, which bead-goldens mounts. bead-readme mounts what beadc
+// writes for examples/hello and for the guides' office, in docs/guides/contracts.
 fn sources() -> Vec<PathBuf> {
     let mut found = Vec::new();
 

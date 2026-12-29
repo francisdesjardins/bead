@@ -27,8 +27,11 @@ import type { IWiringModel } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
 import {
   csharpClientMemberOf,
+  csharpHidingOf,
   csharpIdentifierOf,
   C_SHARP_WIRING_PREFIX,
+  localsOf,
+  lowerFirst,
   upperFirst,
 } from '../names.ts';
 import { DEPRECATION_ID } from '../target.ts';
@@ -81,7 +84,11 @@ const DISPATCH = 'global::System.Runtime.ExceptionServices.ExceptionDispatchInfo
 const SHAPE = (options: string): string => {
   return `global::System.Func<${options}, ${options}>`;
 };
-const DATA = '/// <typeparam name="TData">What a session of its server keeps.</typeparam>';
+// what a session keeps, as a type parameter: its name, and its doc comment
+const DATA = 'TData';
+const DATA_DOC = (name: string): string => {
+  return `/// <typeparam name="${name}">What a session of its server keeps.</typeparam>`;
+};
 
 // ! the server member's doc comment, every side's same text (decision 0058): what its limits reach,
 // and what they leave to each part's own options
@@ -145,14 +152,14 @@ const wiredOf = (options: ICSharpWiringOptions): readonly IWired[] => {
 
 // a sealed class of `members`, each a property, after its summary
 const classOf = (
-  head: { readonly type: string; readonly summary: string; readonly data?: boolean },
+  head: { readonly type: string; readonly summary: string; readonly data?: string | undefined },
   members: readonly IMember[]
 ): string[] => {
   return [
     '',
     `/// <summary>${head.summary}</summary>`,
-    ...(head.data === true ? [DATA] : []),
-    `public sealed class ${head.type}${head.data === true ? '<TData>' : ''}`,
+    ...(head.data === undefined ? [] : [DATA_DOC(head.data)]),
+    `public sealed class ${head.type}${head.data === undefined ? '' : `<${head.data}>`}`,
     '{',
     ...members.flatMap((member, at) => {
       return [
@@ -165,9 +172,9 @@ const classOf = (
   ];
 };
 
-// a local of the constructor's, by a key: its first letter lowered
-const localOf = (key: string): string => {
-  return csharpIdentifierOf(`${key.slice(0, 1).toLowerCase()}${key.slice(1)}Service`);
+// a required property whose name a key or a service gives, which may be one of `object`'s
+const requiredOf = (type: string, name: string): string => {
+  return `public ${csharpHidingOf(name)}required ${type} ${name} { get; init; }`;
 };
 
 // definition
@@ -183,7 +190,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     clientTransports: clients,
   } = model;
   const wired = wiredOf(options);
-  const data = serving ? '<TData>' : '';
+  const data = serving ? `<${DATA}>` : '';
+  // the parameter of the class whose members are the services: no member takes its name (CS0102)
+  const dataOfServices = wired.some(({ name }) => {
+    return name === DATA;
+  })
+    ? `${DATA}_`
+    : DATA;
   const named = wired
     .map(({ name }) => {
       return `<c>${name}</c>`;
@@ -204,7 +217,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       {
         type: typeOf('Options'),
         summary: `What the wiring of ${names} is given: what each service offers, and each transport's options (decision 0058).`,
-        data: serving,
+        data: serving ? DATA : undefined,
       },
       [
         ...(serving
@@ -238,11 +251,18 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       ]
     ),
     ...classOf(
-      { type: typeOf('Services'), summary: 'Each service the wiring holds.', data: serving },
+      {
+        type: typeOf('Services'),
+        summary: 'Each service the wiring holds.',
+        data: serving ? dataOfServices : undefined,
+      },
       wired.map(({ name }) => {
         return {
           summary: `The service <c>${name}</c>.`,
-          declaration: `public required ${typeOf(`${name}Service`)}${data} ${name} { get; init; }`,
+          declaration: requiredOf(
+            `${typeOf(`${name}Service`)}${serving ? `<${dataOfServices}>` : ''}`,
+            name
+          ),
         };
       })
     )
@@ -254,7 +274,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         {
           type: typeOf(`${name}Service`),
           summary: `What the wiring takes of <c>${name}</c>, by its sides.`,
-          data: serving,
+          data: serving ? DATA : undefined,
         },
         [
           ...(server !== undefined
@@ -365,11 +385,14 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           return isBrokerKind(transport.kind)
             ? {
                 summary: `The ${transport.kind} name <c>${transport.key}</c>.`,
-                declaration: `public required ${typeOf('BrokerName')} ${upperFirst(transport.key)} { get; init; }`,
+                declaration: requiredOf(typeOf('BrokerName'), upperFirst(transport.key)),
               }
             : {
                 summary: `The ${transport.kind} transport <c>${transport.key}</c>.`,
-                declaration: `public required ${typeOf(`${SOCKETS[transport.kind].name}Server`)} ${upperFirst(transport.key)} { get; init; }`,
+                declaration: requiredOf(
+                  typeOf(`${SOCKETS[transport.kind].name}Server`),
+                  upperFirst(transport.key)
+                ),
               };
         })
       )
@@ -424,7 +447,14 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         clients.map((transport) => {
           return {
             summary: `The ${transport.kind} client <c>${transport.key}</c>.`,
-            declaration: `public required ${typeOf(isBrokerKind(transport.kind) ? 'BrokerClient' : `${SOCKETS[transport.kind].name}Client`)} ${upperFirst(transport.key)} { get; init; }`,
+            declaration: requiredOf(
+              typeOf(
+                isBrokerKind(transport.kind)
+                  ? 'BrokerClient'
+                  : `${SOCKETS[transport.kind].name}Client`
+              ),
+              upperFirst(transport.key)
+            ),
           };
         })
       )
@@ -621,7 +651,10 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           model.sockets.map((transport) => {
             return {
               summary: `Where <c>${transport.key}</c> listens.`,
-              declaration: `public required global::Bead.TransportServerAddress ${upperFirst(transport.key)} { get; init; }`,
+              declaration: requiredOf(
+                'global::Bead.TransportServerAddress',
+                upperFirst(transport.key)
+              ),
             };
           })
         )
@@ -643,7 +676,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           .map(({ name, qualified }) => {
             return {
               summary: `The server side of <c>${name}</c>.`,
-              declaration: `public required ${qualified('Server')} ${name} { get; init; }`,
+              declaration: requiredOf(qualified('Server'), name),
             };
           })
       )
@@ -702,7 +735,10 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         clients.map((transport) => {
           return {
             summary: `The client <c>${transport.key}</c>, and each service over it.`,
-            declaration: `public required ${typeOf(`${upperFirst(transport.key)}Services`)} ${upperFirst(transport.key)} { get; init; }`,
+            declaration: requiredOf(
+              typeOf(`${upperFirst(transport.key)}Services`),
+              upperFirst(transport.key)
+            ),
           };
         })
       ),
@@ -734,7 +770,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               .map(({ name, qualified }) => {
                 return {
                   summary: `The client side of <c>${name}</c>, over it.`,
-                  declaration: `public required ${qualified('Client')} ${csharpClientMemberOf(name)} { get; init; }`,
+                  declaration: requiredOf(qualified('Client'), csharpClientMemberOf(name)),
                 };
               }),
           ]
@@ -747,6 +783,10 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   const wiringType = `${C_SHARP_WIRING_PREFIX}${data}`;
   const at = (line: string): string => {
     return line === '' ? '' : `${INDENT}${INDENT}${line}`;
+  };
+  const localOf = localsOf({ separator: '', taken: [] });
+  const serviceLocalOf = (name: string, part = ''): string => {
+    return csharpIdentifierOf(localOf('server', [lowerFirst(name), 'Service', part]));
   };
   const constructor: string[] = [
     'global::System.ArgumentNullException.ThrowIfNull(options);',
@@ -798,7 +838,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       "// ! what a shaping function gives, the wiring's own members set again over it",
       `var ${kind}Shaped = options.Transports.Brokers.${type}.Server.Transport is { } ${kind}Shape ? ${kind}Shape(${kind}Options) : ${kind}Options;`,
       '',
-      `_${kind}BrokerTransport = ${kind}ServerParticipant.Server(${kind}Shaped with { Names = ${kind}Options.Names, Procedures = null, ProceduresByName = ${kind}Options.ProceduresByName });`
+      `_${kind}TransportForBroker = ${kind}ServerParticipant.Server(${kind}Shaped with { Names = ${kind}Options.Names, Procedures = null, ProceduresByName = ${kind}Options.ProceduresByName });`
     );
   }
 
@@ -812,7 +852,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         return `_${transport.key}Transport`;
       }),
       ...model.brokerServers.map(({ kind }) => {
-        return `_${kind}BrokerTransport`;
+        return `_${kind}TransportForBroker`;
       }),
       ...(model.gateway ? ['_memory'] : []),
     ];
@@ -826,19 +866,22 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         continue;
       }
 
-      const local = localOf(name);
+      const local = serviceLocalOf(name);
+      const offer = serviceLocalOf(name, 'Offer');
 
       constructor.push(
         '',
-        `var ${local}Offer = options.Services.${name}.Server(Server);`,
-        `var ${local} = new ${qualified('Server')}(${local}Offer.Options);`
+        `var ${offer} = options.Services.${name}.Server(Server);`,
+        `var ${local} = new ${qualified('Server')}(${offer}.Options);`
       );
 
       if (server.answered.length > 0) {
+        const resolvers = serviceLocalOf(name, 'Resolvers');
+
         constructor.push(
-          `var ${local}Resolvers = ${local}Offer.Resolvers(${local}.Outbound);`,
+          `var ${resolvers} = ${offer}.Resolvers(${local}.Outbound);`,
           '',
-          `${local}.On(${local}Resolvers);`
+          `${local}.On(${resolvers});`
         );
       }
 
@@ -854,7 +897,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           return server !== undefined;
         })
         .map(({ name }) => {
-          return `${INDENT}${name} = ${localOf(name)},`;
+          return `${INDENT}${name} = ${serviceLocalOf(name)},`;
         }),
       '};'
     );
@@ -919,17 +962,19 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         continue;
       }
 
-      const held = `${transport.key}${name}Service`;
+      const held = localOf('client', [transport.key, name, 'Service']);
 
       constructor.push(
         `var ${held} = new ${qualified('Client')}(${transport.key}Client, options.Services.${name}.Client);`
       );
 
       if (client.commands.length > 0) {
+        const commands = localOf('client', [transport.key, name, 'ServiceCommands']);
+
         constructor.push(
-          `var ${held}Commands = options.Services.${name}.Commands(${held});`,
+          `var ${commands} = options.Services.${name}.Commands(${held});`,
           '',
-          `${held}.On(${held}Commands);`
+          `${held}.On(${commands});`
         );
       }
     }
@@ -950,7 +995,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               return client !== undefined;
             })
             .map(({ name }) => {
-              return `${INDENT}${INDENT}${csharpClientMemberOf(name)} = ${transport.key}${name}Service,`;
+              return `${INDENT}${INDENT}${csharpClientMemberOf(name)} = ${localOf('client', [transport.key, name, 'Service'])},`;
             }),
           `${INDENT}},`,
         ];
@@ -990,10 +1035,12 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   // transport, the in-memory one and the gateway over it, then each client in key order
   const start: string[] = [
     ...model.sockets.map((transport) => {
-      return `var ${transport.key} = await _${transport.key}Transport.Start(_options.Transports.Server.${upperFirst(transport.key)}.Start);`;
+      const key = upperFirst(transport.key);
+
+      return `var addressOf${key} = await _${transport.key}Transport.Start(_options.Transports.Server.${key}.Start);`;
     }),
     ...model.brokerServers.map(({ kind }) => {
-      return `await _${kind}BrokerTransport.Start();`;
+      return `await _${kind}TransportForBroker.Start();`;
     }),
     ...(model.gateway
       ? [
@@ -1017,7 +1064,9 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
             ? [
                 `${INDENT}Server = new ${typeOf('ServerAddresses')} { ${model.sockets
                   .map((transport) => {
-                    return `${upperFirst(transport.key)} = ${transport.key}`;
+                    const key = upperFirst(transport.key);
+
+                    return `${key} = addressOf${key}`;
                   })
                   .join(', ')} },`,
               ]
@@ -1047,7 +1096,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   lines.push(
     '',
     `/// <summary>The wiring of ${names}: its server and each service offered on it, its gateway, and each client with its services; <see cref="Start"/> starts each server transport, the gateway, then connects each client, <see cref="Stop"/> the reverse.</summary>`,
-    ...(serving ? [DATA] : []),
+    ...(serving ? [DATA_DOC(DATA)] : []),
     `public sealed class ${wiringType} : global::System.IAsyncDisposable`,
     '{',
     `${INDENT}private readonly ${typeOf('Options')}${data} _options;`,
@@ -1055,7 +1104,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       return `${INDENT}private readonly ${SOCKETS[transport.kind].server} _${transport.key}Transport;`;
     }),
     ...model.brokerServers.map(({ kind }) => {
-      return `${INDENT}private readonly global::Bead.BrokerTransportServer _${kind}BrokerTransport;`;
+      return `${INDENT}private readonly global::Bead.BrokerTransportServer _${kind}TransportForBroker;`;
     }),
     ...(model.gateway
       ? [`${INDENT}private readonly global::Bead.MemoryTransportServer _memory;`]

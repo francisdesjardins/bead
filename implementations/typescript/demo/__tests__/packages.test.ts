@@ -10,10 +10,10 @@ import { PLAYGROUND, serveFolder } from '../../devtools/__tests__/fixtures';
 const DEMO_YAML = [
   'outputs:',
   '  - language: typescript',
-  '    out: gen/typescript-gateway',
+  '    out: generated/typescript-gateway',
   '    gateway: {}',
   '  - language: csharp',
-  '    out: gen/csharp-client',
+  '    out: generated/csharp-client',
   '    client: {}',
   '',
 ].join('\n');
@@ -47,7 +47,9 @@ test.describe('mountPackages', () => {
     await expect(page.locator('#packages-scene')).toBeVisible();
     await expect(page.locator('#scene-tabs [aria-selected="true"]')).toHaveText('Packages');
 
-    await expect(page.locator('#planner-summary')).toContainText('demo/gen/demo.blueprint.json');
+    await expect(page.locator('#planner-summary')).toContainText(
+      'demo/generated/demo.blueprint.json'
+    );
     await expect(page.locator('#planner-yaml')).toHaveText(DEMO_YAML);
     await expect(page.locator('#planner-reading')).toHaveText(
       'parseConfig reads it back: 2 outputs, as planned.'
@@ -71,16 +73,16 @@ test.describe('mountPackages', () => {
     await page.getByRole('button', { name: 'A shop, for example' }).click();
     await expect(page.locator('#planner-findings')).toContainText('No finding');
     await expect(page.locator('#planner-transports')).toContainText(
-      'gen/typescript-webSocket · mqtt · 2 addresses'
+      'generated/typescript-webSocket · mqtt · 2 addresses'
     );
 
     // * the C# client of the sign-up gains a gateway of what notifies and has no side effect: none
-    const client = page.getByRole('region', { name: 'gen/csharp-client' });
+    const client = page.getByRole('region', { name: 'generated/csharp-client' });
 
     await client.getByRole('button', { name: 'gateway' }).click();
 
     const gateway = page
-      .getByRole('region', { name: 'gen/csharp-client-gateway' })
+      .getByRole('region', { name: 'generated/csharp-client-gateway' })
       .getByRole('group', { name: 'gateway', exact: true });
 
     await gateway.getByRole('radio', { name: 'a selection' }).check();
@@ -109,7 +111,7 @@ test.describe('mountPackages', () => {
       await page.goto(`${served?.url ?? ''}#packages`);
 
       const head = page
-        .getByRole('region', { name: 'gen/typescript-gateway' })
+        .getByRole('region', { name: 'generated/typescript-gateway' })
         .locator('.planner-package-head');
       const language = await head.getByLabel('Language').boundingBox();
       const remove = await head.getByRole('button', { name: /^Remove/u }).boundingBox();
@@ -146,13 +148,13 @@ test.describe('mountPackages', () => {
       [
         DEMO_YAML.trimEnd(),
         '  - language: typescript',
-        '    out: gen/typescript-client',
+        '    out: generated/typescript-client',
         '    client: {}',
         '  - language: csharp',
-        '    out: gen/csharp-client-2',
+        '    out: generated/csharp-client-2',
         '    client: {}',
         '  - language: rust',
-        '    out: gen/rust-client',
+        '    out: generated/rust-client',
         '    client: {}',
         '',
       ].join('\n')
@@ -163,12 +165,12 @@ test.describe('mountPackages', () => {
 
     // * a Rust server is offered the transports the Rust side has: no Web Worker, no AMQP 1.0
     await page
-      .getByRole('region', { name: 'gen/rust-client' })
+      .getByRole('region', { name: 'generated/rust-client' })
       .getByRole('button', { name: 'server' })
       .click();
     await expect(
       page
-        .getByRole('region', { name: 'gen/rust-server-client' })
+        .getByRole('region', { name: 'generated/rust-server-client' })
         .getByLabel('Add a transport')
         .locator('option')
     ).toHaveText([
@@ -203,12 +205,12 @@ test.describe('mountPackages', () => {
     });
 
     const language = page
-      .getByRole('region', { name: 'gen/typescript-whole' })
+      .getByRole('region', { name: 'generated/typescript-whole' })
       .getByLabel('Language');
 
     await language.selectOption('rust');
     await page
-      .getByRole('region', { name: 'gen/rust-whole' })
+      .getByRole('region', { name: 'generated/rust-whole' })
       .getByRole('button', { name: 'gateway' })
       .click();
 
@@ -221,7 +223,7 @@ test.describe('mountPackages', () => {
 
     // * the same gateway in TypeScript is refused nothing
     await page
-      .getByRole('region', { name: 'gen/rust-gateway' })
+      .getByRole('region', { name: 'generated/rust-gateway' })
       .getByLabel('Language')
       .selectOption('typescript');
     await expect(findings).toContainText('No finding');
@@ -258,7 +260,7 @@ test.describe('mountPackages', () => {
     await expect(page.locator('#planner-error')).toBeHidden();
     await expect(page.locator('#planner-summary')).toContainText('one.blueprint.json');
     await expect(page.locator('#planner-yaml')).toHaveText(
-      'outputs:\n  - language: typescript\n    out: gen/typescript-whole\n'
+      'outputs:\n  - language: typescript\n    out: generated/typescript-whole\n'
     );
   });
 });

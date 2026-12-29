@@ -27,8 +27,11 @@ async fn ignores_the_platforms_proxy_for_a_host_off_the_machine() {
     let proxy = std::net::TcpListener::bind((HOST, 0)).unwrap();
     proxy.set_nonblocking(true).unwrap();
     let url = format!("http://{HOST}:{}", proxy.local_addr().unwrap().port());
+    // its path as the harness names it, the crate left out
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let test = format!("{module}::ignores_the_platforms_proxy_for_a_host_off_the_machine");
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "http::client::tests::by_a_name::ignores_the_platforms_proxy_for_a_host_off_the_machine", "--nocapture"])
+        .args(["--exact", test.as_str(), "--nocapture"])
         .env(CHILD, "1")
         .env("HTTP_PROXY", &url)
         .env("http_proxy", &url)
@@ -38,12 +41,15 @@ async fn ignores_the_platforms_proxy_for_a_host_off_the_machine() {
         .env("all_proxy", &url)
         .env("NO_PROXY", "")
         .env("no_proxy", "")
-        .output().unwrap();
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // ! a path the harness does not know runs no test, and succeeds
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     assert_eq!(
         proxy.accept().unwrap_err().kind(),
         io::ErrorKind::WouldBlock

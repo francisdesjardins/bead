@@ -18,7 +18,14 @@ import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.t
 import { csharpTarget, GENERATED_MARKER } from '../csharp.ts';
 import type { ICSharpOptions } from '../options.ts';
 import { SUBSETS_GOLDEN, SUBSETS_NAMESPACE, subsetsOf } from '../../__tests__/subsets.ts';
-import { keywordWiredOf, WIRING_GOLDEN, WIRING_NAMESPACE, wiredOf } from '../../__tests__/wired.ts';
+import {
+  keywordWiredOf,
+  MEETING_GOLDEN,
+  meetingWiredOf,
+  WIRING_GOLDEN,
+  WIRING_NAMESPACE,
+  wiredOf,
+} from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -193,6 +200,8 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !name.startsWith('selected-service/') &&
           !name.startsWith('selected-procedure/') &&
           !name.startsWith('keyword-wiring/') &&
+          !name.startsWith('selection-names/') &&
+          !name.startsWith(MEETING_GOLDEN) &&
           !name.startsWith(WIRING_GOLDEN) &&
           (protoc || name.endsWith('Bead.cs'))
         );
@@ -299,6 +308,57 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
   }
 });
 
+test('keeps the C# names of Served and Called when both sides select a subset', () => {
+  const base = interop();
+  const service = base.services[0];
+
+  if (service === undefined) {
+    throw new Error('the interop blueprint has no service');
+  }
+
+  const blueprint: IBlueprint = {
+    ...base,
+    services: [
+      {
+        ...service,
+        serviceName: 'Selections',
+        failures: [],
+        procedures: ['served', 'called', 'both'].map((procedureName, index) => {
+          return {
+            admission: 'none',
+            failures: [],
+            procedureId: index + 1,
+            procedureKind: 'request',
+            procedureName,
+            request: { encoding: 'text' },
+            result: { encoding: 'text' },
+          };
+        }),
+      },
+    ],
+  };
+  const cut = cutOf(blueprint, {
+    server: { procedures: [{ include: ['Selections/served', 'Selections/both'] }] },
+    client: { procedures: [{ include: ['Selections/called', 'Selections/both'] }] },
+  });
+  const written = csharpTarget.generate(
+    { ...interopInput(blueprint), cut },
+    { namespace: 'Bead.SelectionNames', messages: Messages.GENERATE }
+  );
+  const content = contentOf(written, 'SelectionsBead.cs');
+  const golden = join(GOLDEN, 'selection-names/SelectionsBead.cs');
+
+  expect(content).toContain('SelectionsProcedures.Served_');
+  expect(content).toContain('SelectionsProcedures.Called_');
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    mkdirSync(dirname(golden), { recursive: true });
+    writeFileSync(golden, content);
+  }
+
+  expect(content).toBe(today(readFileSync(golden, 'utf8'), blueprint.specVersion));
+});
+
 test('writes keyword and collision services with wiring as their compiled goldens', () => {
   const input = keywordWiredOf();
   const written = csharpTarget.generate(input, {
@@ -319,6 +379,63 @@ test('writes keyword and collision services with wiring as their compiled golden
       today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
+});
+
+test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
+  const input = meetingWiredOf(['Audit', 'GetType', 'MainAudit', 'TData'], {
+    server: {
+      transports: [
+        { key: 'getType', kind: 'websocket' },
+        { key: 'toString', kind: 'http' },
+        { key: 'equals', kind: 'mqtt', procedures: [] },
+        { key: 'finalize', kind: 'mqtt' },
+      ],
+    },
+    client: {
+      transports: [
+        { key: 'main', kind: 'websocket' },
+        { key: 'getHashCode', kind: 'http' },
+        { key: 'memberwiseClone', kind: 'mqtt' },
+        { key: 'referenceEquals', kind: 'mqtt' },
+      ],
+    },
+  });
+  const written = csharpTarget.generate(input, {
+    namespace: 'Bead.MeetingNames.V1',
+    messages: Messages.GENERATE,
+  });
+  const folder = join(GOLDEN, MEETING_GOLDEN);
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
+    );
+  }
+
+  // * the service TData, a member of a class whose type parameter would take its name
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('class BeadWiringServices<TData_>');
+
+  // * the service MainAudit's local, and Audit's over the client `main`
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('MainAudit = @mainAuditService,');
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('Audit = mainAuditService_,');
+
+  // * a member that hides one of `object`'s says so, or CS0108 warns; `Finalize` hides none
+  const served = contentOf(written, 'BeadServed.cs');
+  const wiring = contentOf(written, 'BeadWiring.cs');
+
+  expect(
+    served.match(/public new static .+ (?:Equals|GetType|ToString) \{ get; \}/gu)
+  ).toHaveLength(3);
+  expect(wiring).toContain('public new required BeadWiringWebSocketServer GetType { get; init; }');
+  expect(wiring).not.toMatch(/public required .+ GetType \{/u);
+  expect(`${served}${wiring}`).not.toMatch(/ new .+ Finalize/u);
 });
 
 test("writes the wired output of the wiring's blueprint as its goldens byte for byte: BeadWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
@@ -362,6 +479,36 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
   // * the wiring names the runtime's contract 14, the service's file its 11
   expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion14;');
   expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion11;');
+});
+
+test('names socket addresses apart from C# keywords and the gateway address', () => {
+  const { input, http } = wiredOf(csharpTarget.wiring);
+  const cut = cutOf(input.blueprint, {
+    server: {
+      transports: [
+        { key: 'class', kind: 'websocket' },
+        { key: 'gatewayAddress', kind: 'http' },
+      ],
+    },
+    gateway: {},
+    wiring: true,
+  });
+  const wiring = contentOf(
+    csharpTarget.generate(
+      { ...input, cut },
+      {
+        namespace: WIRING_NAMESPACE,
+        messages: Messages.GENERATE,
+        http,
+      }
+    ),
+    'BeadWiring.cs'
+  );
+
+  expect(wiring).toContain('var addressOfClass = await _classTransport.Start');
+  expect(wiring).toContain('var addressOfGatewayAddress = await _gatewayAddressTransport.Start');
+  expect(wiring).toContain('Class = addressOfClass, GatewayAddress = addressOfGatewayAddress');
+  expect(wiring).toContain('Gateway = gatewayAddress');
 });
 
 test('the wiring sets its own members over what a shaping function gives', () => {

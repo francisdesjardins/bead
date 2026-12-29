@@ -16,7 +16,7 @@ language gets, and the resolvers and calls. beadc writes what goes between them.
 flowchart LR
   proto[".proto files<br/>Bead's options<br/>protovalidate's rules"]
   check["beadc check<br/>the rules"]
-  blueprint["blueprint<br/>gen/&lt;name&gt;.blueprint.json"]
+  blueprint["blueprint<br/>generated/&lt;name&gt;.blueprint.json"]
   yaml["beadc.yaml<br/>outputs: language, out,<br/>server, client, gateway"]
   generate["beadc generate"]
   ts["TypeScript output<br/>&lt;file&gt;_bead.ts<br/>&lt;file&gt;_pb.ts"]

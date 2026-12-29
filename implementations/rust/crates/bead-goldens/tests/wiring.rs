@@ -350,7 +350,7 @@ fn refusal_of(port: u16) -> std::io::Result<String> {
 async fn failed_of(wiring: &KeywordWiring) -> Option<ProtocolCode> {
     let made = wiring
         .clients()
-        .web_socket
+        .self_
         .r#async
         .request()
         .report
@@ -461,13 +461,13 @@ fn keyword_options_of(port: u16, given: Given) -> KeywordOptions {
     };
     let transports = KeywordTransports {
         server: KeywordServerTransports {
-            web_socket: KeywordWebSocketServer {
+            self_: KeywordWebSocketServer {
                 transport,
                 start: start_of(port),
             },
         },
         client: KeywordClientTransports {
-            web_socket: KeywordWebSocketClient { client, connect },
+            self_: KeywordWebSocketClient { client, connect },
         },
     };
     let mut options = KeywordOptions::new(services, transports);
@@ -495,7 +495,7 @@ async fn report_of(payload: Value, given: Given) -> Run {
         Ok(_) => Ok(
             match wiring
                 .clients()
-                .web_socket
+                .self_
                 .r#async
                 .request()
                 .report
@@ -625,7 +625,7 @@ async fn a_wiring_asks_each_service_what_it_offers_once_given_its_server_then_it
 
     let answered = wiring
         .clients()
-        .web_socket
+        .self_
         .r#async
         .request()
         .report
@@ -732,8 +732,8 @@ async fn a_wirings_report_hears_each_report_once_as_one_line_beside_a_listener_o
 
     let client = told.recv_timeout(FIVE_SECONDS).expect("a report");
 
-    assert_eq!(client.line, "webSocket client: one line\\nand another");
-    assert_eq!(client.part, "webSocket client");
+    assert_eq!(client.line, "self client: one line\\nand another");
+    assert_eq!(client.part, "self client");
 
     // * once each: a second would be told by the end of its stop
     wiring.stop().await.expect("its stop");
