@@ -291,7 +291,8 @@ opens the session, and one that signs them out ends it.
 
 The recipes on sessions and roles use this service. `signIn` takes any call, `signOut` a call in a
 session, and `orderChanged` a call in a session that a hook named `admins` admits: `session` comes first,
-so a caller who has not signed in is told to. Here it is without its messages and its command:
+so a caller who has not signed in is told to. Here is the service.
+[The whole `.proto`](contracts/office/proto/office/v1/office.proto) has its messages too.
 
 ```proto
 service OfficeService {
@@ -575,7 +576,8 @@ pub async fn answer(
         .dependencies
         .sessions
         .delete(request.connection_handle)
-        .await;
+        .await
+        .map_err(ResolverError::other)?;
 
     response.answer(SignOutResponse::default()).await
 }
@@ -873,7 +875,7 @@ For a `JWT`, in two steps:
 
 ```ts
 withdraw(jti);
-await server.router.endSession({ scheme: CredentialScheme.JWT, issuer, sub });
+await server.router.endSession({ issuer, sub });
 ```
 
 ```csharp
@@ -915,7 +917,7 @@ export const ticketCredentials = (tickets: ITickets): ICredentials => {
 
 ```ts
 withdraw(ticket.id); // steps 1 and 2: both read this list
-await server.router.endSession({ scheme: CredentialScheme.ELSEWHERE, id: ticket.id });
+await server.router.endSession({ id: ticket.id });
 ```
 
 On the C# side the verifier is `Credentials.Verify`, which gives an `ElsewhereSession`.
@@ -1111,7 +1113,7 @@ import type { IDependencies } from '../../../dependencies.ts';
 import { helloServerOptionsOf } from '../../hello.ts';
 import { sayHello } from '../say-hello.ts';
 
-test('sayHello asks the name it is not given', async () => {
+void test('sayHello asks the name it is not given', async () => {
   const dependencies: IDependencies = { greeted: new Set() };
   const memory = createMemoryTransportServer();
   await using server = createServer({ transport: memory });
@@ -1124,7 +1126,7 @@ test('sayHello asks the name it is not given', async () => {
   const client = createClient({ transport: createMemoryTransportClient() });
   const caller = new HelloClient(client);
 
-  caller.on('askName', async (_request, response) => {
+  caller.on('askName', (_request, response) => {
     return response({ name: 'Ada' });
   });
   await client.connect({ server: memory });
@@ -1249,7 +1251,9 @@ commands:
 
 ```ts
 const notify: HelloOutbound['notify'] = {
-  countDown: async () => {},
+  countDown: () => {
+    return Promise.resolve();
+  },
 };
 
 /** What HelloService sends, its caller's name always Ada. */
@@ -1258,8 +1262,8 @@ const fake: HelloOutbound = {
   to: () => {
     return {
       command: {
-        askName: async () => {
-          return { $typeName: 'hello.v1.AskNameResponse', name: 'Ada' };
+        askName: () => {
+          return Promise.resolve({ $typeName: 'hello.v1.AskNameResponse', name: 'Ada' });
         },
       },
       notify,

@@ -294,6 +294,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   project compiles.
 - `beadc check` refuses a service whose C# classes would take the name of one of the runtime's, `NAME_TARGET`,
   for 20 more names: a service `JoinedTransport` gives a `JoinedTransportServer`.
+- The realtime cookbook uses the TypeScript session identifier accepted by `endSession` and
+  reports a Rust session deletion error before answering a sign-out. The getting-started browser
+  client uses bracket access for its DOM data attribute.
 - Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
   opens with a comment, such as a licence. It left the file and said nothing.
 - Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when

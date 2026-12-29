@@ -183,6 +183,26 @@ export const RULES = Object.freeze([
     areas: AREAS,
   },
   {
+    why: "the guides' contracts, whose generated code each side's check compiles the guides with",
+    patterns: ['docs/guides/contracts/**'],
+    areas: ['commits', 'typescript', 'dotnet', 'rust', 'examples'],
+  },
+  {
+    why: 'the cookbook recipes are compiled by the three language checks',
+    patterns: ['docs/guides/cookbook-realtime.md'],
+    areas: ['commits', 'dotnet', 'rust', 'typescript'],
+  },
+  {
+    why: 'the getting-started client and host compile in the language checks',
+    patterns: ['docs/guides/getting-started.md'],
+    areas: ['commits', 'dotnet', 'typescript'],
+  },
+  {
+    why: 'the first-service TypeScript fragments',
+    patterns: ['docs/guides/first-service.md'],
+    areas: ['commits', 'typescript'],
+  },
+  {
     why: 'documents whose links, format and names the commits job checks',
     patterns: [
       'CHANGELOG.md',
@@ -229,6 +249,7 @@ export const RULES = Object.freeze([
         'check-durations',
         'check-twins',
         'check-format',
+        'guide-contracts',
         'surface-lists',
         'reserved-names',
         'release',
@@ -1085,6 +1106,8 @@ export const LOCAL = Object.freeze({
     step('examples/hello/rust', 'cargo fmt --check'),
     step('examples/hello/rust', 'cargo clippy --all-targets --locked'),
     step('examples/hello/rust', 'cargo build --locked'),
+    step('docs/guides/contracts/office', 'node ../../../../builder/src/cli.ts generate --check'),
+    step('docs/guides/contracts/station', 'node ../../../../builder/src/cli.ts generate --check'),
     step(TYPESCRIPT, 'yarn install --immutable'),
     step('.', 'node tools/hello-external.mjs build'),
     step('.', 'node tools/hello-external.mjs pairs', { suite: true }),

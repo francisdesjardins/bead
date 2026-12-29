@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package station.v1;
+
+import "bead/options.proto";
+import "buf/validate/validate.proto";
+
+// A station's status, the operator it asks before it answers, and its telemetry, paced by its client.
+service StationService {
+  option (bead.service) = {
+    id: 1
+    revision: 1
+    admission: {
+      none: {}
+    }
+    failures: "StationFailure"
+  };
+
+  // Answers a station's status; asks the caller's operator to acknowledge first, by PromptOperator.
+  rpc GetStationStatus(GetStationStatusRequest) returns (GetStationStatusResponse) {
+    option (bead.procedure) = {
+      id: 1
+      failures: ["STATION_FAILURE_UNKNOWN_STATION"]
+    };
+  }
+
+  // Asks the client's operator a question: a command the client answers, mid-call.
+  rpc PromptOperator(PromptOperatorRequest) returns (PromptOperatorResponse) {
+    option (bead.procedure) = {
+      id: 2
+      command: {}
+    };
+  }
+
+  // Subscribes to a station's telemetry: answers the sampling period, then notifies each sample.
+  rpc WatchTelemetry(WatchTelemetryRequest) returns (WatchTelemetryResponse) {
+    option (bead.procedure) = {
+      id: 3
+      notifies: {message: "station.v1.TelemetrySample"}
+    };
+  }
+}
+
+// Which station, by its id: "ST-" and three digits.
+message GetStationStatusRequest {
+  string station_id = 1 [(buf.validate.field).string.pattern = "^ST-[0-9]{3}$"];
+}
+
+// The station's status, and what its operator answered.
+message GetStationStatusResponse {
+  string station_id = 1;
+  bool online = 2;
+  string operator_answer = 3;
+}
+
+// What the server asks the operator.
+message PromptOperatorRequest {
+  string question = 1;
+}
+
+// What the operator answered.
+message PromptOperatorResponse {
+  bool acknowledged = 1;
+  string note = 2;
+}
+
+// Which station's telemetry, and how many samples, 1 to 20.
+message WatchTelemetryRequest {
+  string station_id = 1 [(buf.validate.field).string.pattern = "^ST-[0-9]{3}$"];
+  int32 samples = 2 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 20
+  }];
+}
+
+// The period between samples.
+message WatchTelemetryResponse {
+  int32 period_ms = 1;
+}
+
+// One sample of a station's telemetry.
+message TelemetrySample {
+  string station_id = 1;
+  int32 sequence = 2;
+  double temperature_celsius = 3;
+}
+
+// What a station call answers instead.
+enum StationFailure {
+  STATION_FAILURE_UNSPECIFIED = 0;
+  // No station by that id.
+  STATION_FAILURE_UNKNOWN_STATION = 1;
+}

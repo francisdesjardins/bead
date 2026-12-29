@@ -49,12 +49,20 @@
   <ItemGroup>
     <!-- the wire literal rule's cases, which WireLiteralTests reads from the source tree: never compiled -->
     <Compile Remove="Cases/**" />
+    <!-- the guides' generated contracts and hello's application, which ReadmeTests compiles by Roslyn:
+         never compiled here -->
+    <Content Include="../../../../docs/guides/contracts/office/csharp/**/*.cs" Link="GuideSources/Office/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../docs/guides/contracts/station/csharp/**/*.cs" Link="GuideSources/Station/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/dotnet/Dependencies.cs" Link="GuideSources/Hello/Dependencies.cs" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/dotnet/Resolvers/**/*.cs" Link="GuideSources/Hello/Resolvers/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="../../README.md" Link="Readmes/implementations/dotnet/README.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../builder/README.md" Link="Readmes/builder/README.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../examples/hello/README.md" Link="Readmes/examples/hello/README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../docs/guides/cookbook-realtime.md" Link="Readmes/docs/guides/cookbook-realtime.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../docs/guides/getting-started.md" Link="Readmes/docs/guides/getting-started.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../examples/hello/dotnet/generated/**/*.cs" Link="ReadmeHello/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
