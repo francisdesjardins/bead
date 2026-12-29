@@ -127,7 +127,7 @@ const typeOf = (name: string): string => {
   return `${C_SHARP_WIRING_PREFIX}${name}`;
 };
 
-// the services the output holds, each with what its sides hold
+// the services the wiring holds, each with what its sides hold
 const wiredOf = (options: ICSharpWiringOptions): readonly IWired[] => {
   return options.model.services.map((each) => {
     const { service } = each;
@@ -184,11 +184,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   } = model;
   const wired = wiredOf(options);
   const data = serving ? '<TData>' : '';
-  const names = wired
+  const named = wired
     .map(({ name }) => {
       return `<c>${name}</c>`;
     })
     .join(', ');
+  // a server of no procedure offers no service
+  const names = named === '' ? 'no service' : named;
   const lines: string[] = [
     '#nullable enable',
     // ! as each service's file: a deprecated procedure's resolver is read off its record here

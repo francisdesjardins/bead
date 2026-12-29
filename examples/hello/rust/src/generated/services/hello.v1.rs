@@ -37,14 +37,14 @@ impl HelloProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            say_hello: Self::say_hello()?,
-            count_down: Self::count_down()?,
-            ask_name: Self::ask_name()?,
+            say_hello: Self::describe_say_hello()?,
+            count_down: Self::describe_count_down()?,
+            ask_name: Self::describe_ask_name()?,
         })
     }
 
     // the descriptor of `sayHello`
-    fn say_hello() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::SayHelloRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::SayHelloResponse>>, ::bead::ProgrammerError> {
+    fn describe_say_hello() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::SayHelloRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::SayHelloResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -64,7 +64,7 @@ impl HelloProcedures {
     }
 
     // the descriptor of `countDown`
-    fn count_down() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::CountDownRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::CountDownResponse>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::Tick>>, ::bead::ProgrammerError> {
+    fn describe_count_down() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::CountDownRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::CountDownResponse>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::Tick>>, ::bead::ProgrammerError> {
         ::bead::notifying_of(
             ::bead::DescriptorInit {
                 procedure: ::bead::Procedure {
@@ -87,7 +87,7 @@ impl HelloProcedures {
     }
 
     // the descriptor of `askName`
-    fn ask_name() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::AskNameRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::AskNameResponse>>, ::bead::ProgrammerError> {
+    fn describe_ask_name() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::AskNameRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::hello::v1::AskNameResponse>>, ::bead::ProgrammerError> {
         ::bead::command_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,

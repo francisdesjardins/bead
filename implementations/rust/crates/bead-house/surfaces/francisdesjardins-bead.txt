@@ -1127,6 +1127,8 @@ crate::envelope::payloads
     fn decode(&self, bytes: &Bytes) -> Result<Self::Value, CodecRefusal>
     fn encode(&self, value: &Self::Value) -> Result<Bytes, CodecRefusal>
     fn encoding(&self) -> &'static str
+    fn message(&self) -> Option<&str>
+    fn is_same_schema(&self, _other: &Self) -> bool where Self: Sized,
   struct RawCodec;
     implements PayloadCodec
     derives Clone, Copy, Debug, Default

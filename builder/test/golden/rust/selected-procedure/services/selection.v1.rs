@@ -29,12 +29,12 @@ impl AlphaProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            read_record: Self::read_record()?,
+            read_record: Self::describe_read_record()?,
         })
     }
 
     // the descriptor of `readRecord`
-    fn read_record() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::selection::v1::ReadRecordRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::selection::v1::Record>>, ::bead::ProgrammerError> {
+    fn describe_read_record() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::selection::v1::ReadRecordRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::selection::v1::Record>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,

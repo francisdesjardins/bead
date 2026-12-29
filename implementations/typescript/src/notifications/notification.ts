@@ -155,6 +155,11 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
         callback: (notification: NotificationPayload) => unknown,
         options?: IRegistrationOptions
       ): Promise<INotificationRegistration> => {
+        // a caller in JavaScript may leave it out, and every notification would fail
+        if (typeof callback !== 'function') {
+          throw new ProgrammerError(`${procedure.procedureName} is registered with a callback`);
+        }
+
         const own = generation;
         // this registration's own, so taking it away takes no other of the same callback
         const listener = (notificationPayload: NotificationPayload, returned: unknown[]): void => {

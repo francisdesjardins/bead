@@ -160,6 +160,16 @@ test.describe('createNotification', () => {
     expect(held.has(notification)).toBe(false);
   });
 
+  test('a registration without a callback is a programmer error, and asks for nothing', async () => {
+    const { asked, held, notification } = createNotified();
+    const untyped = notification as unknown as (payload: string) => Promise<unknown>;
+
+    await expect(untyped('s')).rejects.toBeInstanceOf(ProgrammerError);
+
+    expect(held.has(notification)).toBe(false);
+    expect(asked.requests).toEqual([]);
+  });
+
   test('without an unsubscribe, the router is told to cancel', async () => {
     const { asked, notification } = createNotified();
     const registration = await notification('s', () => {
@@ -321,15 +331,58 @@ test.describe('createNotification', () => {
     const callback = (payload: string) => {
       heard.push(payload);
     };
-    const first = await notification('s', callback);
 
     await notification('s', callback);
+    await notification('s', (payload) => {
+      heard.push(`between ${payload}`);
+    });
+
+    const last = await notification('s', callback);
+
     await notification.trigger(text.encode('both'));
-    await first.unregister();
-    await first.unregister();
+    await last.unregister();
+    await last.unregister();
     await notification.trigger(text.encode('one'));
 
-    expect(heard).toEqual(['both', 'both', 'one']);
+    // the one taken away is the registration's own: the earliest keeps its turn
+    expect(heard).toEqual(['both', 'between both', 'both', 'one', 'between one']);
+  });
+
+  test('a callback taken away before a notification is handed on does not hear it, and one registered by then does', async () => {
+    const heard: string[] = [];
+    let reading = (): void => {};
+    const { notification } = createNotified({
+      serializer: {
+        ...words,
+        decodeNotification: (payload) => {
+          reading();
+
+          return decode(payload);
+        },
+      },
+    });
+
+    await notification('s', (payload) => {
+      heard.push(`stays ${payload}`);
+    });
+
+    const taken = await notification('s', (payload) => {
+      heard.push(`taken away ${payload}`);
+    });
+    const changes: Promise<unknown>[] = [];
+
+    reading = () => {
+      changes.push(
+        taken.unregister(),
+        notification('s', (payload) => {
+          heard.push(`registered ${payload}`);
+        })
+      );
+    };
+    await notification.trigger(text.encode('n'));
+    await Promise.all(changes);
+
+    expect(heard).toEqual(['stays n', 'registered n']);
   });
 
   test('a trigger never registered is a programmer error; a payload that does not decode, a failure traced', async () => {

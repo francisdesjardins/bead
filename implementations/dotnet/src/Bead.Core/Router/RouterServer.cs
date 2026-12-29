@@ -398,7 +398,10 @@ public sealed class RouterServer : IRouterLike, IDisposable
                 Report = Report,
 
                 // * the router's own calls, never deferred: its leg B and its answers on leg A
-                Request = RequestOnLoop,
+                Request = (payload, request) =>
+                {
+                    return RequestOnLoop(payload, (request, null));
+                },
                 Respond = _core.Respond,
             },
             options?.Relay);
@@ -564,12 +567,10 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return Task.FromException<RouterResult>(new DisconnectException(RouterCore.Disposed));
         }
 
-        return _core.RunCall((token) =>
+        return _core.RunCall((signal) =>
         {
-            return RequestOnLoop(
-                payload,
-                token == request.Options.CancellationToken ? request : request with { Options = request.Options with { CancellationToken = token } });
-        }, request.Options.CancellationToken);
+            return RequestOnLoop(payload, (request, signal));
+        }, (request.Options.CancellationToken, request.Options.ConnectionHandle ?? throw new UnreachableException()));
     }
 
     /// <inheritdoc/>
@@ -1033,8 +1034,10 @@ public sealed class RouterServer : IRouterLike, IDisposable
     }
 
     // a request of the router's own, in its turn — the relay's leg B, too, which is never deferred
-    private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, RouterRequest request)
+    private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, (RouterRequest Request, CallSignals.CallSignal? Signal) call)
     {
+        var (request, signal) = call;
+
         if (MisuseOf(request) is { } misuse)
         {
             return Task.FromException<RouterResult>(misuse);
@@ -1051,6 +1054,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
                 Procedure = request.Procedure,
                 Refusal = request.Refusal,
                 Series = request.Series,
+                Signal = signal,
             });
     }
 
@@ -1577,6 +1581,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// <summary>A close as its transport, or the server that hears it, hands it.</summary>
     internal void HearClose(string connectionHandle)
     {
+        // ! as it is told: a token cancelled from now on ends none of its calls
+        var cancelled = _core.CancelledOn(connectionHandle);
+
         _core.Post(() =>
         {
             // what it handed before its close was taken in the turns before this one: nothing of it
@@ -1595,7 +1602,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             _notifications.Clean(connectionHandle);
             Forget(connectionHandle);
         });
-        _core.RejectPending("the connection closed before the answer", connectionHandle);
+        _core.RejectPending("the connection closed before the answer", (connectionHandle, cancelled));
     }
 
     // what sets the server's side apart, for its core

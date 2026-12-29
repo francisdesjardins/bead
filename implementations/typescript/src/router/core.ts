@@ -34,6 +34,7 @@ import { createRouterRequester } from './requester';
 import { createRouterWriter, DISPOSED } from './writer';
 import { PROTOCOL_SERVICE } from '../envelope/authenticate';
 import { createSendingTransfers } from './sending-transfers';
+import { createCallSignals } from './call-signals';
 import { createTelling } from './telling';
 import { ChunkOutcome, type IChunk, type IOutgoingTransfer } from './transfer';
 import type {
@@ -306,6 +307,7 @@ export const createRouterCore = <Handle extends string>(
   // ! its port's listeners this core calls run within the telling it shares with its router: what
   // one hands this core back is taken in a later turn, behind what came before it (spec 9.0)
   const telling = options?.telling ?? createTelling();
+  const callSignals = options?.callSignals ?? createCallSignals();
   const heard = <Value>(listener: () => Value): Value => {
     return telling.heard(listener);
   };
@@ -454,6 +456,7 @@ export const createRouterCore = <Handle extends string>(
       },
     },
     {
+      callSignals,
       clock,
       lastCallId: options?.lastCallId,
       limits,
@@ -1897,6 +1900,10 @@ export const createRouterCore = <Handle extends string>(
   };
 
   const rejectPending = (reason: string, connectionHandle?: Handle): void => {
+    // ! at once, though the rest may wait for a later turn: a signal that ends from now on ends no
+    // call of the connection's
+    callSignals.closed(connectionHandle);
+
     // ! asked within a telling, it is done in a later turn, behind what came before it (spec 9.0)
     if (telling.isTelling()) {
       return (
@@ -2014,6 +2021,7 @@ export const createRouterCore = <Handle extends string>(
       await refusing(failure, dispatched);
     },
     rejectPending,
+    rejectWaiting: requester.rejectWaiting,
     request: requester.request,
     reserve: requester.reserve,
     respond,
@@ -2053,12 +2061,14 @@ export const createRouterCore = <Handle extends string>(
     },
     [Symbol.dispose]: () => {
       isDisposeMarked = true;
+      callSignals.disposed();
       // * a transport outlives its router: each connection paused resumed at once, and none after
       intake.end();
       // * the state's mark, then every connection's calls let go, each call answering aborted too,
       // so what a resolution settles after dispatches nothing: at once, or — disposed within a
       // telling — in a later turn, behind what that turn sends (spec 9.0)
       telling.defer(() => {
+        requester.endCancelled();
         isDisposed = true;
         rejectPending(`${DISPOSED} before the answer`);
       });
