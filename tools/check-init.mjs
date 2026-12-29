@@ -29,7 +29,7 @@
 //   sha512 the project's lockfile then holds is the packed tarball's, or the row fails: a
 //   substitution that is missed would install the last release's and pass;
 // - the C# side's packages, each project of `implementations/dotnet/src` packed, those
-//   BEADC-TODO.md has a reader download in the project's `bead-release/`, restored into a NuGet
+//   the project names put in its `bead-release/`, where its restore then downloads none, into a NuGet
 //   folder of the run's own, so a released package of the same version never shadows them. The
 //   sha512 packages.lock.json then holds for each is the packed one's, or the row fails;
 // - the Rust crates by the release's git tag, from a bare repository of the run's own that holds one
@@ -662,10 +662,14 @@ export const lockedIntegrityOf = (lock) => {
   return JSON.parse(lock).packages?.['node_modules/@francisdesjardins/bead']?.integrity;
 };
 
-// the packages a C# project's BEADC-TODO.md has its reader download, by their files' names
-export const downloadedOf = (todo) => {
-  return [...todo.matchAll(/ -o bead-release\/(\S+\.nupkg) /gu)].map((found) => {
-    return found[1];
+// the packages of Bead's a C# project names, by their files' names
+export const packagesOf = (project) => {
+  return [
+    ...project.matchAll(
+      /<PackageReference Include="(FrancisDesjardins\.Bead\.[^"]+)" Version="([^"]+)"/gu
+    ),
+  ].map(([, name, version]) => {
+    return `${name}.${version}.nupkg`;
   });
 };
 
@@ -1039,6 +1043,22 @@ const npmAt = (context, args) => {
   ];
 };
 
+// the commit's packages a C# project names, where its restore looks before it downloads
+const packagesInto = (context, folder) => {
+  const [project] = readdirSync(folder).filter((name) => {
+    return name.endsWith('.csproj');
+  });
+
+  const named = packagesOf(readFileSync(join(folder, project), 'utf8'));
+
+  mkdirSync(join(folder, 'bead-release'), { recursive: true });
+  for (const each of named) {
+    cpSync(join(context.nupkg(), each), join(folder, 'bead-release', each));
+  }
+
+  return named;
+};
+
 // the project committed, in a repository of its own
 const committed = (folder) => {
   git(folder, ['-c', 'init.defaultBranch=main', 'init', '--quiet']);
@@ -1117,19 +1137,15 @@ const prepare = (context, row, number) => {
       return runTo(log('gates'), ...npmCommandOf(['run', 'check']), { cwd: folder, env });
     });
   } else if (row.language === 'csharp') {
-    const downloaded = downloadedOf(readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8'));
+    const named = packagesInto(context, folder);
 
-    mkdirSync(join(folder, 'bead-release'));
-    for (const each of downloaded) {
-      cpSync(join(context.nupkg(), each), join(folder, 'bead-release', each));
-    }
     timed('dotnet build', () => {
       return runTo(log('gates'), 'dotnet', ['build', '-nologo'], { cwd: folder, env });
     });
 
     const locks = lockedPackagesOf(nugetLockOf(folder));
 
-    for (const each of downloaded) {
+    for (const each of named) {
       const packed = integrityOf(readFileSync(join(context.nupkg(), each)));
       const locked = locks.get(each);
 
@@ -1207,6 +1223,7 @@ const prepare = (context, row, number) => {
         runTo(log('clone-gates'), ...npmCommandOf(['run', 'check']), place);
       } else {
         nugetLockOf(clone);
+        packagesInto(context, clone);
         runTo(log('clone'), 'dotnet', ['build', '-nologo', '-p:RestoreLockedMode=true'], place);
       }
     });

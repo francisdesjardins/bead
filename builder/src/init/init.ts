@@ -254,9 +254,6 @@ const writtenAttributes = (folder: string): string => {
   return `${folder}/** text eol=lf linguist-generated=true`;
 };
 
-// the folder a C# service keeps its release's packages in
-const PACKAGES = 'bead-release/';
-
 // ! npm 12 installs an archive by its address only where the project allows it, and `root` allows
 // those package.json names, never a dependency's own
 const NPMRC = [
@@ -266,8 +263,8 @@ const NPMRC = [
 
 const SERVICE_IGNORED: Readonly<Record<Language, readonly string[]>> = Object.freeze({
   [Language.TYPESCRIPT]: ['node_modules/', '.beadc/', '.env', TODO_FILE],
-  // * the packages committed, which `dotnet new gitignore` leaves out by `*.nupkg`
-  [Language.CSHARP]: ['bin/', 'obj/', `!${PACKAGES}*.nupkg`, '.beadc/', '.env', TODO_FILE],
+  // * the packages restore downloads, held by packages.lock.json
+  [Language.CSHARP]: ['bin/', 'obj/', 'bead-release/', '.beadc/', '.env', TODO_FILE],
   [Language.RUST]: ['/target/', '.beadc/', '.env', TODO_FILE],
 });
 
@@ -365,11 +362,6 @@ const absentOf = (text: string, lines: readonly string[]): readonly string[] => 
   return lines.filter((line) => {
     return !held.has(line);
   });
-};
-
-// whether the file at `path` holds `line`
-const holdsLine = (path: string, line: string): boolean => {
-  return existsSync(path) && absentOf(readFileSync(path, 'utf8'), [line]).length === 0;
 };
 
 // the kinds a side's flag gives, each once, in the order given
@@ -1320,17 +1312,12 @@ export const initProject = async (
           leavesOf(project, service.commands)
         );
       }),
-      ignoresPackages: language === 'csharp' && holdsLine(join(folder, '.gitignore'), PACKAGES),
       ...(allowsRemote === undefined ? {} : { allowsRemote }),
       ...(choices.contract === undefined
         ? {}
         : { contract: { path: choices.contract, version: contractVersion } }),
       variables: variablesOf(project),
       ownServer: ownServerVariablesOf(project),
-      kinds: [...(project.server ?? []), ...(project.client ?? [])].map((transport) => {
-        return transport.kind;
-      }),
-      gateway: project.gateway,
       brokers: brokerKindsOf(project),
       additions,
       ...(held?.init !== undefined && compareVersions(held.init.beadc, REPORT_SINCE) < 0

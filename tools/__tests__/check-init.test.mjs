@@ -15,7 +15,6 @@ import {
   COOLED_DAYS,
   cooledOf,
   csharpEnvOf,
-  downloadedOf,
   envOf,
   flagsOf,
   forgottenByCargo,
@@ -29,6 +28,7 @@ import {
   moreLinesOf,
   moreOf,
   nugetLockOf,
+  packagesOf,
   pairsOf,
   planOf,
   reportsIn,
@@ -703,17 +703,15 @@ describe('the resolution', () => {
     }
   });
 
-  test('a C# project takes the packages its BEADC-TODO.md has a reader download, and no other', () => {
+  test("a C# project takes the packages of Bead's it names, and no other", () => {
     assert.deepEqual(
-      downloadedOf(
+      packagesOf(
         [
-          'curl -fsSL --create-dirs -o bead-release/A.1.0.0.nupkg https://example.test/A.1.0.0.nupkg',
-          'curl -fsSL --create-dirs -o bead-release/SHA256SUMS https://example.test/SHA256SUMS',
-          'Get-ChildItem bead-release/*.1.0.0.nupkg',
-          '',
+          '<PackageReference Include="FrancisDesjardins.Bead.Core" Version="1.0.0" />',
+          '<PackageReference Include="Google.Protobuf" Version="3.36.2" />',
         ].join('\n')
       ),
-      ['A.1.0.0.nupkg']
+      ['FrancisDesjardins.Bead.Core.1.0.0.nupkg']
     );
   });
 

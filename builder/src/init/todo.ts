@@ -3,20 +3,18 @@
 // `BEADC-TODO.md`, which a service init writes, git-ignores and prints (decision 0058): what the
 // service needs before it runs, then what its next procedure asks, and last the commands that run it.
 // Bead's libraries: the TypeScript archive by its release's address, which npm installs and the
-// lockfile holds by its sha512; the `.nupkg`s downloaded into `bead-release/`, checked by their sums
-// and committed, since NuGet restores from a feed or a folder alone; the Rust crates by their git
-// tag. Installing Bead's check names who made them. Then the lines that load `.env` under sh and
-// under PowerShell; the brokers, their compose lines, a key added by hand and two processes on one
-// broker; the contract's submodule, where it is a folder under the service; and what a second init's
-// choices add to the files the first wrote.
+// lockfile holds by its sha512; the `.nupkg`s that restore downloads into `bead-release/`; the
+// Rust crates by their git tag. Installing Bead's check names who made them. Then the lines that
+// load `.env` under sh and PowerShell; the brokers, their compose lines, a key added by hand and
+// two processes on one broker; the contract's submodule; and what a second init's choices add to
+// the files the first wrote.
 
 // dependencies
 
-import type { BrokerKind, TransportKind } from '../model/selection.ts';
+import type { BrokerKind } from '../model/selection.ts';
 import type { IVariable } from './environment.ts';
 import type { Language } from './init.ts';
 import { REPORT_LINES } from './reports.ts';
-import { BEAD_RELEASES } from './versions.ts';
 
 // types
 
@@ -44,18 +42,12 @@ export interface ITodo {
   readonly procedure: IProcedurePlaces;
   /** Whether a resolver, a command's or a hook of the project is left to write. */
   readonly leaves: boolean;
-  /** Whether `.gitignore` holds the line an earlier beadc wrote, which leaves the packages out. */
-  readonly ignoresPackages?: boolean;
   /** What the project's own `.npmrc` gave `allow-remote` before init, which init leaves as it is. */
   readonly allowsRemote?: string;
   /** The variables `main` reads, each with its default; a password with none. */
   readonly variables: readonly IVariable[];
   /** Where its clients connect, where it also serves: each defaults to its own server. */
   readonly ownServer?: readonly IVariable[];
-  /** The kinds of its transports, on either side. */
-  readonly kinds?: readonly TransportKind[];
-  /** Whether a gateway stands beside its server. */
-  readonly gateway?: boolean;
   /** The broker kinds it holds, in kind order. */
   readonly brokers?: readonly BrokerKind[];
   /** What a second init's choices add to each file the first wrote, line by line. */
@@ -84,10 +76,10 @@ const fenced = (language: string, lines: readonly string[]): string[] => {
 // first build then locks that one: the lock is held to the files checked
 const lockOf = (version: string): string[] => {
   return [
-    'The first build writes `packages.lock.json`, which holds the sha512 of each package it took, and each',
-    "later restore refuses any other. This machine's NuGet folder may have given it a package of that",
-    'version already there, so check after the build, under sh, then under PowerShell, that it holds the',
-    'files of `bead-release/`:',
+    'The first build writes `packages.lock.json` with the SHA-512 of each package. Use',
+    '`dotnet restore --locked-mode` to require the recorded dependency graph and hashes. The first',
+    'restore can take a cached package of the same version. Compare the lock with the files in',
+    '`bead-release/`, using sh or PowerShell:',
     '',
     ...fenced('sh', [
       `for each in bead-release/*.${version}.nupkg; do`,
@@ -145,59 +137,18 @@ const libraryOf = (todo: ITodo): string[] => {
     ];
   }
 
-  const kinds = new Set(todo.kinds ?? ['websocket']);
-  const files = [
-    'FrancisDesjardins.Bead.Core',
-    ...(kinds.has('websocket') ? ['FrancisDesjardins.Bead.Transport.WebSockets'] : []),
-    ...(kinds.has('http') ? ['FrancisDesjardins.Bead.Transport.Http'] : []),
-    ...(kinds.has('mqtt') ? ['FrancisDesjardins.Bead.Transport.Mqtt'] : []),
-    ...(kinds.has('amqp') ? ['FrancisDesjardins.Bead.Transport.Amqp'] : []),
-    'FrancisDesjardins.Bead.Protobuf',
-    ...(todo.gateway === true
-      ? ['FrancisDesjardins.Bead.Transcoding', 'FrancisDesjardins.Bead.Transcoding.Http']
-      : []),
-  ].map((name) => {
-    return `${name}.${todo.version}.nupkg`;
-  });
-
   return [
-    "## Bead's packages, in `bead-release/`",
+    "## Bead's packages, by their release's address",
     '',
-    "Download the release's packages into `bead-release/`, with its `SHA256SUMS`. The lines are the same",
-    'in bash and in PowerShell:',
+    '`dotnet build` is the whole step. Restore downloads the packages of Bead the project names into',
+    '`bead-release/`, which git ignores, and takes the rest from nuget.org.',
+    'The download target accepts a bare Bead version or a single version in brackets. For a range',
+    'or a centrally managed version, put the required packages in `bead-release/` before restoring.',
     '',
-    // ! no mkdir, no cd: PowerShell's mkdir on Windows fails on a folder that is there, and a cd
-    // after it is then not run
-    ...fenced(
-      'sh',
-      [...files, 'SHA256SUMS'].map((file) => {
-        return `curl -fsSL --create-dirs -o bead-release/${file} ${BEAD_RELEASES}/${tag}/${file}`;
-      })
-    ),
-    '',
-    'Check their sums, under sh, then under PowerShell. Each package says `OK`:',
-    '',
-    ...fenced('sh', ['(cd bead-release && sha256sum -c SHA256SUMS --ignore-missing)']),
-    '',
-    ...fenced('powershell', [
-      '$sums = Get-Content bead-release/SHA256SUMS',
-      `Get-ChildItem bead-release/*.${todo.version}.nupkg | ForEach-Object { "$($_.Name): $(if ($sums -contains "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)") { 'OK' } else { 'FAILED' })" }`,
-    ]),
-    '',
-    'A sum shows a download whole, not who made it. "Check the release\'s archives", in Bead\'s',
-    'docs/guides/installing.md, also checks who made it: run its `gh attestation verify` on each file of',
-    '`bead-release/`.',
-    '',
-    "Commit `bead-release/`: NuGet restores from a feed or a folder, never from a file's address, so a",
-    'clone builds from the packages you checked.',
+    '"Check the release\'s archives", in Bead\'s docs/guides/installing.md, checks who made them: run its',
+    '`gh attestation verify` on each file of `bead-release/`.',
     '',
     ...lockOf(todo.version),
-    ...(todo.ignoresPackages === true
-      ? [
-          '',
-          'An earlier beadc left them out of git: take the line `bead-release/` out of `.gitignore`.',
-        ]
-      : []),
   ];
 };
 
@@ -379,13 +330,12 @@ const additionsOf = (todo: ITodo): string[] => {
 export const todoText = (todo: ITodo): string => {
   const start = {
     typescript: ['npm install', 'npm run check', 'npm start'],
-    csharp: ['dotnet run'],
+    csharp: ['dotnet build', 'dotnet run'],
     rust: ['cargo run'],
   }[todo.language];
   const [kind] = todo.brokers ?? [];
   // what a reader does by the sections above before the commands that run it
   const conditions = [
-    ...(todo.language === 'csharp' ? ['`bead-release/` holds the packages'] : []),
     ...((todo.additions ?? []).length > 0 ? ['your files hold the lines above'] : []),
     ...(kind !== undefined && todo.language !== 'typescript' ? ['`.env` is loaded'] : []),
   ];
@@ -451,7 +401,7 @@ export const todoText = (todo: ITodo): string => {
       ? 'Commit `package-lock.json` and `.npmrc` with the project: npm 12 installs a clone by both. A `.npmrc`\nthat holds a token stays out of git, and a clone then sets `npm_config_allow_remote=root`.'
       : todo.language === 'rust'
         ? 'Commit `Cargo.lock` with the project.'
-        : 'Commit `bead-release/` and `packages.lock.json` with the project.',
+        : 'Commit `packages.lock.json` with the project.',
     '',
     'Git on Windows records no mode. There, this line lets a clone on Linux run `./beadc.sh`:',
     '',

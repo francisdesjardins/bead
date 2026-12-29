@@ -3,8 +3,6 @@ import { expect, test } from '@playwright/test';
 import type { Language } from '../init.ts';
 import { type IProcedurePlaces, type ITodo, todoText } from '../todo.ts';
 
-const RELEASE = 'https://github.com/francisdesjardins/bead/releases/download/v0.18.1';
-
 const textOf = (language: Language, given: Partial<ITodo> = {}): string => {
   return todoText({
     language,
@@ -51,33 +49,16 @@ test("the TypeScript TODO says what the project's own .npmrc gives, which init l
   expect(saysOf('all')).toContain('`allow-remote=all`, which init left.');
 });
 
-test("the C# TODO's download needs no folder made and no cd, which PowerShell on Windows skips where the folder is there, and its check is given for both shells", () => {
+test("the C# TODO downloads nothing: restore does, and NuGet's lock file holds what it took", () => {
   const todo = textOf('csharp');
 
-  expect(todo).not.toContain('mkdir');
-  expect(todo).not.toContain('\ncd ');
-
-  // * a message's package among them, which the project names from the start
-  for (const name of ['Core', 'Transport.WebSockets', 'Protobuf']) {
-    const file = `FrancisDesjardins.Bead.${name}.0.18.1.nupkg`;
-
-    expect(todo).toContain(`curl -fsSL --create-dirs -o bead-release/${file} ${RELEASE}/${file}\n`);
-  }
-
-  expect(todo).toContain('(cd bead-release && sha256sum -c SHA256SUMS --ignore-missing)');
-  expect(todo).toContain('```powershell\n$sums = Get-Content bead-release/SHA256SUMS\n');
-  expect(todo).toContain('run its `gh attestation verify` on each file of\n`bead-release/`.');
+  expect(todo).not.toContain('curl');
+  expect(todo).not.toContain('SHA256SUMS');
+  expect(todo).toContain('`dotnet build` is the whole step.');
+  expect(todo).toContain('`gh attestation verify` on each file of `bead-release/`');
   // ! a first build locks the package of that version the machine already held
   expect(todo).toContain('for each in bead-release/*.0.18.1.nupkg; do\n');
-  expect(todo).toContain('`dotnet nuget locals global-packages --clear`');
-  expect(todo).toContain('Commit `bead-release/` and `packages.lock.json` with the project.');
-});
-
-test('the C# TODO has the line an earlier beadc wrote taken out of .gitignore, where it is there', () => {
-  const line = 'take the line `bead-release/` out of `.gitignore`';
-
-  expect(textOf('csharp', { ignoresPackages: true })).toContain(line);
-  expect(textOf('csharp')).not.toContain(line);
+  expect(sectionOf(todo, 'Commit')).toContain('Commit `packages.lock.json` with the project.');
 });
 
 test("the TODO's steps to add a procedure are the ones the project's choices ask", () => {
@@ -150,7 +131,7 @@ test('the TODO ends on the commands that run the service, after what they ask fi
   );
   expect(nextOf(textOf('rust'))).toBe('## Next\n\nRun it:\n\n```sh\ncargo run\n```');
   expect(nextOf(textOf('csharp', { brokers: ['mqtt'] }))).toBe(
-    '## Next\n\nOnce `bead-release/` holds the packages and `.env` is loaded, run it:\n\n```sh\ndocker compose up -d --wait\ndotnet run\n```'
+    '## Next\n\nOnce `.env` is loaded, run it:\n\n```sh\ndocker compose up -d --wait\ndotnet build\ndotnet run\n```'
   );
 });
 

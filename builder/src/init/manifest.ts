@@ -36,6 +36,8 @@ interface IForm {
   readonly parted?: boolean;
   /** The setting a manifest of an earlier beadc may lack, a line of its own. */
   readonly setting?: string;
+  /** What it may lack besides, from its first line to its last. */
+  readonly block?: { readonly from: string; readonly to: string };
 }
 
 /** What {@link manifestHeldOf} reads of a project's manifest. */
@@ -131,6 +133,7 @@ const FORMS: readonly IForm[] = [
     },
     release: /(?<=\bVersion(?:Override)?\s*=\s*["'])[^"']*\d+\.\d+\.\d+[^"']*/iu,
     setting: '<RestorePackagesWithLockFile>',
+    block: { from: '<Target Name="FetchBeadRelease"', to: '</Target>' },
   },
   {
     manifest: /^Cargo\.toml$/u,
@@ -297,7 +300,23 @@ export const manifestHeldOf = (
     return !file.held.includes(line.trim());
   };
   const unread: string[] = [];
-  const pairs = heldLinesOf(file.after, form).flatMap(({ text: line, opening }): IPair[] => {
+  const plan = heldLinesOf(file.after, form);
+  const { block } = form;
+  // * the block's own lines, where the file lacks it
+  const from =
+    block === undefined || file.held.includes(block.from)
+      ? -1
+      : plan.findIndex(({ text }) => {
+          return text.includes(block.from);
+        });
+  const to = plan.findIndex(({ text }, index) => {
+    return index >= from && block !== undefined && text.includes(block.to);
+  });
+  const pairs = plan.flatMap(({ text: line, opening }, index): IPair[] => {
+    if (from !== -1 && index >= from && index <= to) {
+      return [{ is: line, named: false }];
+    }
+
     const name = form.line.exec(line)?.[1];
 
     if (name === undefined) {

@@ -79,12 +79,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
   `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency
   until you change it.
-- `beadc init` has a C# project commit the packages of `bead-release/`, so a clone builds without
-  downloading them again. `BEADC-TODO.md` downloads them by lines that are the same in bash and in
-  PowerShell. A project written before takes the line `bead-release/` out of its `.gitignore` first.
-- A C# project `beadc init` writes sets `RestorePackagesWithLockFile`: `packages.lock.json` holds
-  the SHA-512 of each package, and `BEADC-TODO.md` shows how to compare those hashes with the
-  files you checked. Use `dotnet restore --locked-mode` to require the recorded dependency graph.
+- A C# project from `beadc init` downloads Bead's release packages into `bead-release/` during
+  `dotnet restore` or `dotnet build`. Commit `packages.lock.json` and let git ignore the archives.
+  Use `dotnet restore --locked-mode` to require the recorded dependencies and package hashes.
+  When adding a choice, `beadc init` shows the edits for an older project's `.csproj`.
 - A project `beadc init` writes holds from the start the packages a first message needs, in the
   three languages.
 - `BEADC-TODO.md` gives the steps that add a procedure, by the files the project's choices give, and
