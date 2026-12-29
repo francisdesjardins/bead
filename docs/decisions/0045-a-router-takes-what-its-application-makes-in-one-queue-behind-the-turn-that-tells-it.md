@@ -148,8 +148,9 @@ under `listener` and the twins below hold it. Each side keeps four rules.
    fails unsent — a `DisconnectError`, a `DisconnectException`, a `CallError::Disconnected` — "the
    router was disposed", a reason kept apart from "the router was disposed before the answer". A
    server's dispose sets it before anything else, a later one's too, since another thread may have
-   made the first. The state's mark is set by the dispose's own job in the FIFO, the first thing
-   that job does, with the pending calls rejected. What came before the dispose goes, the turn it
+   made the first. The state's mark is set by the dispose's own job in the FIFO, with
+   the pending calls rejected. Ahead of it, that job cancels at their peer the calls whose signal ended
+   first, as 10.1 of the spec asks. What came before the dispose goes, the turn it
    was made in included. A client's dispose keeps this order for a transport that
    holds a connection: it awaits its router's dispose, the job's end and not the mark, before it
    disposes its transport, so what came before it goes on a transport still open. One that holds
@@ -268,7 +269,7 @@ message, a client's router's too: a thread may have read the handle's ahead of a
 is queued first.
 
 On the Rust side, `Disposal` is the handle's mark, set at once by `dispose`, and the state holds its
-own, set first by the dispose's job and by `end`. The ending state's own deferrals, once its owner
+own, set by the dispose's job behind those cancels, and first by `end`. The ending state's own deferrals, once its owner
 panics, go to a buffer of the state's own that the owner runs next, each job within a guard, the
 owner having closed its queue and counted what it held as unrun; what a listener makes while the
 router ends meets the closed queue and fails `Disconnected`. On the TypeScript side the core holds
@@ -276,14 +277,20 @@ both: the handle's, set at once by its `[Symbol.dispose]` and given by its `isDi
 the state's, set at once outside a telling and within one in the dispose's later turn, with
 `rejectPending`; each facade holds a handle's mark of its own, set at once by its
 `[Symbol.dispose]` and read by its `request` and `respond`. On the C# side `_isDisposed` is the
-handle's mark, set at once, and the state's is set first in the job the dispose queues, with
+handle's mark, set at once, and the state's is set behind those cancels in the job the dispose queues, with
 `RejectPending`.
 
-| What waits for its turn | Rust              | TypeScript          | C#            |
-| ----------------------- | ----------------- | ------------------- | ------------- |
-| A call's signal         | `Disposal::watch` | `createCallSignals` | `CallSignals` |
+| What is followed | Rust              | TypeScript          | C#            |
+| ---------------- | ----------------- | ------------------- | ------------- |
+| A call's signal  | `Disposal::watch` | `createCallSignals` | `CallSignals` |
 
-Until a waiting call's turn, the first mark stands. A signal that ended first fails the call as cancelled. A dispose marked first fails the call as disposed.
+What comes first ends a call that waits for its connection to authenticate or has gone: its signal,
+its connection's close or its router's dispose. A close and a dispose each end their calls in a
+later turn, where a signal ended meanwhile would read as ended first. So each notes what had ended
+as it is made. A dispose's mark sets aside every signal that had not ended. A close's, noted on the
+thread that tells it, keeps the signals of its connection that had: a call made behind the close may
+go on a client's next connection, where its signal still ends it. A call whose turn has not come is
+on no connection yet: its signal ends it, a close come first or not.
 
 **The conformance.** Four conversations of `spec/conversations.json` carry a `listener`,
 `{"telling": "report" | "read" | "activity", "command": "clock"}`, the corpus's scripted listeners: the
@@ -339,6 +346,16 @@ threads, the dispose and the broker, each cited by a row of the matrix:
 - a session's timeout is told, then the end of the session it ends;
 - a call whose session a listener deletes as its message comes runs in the session it came in;
 - a call whose signal ends after its router's dispose and before its turn fails as disposed, and one whose signal ended before that dispose as cancelled;
+- a call that waits for authentication fails as disposed when its signal or its timeout ends after the
+  dispose, and as cancelled when its signal ended before;
+- a call whose signal ends after its connection closed fails as closed, and one whose signal ended
+  before as cancelled; a command alike;
+- a call whose signal ends once its connection authenticated, and before its request goes, goes
+  nowhere;
+- an authentication under way as its connection closes, or as its router is disposed of, is counted as
+  closed;
+- a call under way whose signal's own listener disposes of its router ends as cancelled;
+- a call whose signal ends before its turn goes nowhere and counts nothing;
 - a call whose signal had ended as it was made is refused behind a programmer's error, and counts nothing;
 - a client's call that names a notification its router does not hold fails as disposed once its router was;
 - a resolver its server refuses once its service is offered is not kept;
@@ -677,3 +694,20 @@ Judged: `spec/spec.md` at 9.0, 13.6, 13.10 and 15.12, records 0045 and 0046, `do
 | Q5 (revises round 14, V1). "The two others merge none" is false of Rust                                                                                                                        | Accepted. Run, a listener that hands its side three messages hears four activities on TypeScript and C#, two on Rust, which stamps in the turn that takes the message. The reason in `tools/twins.tsv` says it. The merge stays bound to a line that another thread tells                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Judged: `spec/spec.md` at 9.0, 9.2, 12.2, 13.10 and 15.12, records 0013, 0033, 0045 and 0046, `docs/support.md`, `tools/twins.tsv`, the CHANGELOG, `SessionManager.cs`, `Tellings.cs`, `Server.cs`, `RouterCore.cs`, `RouterServer.cs`, `RouterTypes.cs`, `AnsweringCalls.cs`, `session-manager.ts`, `router-server.ts`, `server.rs`, `router/server.rs`, their tests, and the third round's ten patches; dissent by claude-opus-5-6 at xhigh effort.
+
+### On a signal that ends beside a close or a dispose, a sixteenth round
+
+| Objection                                                                                                | Answer                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1. On C# the patch sends a request its caller had already cancelled                                     | Accepted. A call that waits reads its signal again as its wait succeeds, on C# and on Rust, whose released code sent the request too. A twin on the three sides, past 15.12's two seconds                                                                                                                                               |
+| T2. A waiting call whose signal's own listener closes the connection ends as closed                      | Accepted, and further than asked. A close notes, as it is told and ahead of its turn, which signals of its connection had ended by then, for a call that waits and for one that went. A close speaks of its own connection alone: a call made behind it may go on a client's next one. A twin for a client's call and one for a command |
+| T3. A call that ends as cancelled beside a dispose never sends its CANCEL                                | Accepted. Spec 10.1 owes it, and its peer's resolver ran on. The dispose's job tells the peer of each call its signal ended, by the cancel each side has, ahead of the state's mark. The twins that count such a call read what went                                                                                                    |
+| T4. On TypeScript, a dispose or a close just behind the access token's arrival is an unhandled rejection | Accepted. A connection gone since the token came starts no authentication, and the promise is heard all the same. A TypeScript test plays each step from the token to its request                                                                                                                                                       |
+| T5. On TypeScript an authentication sent between the dispose's mark and its job counts cancelled         | Accepted. The authentication's request hears its own bound alone, so its connection's end or the dispose closes it as any other call, and no signal is followed past the mark. The test of T4 reads the counts                                                                                                                          |
+| T6. The new sentence of spec 9.1 is not true on Rust                                                     | Accepted. The three sides now agree on a signal, a close and a dispose in every order played, and the sentence names the three. It leaves the timeout and the answer out                                                                                                                                                                |
+| T7. Two sides still differ for a derived signal, and the reason given for the rule is not true on .NET   | Accepted. A `platform` row of the matrix and a test on each of the two sides. The reason speaks of a token of its own source                                                                                                                                                                                                            |
+| T8. A C# call that gives no signal pays, and one that gives a token pays more                            | Accepted. The followed signal is let go of where the call ends, with no async frame added. Without a token a call takes 3,380 bytes gone and 3,274 waiting, where it took 3,444 and 3,449. With one it takes 3,737 and 3,632, where it took 3,609 and 3,614                                                                             |
+| T9. The matrix row's kind is wrong                                                                       | Accepted. It is `open`, and says what closing it takes                                                                                                                                                                                                                                                                                  |
+| T10. Left behind by the patch                                                                            | Accepted, all four. The comment says what the tokens are followed for, `ready` takes a timeout alone, so a call has one listener on its signal, the CHANGELOG quotes no test's timeout, and the draft's reference is corrected                                                                                                          |
+
+Judged: `spec/spec.md` at 9.1, 9.10, 10.1, 10.4, 13.14 and 15.12, `spec/debugging.md` at 9.1, 9.3, 9.6 and 9.7, this record, `docs/support.md`, `tools/twins.tsv`, the CHANGELOG, `call-signals.ts`, `router/core.ts`, `router/requester.ts`, `router-client.ts`, `router-server.ts`, `credentials/authenticating.ts`, `CallSignals.cs`, `RouterCore.cs`, `RouterCore.Requester.cs`, `RouterClient.cs`, `RouterServer.cs`, `Authenticating.cs`, `router/core.rs`, `router/requester.rs`, `router/client.rs`, `router/server.rs`, `credentials/authenticating.rs`, and their tests; dissent by claude-opus-5-6 at xhigh effort.

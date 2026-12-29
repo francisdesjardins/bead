@@ -467,10 +467,11 @@ event throws is dropped (section 15.1).
 9.1. A call is a request and its answer, under one call id on one connection. Either side opens
 calls: a client its requests, a server its commands to a client. A call its application makes before
 it disposes of the side goes. One made after fails before it goes, and its failure says it was never
-sent. A call cancelled before it goes is not sent; one cancelled once its side is disposed of fails
-as the dispose fails it. A requester draws its call ids in its own parity (section 3.5), from the
-first again once past the last, and skips those it waits on, those it reserved (section 10) and
-those it holds otherwise, a subscription's. A requester with no call id free in its parity fails its
+sent. A call cancelled before it goes is not sent. What comes first ends a call, gone or not: its
+caller's cancel, its connection's close (section 9.10) or its side's dispose. So one cancelled once
+its side is disposed of fails as the dispose fails it. A requester draws its call ids in its own
+parity (section 3.5), from the first again once past the last, and skips those it waits on, those it
+reserved (section 10) and those it holds otherwise, a subscription's. A requester with no call id free in its parity fails its
 call before it goes, with `CAPACITY_EXCEEDED`. So does a requester whose calls waiting on the
 connection number `maximumAnsweringCalls` (section 12.2), drawing no call id, as an HTTP/2 endpoint
 never passes the streams its peer lets it open
