@@ -1767,10 +1767,15 @@ impl Inner {
         Ok(Some(RequestCredential::Jwt(token.to_owned())))
     }
 
-    // the taken body's answer (7.6.26): a failure of its own, its words reported, never in its
-    // problem; over HTTP/1 its connection closed, since what is left of the body is never read
+    // the taken body's answer (7.6.26), its words reported
     fn refuse_taken(&self, exchange: &Exchange) {
         self.report_words("a body read before the gateway took its request");
+        self.fail_unread(exchange);
+    }
+
+    // a failure of its own behind a body left unread, never told in its problem; over HTTP/1 its
+    // connection closed, since what is left of the body is never read
+    fn fail_unread(&self, exchange: &Exchange) {
         exchange.is_body_read.store(false, Ordering::SeqCst);
         self.answer_problem((exchange, problem_of_own(OwnFailure::Failed, "")), None);
     }
@@ -2048,6 +2053,10 @@ impl Inner {
             ),
             Unread::Taken => self.refuse_taken(exchange),
             Unread::Gone => exchange.outlet.cut(None),
+            Unread::Failed(error) => {
+                self.report(&RouterError::Other(Arc::clone(error)));
+                self.fail_unread(exchange);
+            }
             // * what HTTP cannot frame, answered as HTTP answers it, unmarked, its socket closed,
             // as the HTTP transport answers a malformed chunk
             Unread::Malformed => {

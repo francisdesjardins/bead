@@ -378,6 +378,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   already holds the message to its rate.
 - On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
   that holds a NUL is answered 400. A gateway told its application an error for each.
+- On the Rust side, a gateway mounted by `HttpGateway::answer` answers 500 and reports the error when a stream the
+  application put in the body's place fails. It cut the connection and reported nothing. A body the application
+  wraps in a type of its own is read as hyper's: a chunk HTTP cannot frame is answered 400.
 - On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
   to each, since that server gives no raw target.
 - On the C# side, a cookie that holds an octet that is no UTF-8 no longer ends the HTTP/2 session, with
