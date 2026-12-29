@@ -528,7 +528,7 @@ stays the one metrics and filters read.
 | C#         | A failure whose C# name is `Code`, a member of `object`, or the rpc name of a procedure that lists it                                                                                                                                                                                                                                                                                                                  |
 | C#         | A service whose name starts with `BeadWiring`, or a message or an enum of a service's C# namespace that does                                                                                                                                                                                                                                                                                                           |
 
-Two more depend on what a C# output declares beside its first service. A gateway's routes are the class
+Two more depend on what a C# output declares in the namespace of its own files. A gateway's routes are the class
 `HttpRoutes`, and the procedures of a server that names its transports are `ServedProcedures`. `generate`
 refuses a message or an enum of that name in an output that holds both, and beadc refuses the server transport
 key `servedProcedures`, since a C# class has no member of its own name.

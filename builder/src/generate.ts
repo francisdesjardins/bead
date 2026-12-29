@@ -740,8 +740,8 @@ const routeFindingsOf = (
   return diagnostics;
 };
 
-// the messages and enums a C# output holds under the name of a type it declares beside its first
-// service, HttpRoutes for its gateway and ServedProcedures for its server's transports
+// the messages and enums a C# output holds under the name of a type it declares in the namespace of
+// its own files, HttpRoutes for its gateway and ServedProcedures for its server's transports
 // (NAME_TARGET). ! One it holds alone: a contract whose outputs declare neither, or that writes the
 // message in no file of theirs, keeps the name
 const declaredTypeFindingsOf = (
