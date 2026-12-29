@@ -15,6 +15,7 @@
 //! client. A connection its router paused is held by its participant, never its link (spec 15.12,
 //! 15.23).
 
+use core::error::Error;
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, Waker};
@@ -164,8 +165,8 @@ struct ServerState {
     has_asked: bool,
     // whether its start is under way, until its names settled
     is_starting: bool,
-    // the link whose end it last reported as its broker's refusal
-    ending: Option<u64>,
+    // the cause of its broker's refusal it last reported
+    ending: Option<Arc<dyn Error + Send + Sync>>,
     accepts: u64,
     arrivals: u64,
 }
@@ -260,17 +261,15 @@ impl ServerInner {
         locked(&self.state).is_starting && self.names.iter().any(|served| served == name)
     }
 
-    // whether `refusal` is of a link's end it reported already: one that refused several of its names
-    // is one refusal, reported once
+    // whether `refusal` is of a cause it reported already, the same one its adapter gave: a link's end
+    // that refused several of its names is one refusal, reported once
     fn has_reported(&self, refusal: &BrokerError) -> bool {
-        let Some(ending) = refusal
-            .subscription_refusal()
-            .and_then(|refusal| refusal.ending)
-        else {
+        let Some(ending) = refusal.denied_source() else {
             return false;
         };
+        let former = locked(&self.state).ending.replace(Arc::clone(ending));
 
-        locked(&self.state).ending.replace(ending) == Some(ending)
+        former.is_some_and(|former| core::ptr::addr_eq(Arc::as_ptr(&former), Arc::as_ptr(ending)))
     }
 
     // its stop's body, in its participant's turn: its names let go, each unsubscription handed at
@@ -1312,8 +1311,12 @@ impl Naming {
                     return;
                 }
 
-                // * its adapter's words alone: a refusal of its broker's, or its own bound passed
-                let error = reported(format!("the name {name} is not served: {reason}"));
+                // * its adapter's words, its error their source: a refusal of its broker's, or its own
+                // bound passed
+                let error = RouterError::Other(Arc::new(BrokerError::caused(
+                    format!("the name {name} is not served: {reason}"),
+                    Arc::new(reason),
+                )));
 
                 config.trace_report(&error, || None);
                 server.report((&error, None));
@@ -1468,7 +1471,7 @@ impl Answering {
     }
 
     fn is_refused(&self) -> bool {
-        matches!(&*locked(&self.answer), Answer::Read(Err(reason)) if reason.subscription_refusal().is_some())
+        matches!(&*locked(&self.answer), Answer::Read(Err(reason)) if reason.is_denied())
     }
 
     fn take(&self) -> Option<Result<(), BrokerError>> {

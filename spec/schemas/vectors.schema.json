@@ -31,6 +31,7 @@
     "mqttPublishBounds",
     "mqttFirstBytes",
     "mqttAcknowledgementCodes",
+    "mqttMalformed",
     "mqttConnect",
     "amqpMessages",
     "amqpPublishBounds"
@@ -646,6 +647,21 @@
             "uniqueItems": true,
             "items": { "type": "integer", "minimum": 0, "maximum": 255 }
           }
+        }
+      }
+    },
+    "mqttMalformed": {
+      "description": "MQTT 5 packets too short for their Packet Identifier, or of one of 0, each of which loses its link (section 15.29).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "bytes"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "bytes": { "$ref": "common.schema.json#/$defs/bytes" }
         }
       }
     },

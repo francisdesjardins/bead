@@ -35,6 +35,7 @@ import {
   numberOf,
   originWordsOf,
   schemeNameOf,
+  shownLinesOf,
   shownOf,
   spanOf,
   violationFieldOf,
@@ -81,7 +82,7 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
         ...label,
         make('span', {
           className: typeof node === 'string' ? 'string' : '',
-          text: JSON.stringify(node),
+          text: shownOf(JSON.stringify(node)),
         }),
       ],
       className: 'leaf',
@@ -111,9 +112,9 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
             : "… past the preview's budget"
       );
     case 'other':
-      return leaf(node.text);
+      return leaf(shownOf(node.text));
     case 'text':
-      return leaf(`${JSON.stringify(node.text)}… ${numberOf(node.more)} more characters`);
+      return leaf(`${shownOf(JSON.stringify(node.text))}… ${numberOf(node.more)} more characters`);
     case 'array':
     case 'map':
     case 'object':
@@ -124,13 +125,13 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
   const children: Node[] =
     node.type === 'object'
       ? node.entries.map(([name, entry]) => {
-          return treeViewOf(entry, JSON.stringify(name));
+          return treeViewOf(entry, shownOf(JSON.stringify(name)));
         })
       : node.type === 'map'
         ? node.entries.map(([name, entry]) => {
             return treeViewOf(
               entry,
-              typeof name === 'object' && name !== null ? '{…}' : JSON.stringify(name)
+              typeof name === 'object' && name !== null ? '{…}' : shownOf(JSON.stringify(name))
             );
           })
         : node.items.map((item) => {
@@ -184,7 +185,7 @@ const payloadBlockOf = (
 
   const tree = payload.tree ?? treeOfText(payload.text);
   const isBranching = isBranch(tree);
-  const raw = make('pre', { text: payload.text });
+  const raw = make('pre', { text: shownLinesOf(payload.text) });
   const body =
     isBranching && tree !== undefined
       ? make('div', { children: [treeViewOf(tree)], className: 'tree' })
@@ -494,7 +495,7 @@ const diffBlockOf = (
             children: lines.map(({ change, text }) => {
               return make('span', {
                 className: change,
-                text: `${change === 'added' ? '+ ' : change === 'removed' ? '- ' : '  '}${text}`,
+                text: `${change === 'added' ? '+ ' : change === 'removed' ? '- ' : '  '}${shownOf(text)}`,
               });
             }),
             className: 'diff',

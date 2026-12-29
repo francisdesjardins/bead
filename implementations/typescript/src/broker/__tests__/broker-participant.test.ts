@@ -21,6 +21,7 @@ import {
   BROKER_PUBLISHED,
   createBrokerParticipant,
 } from '../broker-participant';
+import { BrokerDeniedError } from '../broker-denied-error';
 import { ACCEPT_TIMEOUT } from '../broker-transport-server';
 import { CancelError, ConnectError, GenericError, ProgrammerError } from '../../transport/errors';
 import {
@@ -2689,10 +2690,13 @@ test.describe('broker participant', () => {
         await accepted();
       }
 
+      // ! its broker's own refusal as its stop is under way, which that stop silences too
       closes.shift()?.(
         outcome === 'no subscriber'
           ? BROKER_PUBLISHED.NO_SUBSCRIBER
-          : new GenericError('a PUBACK of 0x87, Not authorized')
+          : outcome === 'stopped'
+            ? new BrokerDeniedError('a PUBACK of 0x87, Not authorized')
+            : new GenericError('a PUBACK of 0x87, Not authorized')
       );
       await closing;
 
@@ -2999,10 +3003,13 @@ test.describe('broker participant', () => {
       });
 
       if (path === 'OPEN failed by its link loss') {
-        // * its link lost as its OPEN's word is held: the connect fails at once
+        // * its link lost as its OPEN's word is held, then that word failed by that loss
         await until(() => {
           return held.length === 1;
         }, `its OPEN held: ${path}`);
+        adapter.on('down', () => {
+          settles.shift()?.(new GenericError('its link was lost'));
+        });
         adapter.lose();
       } else if (path !== 'OPEN refused') {
         await until(() => {
@@ -3044,11 +3051,6 @@ test.describe('broker participant', () => {
       }
 
       const failed = (await connecting) as Error;
-
-      // * its OPEN's held word fails once its connect did: a late failure, dropped
-      if (path === 'OPEN failed by its link loss') {
-        settles.shift()?.(new GenericError('a PUBACK of 0x87, Not authorized'));
-      }
 
       // * what ended it, named, its cause where it is a refusal or a loss of its own; its link's
       // loss as a connect awaiting its answer fails; its server's close or its participant's stop

@@ -21,10 +21,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::broker::adapter::{BrokerError, BrokerPublished};
-use crate::broker::parcel::{Parcel, flags, is_token, kind_named, kinds, write_parcel};
+use crate::broker::parcel::{Parcel, flags, is_token, kinds, write_parcel};
 use crate::broker::participant::{
-    BrokerParticipant, BrokerRefusal, BrokerRefusedError, ConnectionOwner, End, Pair,
-    ParticipantState, Peer, PendingConnect, Setup, StopRecord, attributed,
+    AskedUnder, BrokerParticipant, BrokerRefusedError, ConnectionOwner, End, OpenWord, Pair,
+    ParticipantState, Peer, PendingConnect, Setup, StopRecord, attributed, open_refused,
 };
 use crate::broker::sequence::fits;
 use crate::failures::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
@@ -416,16 +416,6 @@ async fn opening(
             let accepted = Arc::clone(&asked);
 
             *locked(&asked.opener) = Some(opener);
-            state.await_answer((
-                opener,
-                PendingConnect {
-                    accept: Box::new(move |state: &mut ParticipantState, accept: &Parcel| {
-                        accepting.accepted((&accepted, state, accept))
-                    }),
-                    settled: answered,
-                    end: Arc::clone(&asked.end),
-                },
-            ));
 
             let mut open = Parcel::of(kinds::OPEN);
 
@@ -434,13 +424,13 @@ async fn opening(
             } else {
                 0
             });
-            // * the incarnation it goes under, which a refusal of it is judged against
-            let incarnation = config.incarnation();
+            // * the link and the stop it goes under, which a refusal of it is judged against
+            let under = config.asked_under();
 
             open.opener = opener;
             open.sequence = 1;
             open.id = Some(config.id.clone());
-            open.incarnation = Some(incarnation);
+            open.incarnation = Some(under.incarnation);
             open.bound = Some(config.receive_bound);
 
             // * its time from its start: its OPEN lives in its broker what is left of it
@@ -454,15 +444,30 @@ async fn opening(
 
             config.trace_tx((&topic, &payload, &open), || None);
 
-            Some((config.publish((topic, payload, left)), incarnation))
+            let published = config.publish((topic, payload, left));
+            let word = Arc::new(OpenWord::default());
+
+            state.await_answer((
+                opener,
+                PendingConnect {
+                    accept: Box::new(move |state: &mut ParticipantState, accept: &Parcel| {
+                        accepting.accepted((&accepted, state, accept))
+                    }),
+                    settled: answered,
+                    end: Arc::clone(&asked.end),
+                    word: Arc::clone(&word),
+                },
+            ));
+
+            Some((published, word, under))
         })
         .await;
-    let Ok(Some((published, incarnation))) = opened else {
+    let Ok(Some((published, word, under))) = opened else {
         return client.end((&attempt, ConnectEnd::Disposed));
     };
 
     let mut answer = answer;
-    let mut word = Some(published);
+    let mut published = Some(published);
     // * the first of its answer and its OPEN's word, its answer first where both came: a word that
     // comes after its answer is late, dropped, and dropping it cancels nothing
     let answered = loop {
@@ -471,7 +476,7 @@ async fn opening(
                 return Poll::Ready(Ok(answered));
             }
 
-            word.as_mut().map_or(Poll::Pending, |published| {
+            published.as_mut().map_or(Poll::Pending, |published| {
                 published.as_mut().poll(context).map(Err)
             })
         })
@@ -481,22 +486,26 @@ async fn opening(
             Err(said) => said,
         };
 
-        word = None;
+        published = None;
 
         match said {
             // * a broker that says nothing serves the name fails the connect at once (spec 15.18)
             Ok(BrokerPublished::NoSubscriber) => {
                 return client.settle((
                     &attempt,
-                    Err(BrokerRefusedError::new(BrokerRefusal::new(
-                        BrokerRefusedError::NO_SUBSCRIBER,
-                    ))
-                    .connect_error()),
+                    Err(BrokerRefusedError::no_subscriber().connect_error()),
                 ));
             }
-            Ok(_) => {}
+            // * its link lost before that word: no answer comes (spec 15.21)
+            Ok(_) => {
+                if let Some(lost) = word.take() {
+                    let failed = TransportError::Connect(ConnectError::new(lost));
+
+                    return client.settle((&attempt, Err(failed)));
+                }
+            }
             Err(error) => {
-                let failed = judged(&participant, (error, incarnation)).await;
+                let failed = judged((&participant, &word), (error, under)).await;
 
                 // ! an answer taken before its word was judged came first: the word is late
                 match answer.try_recv() {
@@ -569,32 +578,30 @@ async fn opening(
     }
 }
 
-// its OPEN's word failed, judged in its participant's turn against the incarnation it went under:
+// its OPEN's word failed, judged in its participant's turn against what it was asked under:
 // its broker's refusal, the adapter's error its cause; else its participant's stop; else its
 // link's loss, as a connect awaiting its answer fails (spec 15.21)
 async fn judged(
-    participant: &BrokerParticipant,
-    (error, incarnation): (BrokerError, u128),
+    (participant, word): (&BrokerParticipant, &OpenWord),
+    (error, under): (BrokerError, AskedUnder),
 ) -> TransportError {
     let refused = participant
         .run(move |state: &mut ParticipantState| {
             state
                 .config
-                .refusal_of((kinds::OPEN, &error), incarnation)
+                .refusal_of((kinds::OPEN, &error), &under)
                 .map(|_| error)
         })
         .await;
     let config = participant.config();
 
     match refused {
-        Ok(Some(error)) => TransportError::Connect(ConnectError::caused(
-            format!("its broker refused {}: {error}", kind_named(kinds::OPEN)),
-            Arc::new(error),
-        )),
-        Ok(None) => TransportError::Connect(ConnectError::new(format!(
-            "the link of {} went down as it connected",
-            config.id
-        ))),
+        Ok(Some(error)) => open_refused(error),
+        Ok(None) => {
+            TransportError::Connect(ConnectError::new(word.lost().unwrap_or_else(|| {
+                format!("the link of {} went down as it connected", config.id)
+            })))
+        }
         Err(_) => TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)),
     }
 }

@@ -1,3 +1,1 @@
 #nullable enable
-Bead.Transcoding.Http.HttpGatewayOptions.KeepAliveTimeout.get -> System.TimeSpan?
-Bead.Transcoding.Http.HttpGatewayOptions.KeepAliveTimeout.init -> void

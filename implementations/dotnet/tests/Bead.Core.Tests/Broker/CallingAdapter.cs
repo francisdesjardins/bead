@@ -517,16 +517,16 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
     /// <summary>
     /// Settles the parcel of a kind it holds its participant published first: refused with
-    /// <paramref name="failure"/> where one is given, taken by no subscriber otherwise.
+    /// <paramref name="failure"/> where one is given, <paramref name="published"/> otherwise.
     /// </summary>
-    public bool SettleParcel(Exception? failure = null)
+    public bool SettleParcel(Exception? failure = null, BrokerPublished published = BrokerPublished.NoSubscriber)
     {
         if (!_parcels.TryDequeue(out var settle))
         {
             return false;
         }
 
-        return failure is null ? settle.TrySetResult(BrokerPublished.NoSubscriber) : settle.TrySetException(failure);
+        return failure is null ? settle.TrySetResult(published) : settle.TrySetException(failure);
     }
 
     // * it waits for its stop's token, then fails, saying so

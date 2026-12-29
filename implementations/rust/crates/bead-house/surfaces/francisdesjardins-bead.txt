@@ -456,9 +456,12 @@ crate::broker::adapter
     derives Clone
   enum BrokerError #[non_exhaustive]
     Refused(ProgrammerError)
+    Denied { message: String, source: Option<Arc<dyn Error + Send + Sync>> } #[non_exhaustive]
     Failed { message: String, source: Option<Arc<dyn Error + Send + Sync>> } #[non_exhaustive]
     fn failed<M: Into<String>>(message: M) -> Self
     fn caused<M: Into<String>>(message: M, source: Arc<dyn Error + Send + Sync>) -> Self
+    fn denied<M: Into<String>>(message: M) -> Self
+    fn denied_by<M: Into<String>>(message: M, source: Arc<dyn Error + Send + Sync>) -> Self
     implements Display, Error, From
     derives Clone, Debug
   trait BrokerListener: Send + Sync

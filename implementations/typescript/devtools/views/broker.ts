@@ -2,7 +2,7 @@
 
 import type { IParticipantInspection } from '../../src/debug/participant';
 import type { IParticipantRecord, ISourceRecord } from '../messages';
-import { bytesOf, clockOf, shownOf } from '../model/words';
+import { bytesOf, clockOf, shownLinesOf, shownOf } from '../model/words';
 import { keyOfRecord, currentOf, listen, factsOf, make } from './dom';
 
 // interfaces
@@ -292,7 +292,7 @@ export const brokerViewOf = (options: {
       ...(selectedParts === undefined ? [] : [factsOf([['Carried / parts', selectedParts]])]),
       selected === undefined
         ? make('p', { text: 'Select a row to inspect its recorded fields.' })
-        : make('pre', { text: JSON.stringify(selected, null, 2) }),
+        : make('pre', { text: shownLinesOf(JSON.stringify(selected, null, 2)) }),
     ],
   });
   const table = make('div', {

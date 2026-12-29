@@ -544,7 +544,7 @@ internal sealed class BrokerConnection
 
         _unsent += bytes.Length;
 
-        var epoch = _participant.LinkEpoch;
+        var asked = _participant.AskedUnder;
         var published = _participant.Publish(new BrokerPublication { Topic = PeerInbox, Payload = bytes, ExpiresAfter = expiresAfter }, parcel);
 
         _ = published.ContinueWith(
@@ -553,7 +553,7 @@ internal sealed class BrokerConnection
                 _participant.Scheduler.Post(() =>
                 {
                     _unsent -= bytes.Length;
-                    Published((parcel, done), epoch);
+                    Published((parcel, done), asked);
                 });
             },
             CancellationToken.None,
@@ -607,10 +607,10 @@ internal sealed class BrokerConnection
     // * in its participant's turn, a parcel's outcome: one its broker refused, or no subscriber
     // took, ends it as a dropped socket does, its peer's inbox gone; the refusal reported, naming it,
     // to its owner, unless its stop or its link's loss failed it (spec 15.1, 15.21)
-    private void Published((BrokerParcel Parcel, Task<BrokerPublished> Done) outcome, long epoch)
+    private void Published((BrokerParcel Parcel, Task<BrokerPublished> Done) outcome, (long Epoch, BrokerStopRecord Stop) asked)
     {
         var (parcel, done) = outcome;
-        var refused = _participant.RefusalOf(parcel, (done, epoch));
+        var refused = _participant.RefusalOf(parcel, (done, asked));
 
         if (State == BrokerConnectionState.Closed)
         {

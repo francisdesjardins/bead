@@ -401,10 +401,11 @@ registration's `unregister()` takes the callback away. With a window of 1, as in
 sends the next notification once your callback's future has completed. Without one, callbacks can overlap.
 
 A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
-sends no request, so its payload goes nowhere. A callback of another client side built on the same client
-joins it too, so two client sides that ask for different things take a client each. If the first
-registration fails or is cancelled before it is answered, the ones that joined it meanwhile fail with it.
-Register them again.
+sends no request, so its payload goes nowhere. A callback of another client side built on the same client,
+of the same revision of the contract, joins it too, so two client sides that ask for different things take a
+client each. A notification asked for again at another revision is refused, so a side of another revision
+takes a client of its own. If the first registration fails or is cancelled before it is answered, the ones
+that joined it meanwhile fail with it. Register them again.
 
 The server checks a message's protovalidate rules before the resolver runs, and answers `PAYLOAD_INVALID`.
 `violations_of(&failure)` reads the violations back.

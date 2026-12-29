@@ -448,9 +448,9 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   `SupportPackageIsVersion9`: "The SupportPackageIsVersion variables are referenced from generated
   protocol buffer files to ensure compatibility with the gRPC version used. The latest support
   package version is 9. Older versions are kept for compatibility" (pkg.go.dev,
-  `google.golang.org/grpc`). `GENERATED_CODE_SUPPORTS_VERSION_11` on the TypeScript side, and
-  `GeneratedCode.SupportsVersion11` on the C# side, with no underscore, so CA1707 stands, and
-  `bead::GENERATED_CODE_SUPPORTS_VERSION_11` on the Rust side: one number a contract, every side's,
+  `google.golang.org/grpc`). `GENERATED_CODE_SUPPORTS_VERSION_14` on the TypeScript side, and
+  `GeneratedCode.SupportsVersion14` on the C# side, with no underscore, so CA1707 stands, and
+  `bead::GENERATED_CODE_SUPPORTS_VERSION_14` on the Rust side: one number a contract, every side's,
   moved together, each number given its meaning on every side; 2 since the
   layer's options are typed by the service, which generated code names, 3 since it calls the
   check of a `proto` payload's records
@@ -476,7 +476,9 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   `IClient<TTransport>` and `ClientExtensions.Connect` on the C# side and by `Client<T>` on the Rust
   side
   ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md));
-  13 since a procedure may be admitted by several rules;
+  13 since a procedure may be admitted by several rules; 14 since a wiring gives its `report` what
+  each of a program's parts reports
+  ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md));
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
   `GeneratedCode.SupportsVersion5`, for an output that writes a route table, which names the
@@ -560,7 +562,8 @@ _Conformance:_ none. _Matrix:_ the row "A resolver's types".
   registered whole. gRPC on Node does it by
   [`server.addService`](https://grpc.io/docs/languages/node/basics/), and Connect by
   [`router.service`](https://connectrpc.com/docs/node/implementing-services), which takes a class's
-  instance as well as an object.
+  instance as well as an object. A server takes the service's offer whole or refuses it whole, as
+  the Decision says.
 
 _Conformance:_ none. _Matrix:_ none.
 
@@ -1823,10 +1826,10 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
 `definersOf`, `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
-`GENERATED_CODE_SUPPORTS_VERSION_8`, `_11` and `_12`, the violations' `violationsOf`,
+`GENERATED_CODE_SUPPORTS_VERSION_8` and `_11` to `_14`, the violations' `violationsOf`,
 `violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`,
-`errorLineOf`, `escapedOf`, and their types. A generated service's file imports nothing else of
-Bead's but `./proto`'s codec and validators, where it binds `proto`
+`errorLineOf`, `escapedOf`, `reporterOf`, `attachReporter`, and their types. A generated service's
+file imports nothing else of Bead's but `./proto`'s codec and validators, where it binds `proto`
 ([0028](0028-a-proto-payloads-records-are-read-against-its-message-before-its-library-reads-them.md));
 a route table, `bead_http.ts`, imports `./transcoding`
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)).
@@ -1889,7 +1892,8 @@ A service's file names 11 on the TypeScript and C# sides, and 12 on the Rust sid
 takes a `Client<T>`; on every side it names 13 where a procedure it writes is admitted by several
 rules, and a cut without one keeps the lower number. The wiring names 14 on every side. On
 every side the file of the procedures a server's transports take names 8, and a route table 5. A
-number is every side's, so the TypeScript runtime holds 12, though no generated TypeScript file names it.
+number is every side's, so the TypeScript and C# runtimes hold 12, though no file generated for them
+names it.
 The Rust runtime does not hold 11: a wiring written under it connects its client in a way the runtime
 no longer has. An older constant stays while the runtime still serves the
 code that names it: before 1.0.0, it goes once the code that names it no longer conforms through the

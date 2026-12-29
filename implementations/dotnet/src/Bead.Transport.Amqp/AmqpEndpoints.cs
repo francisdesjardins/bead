@@ -24,9 +24,13 @@ internal static class AmqpEndpoints
         ArgumentNullException.ThrowIfNull(connection);
 
         var begun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var begin = new Begin { IncomingWindow = 2_048, OutgoingWindow = 2_048, HandleMax = 7, NextOutgoingId = 0 };
+
+        options?.Beginning?.Invoke(begin);
+
         var session = new Session(
             connection,
-            new Begin { IncomingWindow = 2_048, OutgoingWindow = 2_048, HandleMax = 7, NextOutgoingId = 0 },
+            begin,
             (_, _) =>
             {
                 begun.TrySetResult();
@@ -44,8 +48,8 @@ internal static class AmqpEndpoints
 
     /// <summary>
     /// What a link's peer answered its ATTACH with, once it came; it fails, naming why, once the link
-    /// ended first. A source or a target its peer left null is no refusal yet: the DETACH that
-    /// follows it names one (AMQP 1.0 §2.6.3).
+    /// ended first. A source or a target its peer left null is no refusal yet, nor an answer: the
+    /// DETACH that follows it names one (AMQP 1.0 §2.6.3).
     /// </summary>
     public static TaskCompletionSource<Attach> AttachedOf()
     {
@@ -139,12 +143,19 @@ internal sealed record AmqpEndpointOptions
 {
     /// <summary>
     /// Run on its connection's reader as the endpoint ends, before anything that waits on it fails:
-    /// where its connection was lost, its link is told lost there first (spec 15.21, 15.24).
+    /// where its connection was lost, its link is ended there first, so that what fails waits until
+    /// that loss was told (spec 15.21, 15.24).
     /// </summary>
     public Action? BeforeFailing { get; init; }
 
     /// <summary>
-    /// Run once as a session ended, after <see cref="BeforeFailing"/>, so that a lost link is told
+    /// Run with a session's BEGIN before its library is given it, which names that session by it as it
+    /// goes: what hears its end hears one read before the library gave the session back.
+    /// </summary>
+    public Action<Begin>? Beginning { get; init; }
+
+    /// <summary>
+    /// Run once as a session ended, after <see cref="BeforeFailing"/>, so that a lost link has ended
     /// before what waits for its channel is served: its channel given back.
     /// </summary>
     public Action? Ended { get; init; }

@@ -6,7 +6,7 @@
 // dependencies
 
 import { assertAdmission, rulesOf } from './descriptors';
-import { areOneName, checkDeclaration } from './identity';
+import { checkDeclaration, foldedNameOf } from './identity';
 import { resolversTaken } from './resolver-set';
 import { hookAdmissionOf, inOrder } from '../credentials/admission';
 import type { IServer } from '../server-types';
@@ -240,6 +240,10 @@ const nameOf = ({ procedureName }: Partial<IProcedure>): string => {
   return procedureName ?? '';
 };
 
+const addressOf = ({ procedureId, serviceId }: IProcedure): string => {
+  return `${String(serviceId)}/${String(procedureId)}`;
+};
+
 /**
  * Refuses, with a {@link ProgrammerError}, one of `procedures` whose admission is no rule, whoever
  * made its descriptor; the second of two at one address, a service id and a procedure id, whatever
@@ -249,6 +253,8 @@ const nameOf = ({ procedureName }: Partial<IProcedure>): string => {
  */
 export const checkProcedures = (procedures: ServiceProcedures): void => {
   const held = new Map<string, IProcedure>();
+  const byName = new Map<string, IProcedure>();
+  let first: IProcedure | undefined;
 
   for (const descriptor of Object.values(procedures) as readonly (
     | IServiceDescriptor
@@ -262,8 +268,9 @@ export const checkProcedures = (procedures: ServiceProcedures): void => {
     assertAdmission(descriptor);
 
     const { procedure } = descriptor;
-    const { procedureId, procedureName, serviceId } = procedure;
-    const address = `${String(serviceId)}/${String(procedureId)}`;
+    const { procedureName, serviceId } = procedure;
+    const address = addressOf(procedure);
+    const name = foldedNameOf(nameOf(procedure));
     const holder = held.get(address);
 
     if (holder !== undefined) {
@@ -272,12 +279,12 @@ export const checkProcedures = (procedures: ServiceProcedures): void => {
       );
     }
 
-    const clash = [...held].find(([, other]) => {
-      return other.serviceId !== serviceId || areOneName(nameOf(other), nameOf(procedure));
-    });
+    first ??= procedure;
 
-    if (clash !== undefined) {
-      const [otherAddress, other] = clash;
+    // * those held are all of the first's service id
+    const other = first.serviceId === serviceId ? byName.get(name) : first;
+
+    if (other !== undefined) {
       const rule =
         other.serviceId === serviceId ? 'a name has one address' : 'a service has one id';
 
@@ -287,11 +294,12 @@ export const checkProcedures = (procedures: ServiceProcedures): void => {
       }
 
       throw new ProgrammerError(
-        `${procedureName} is at ${address}, where the service holds ${other.procedureName} at ${otherAddress}: ${rule}`
+        `${procedureName} is at ${address}, where the service holds ${other.procedureName} at ${addressOf(other)}: ${rule}`
       );
     }
 
     held.set(address, procedure);
+    byName.set(name, procedure);
   }
 };
 

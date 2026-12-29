@@ -115,7 +115,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
   transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.24.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.25.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
@@ -2928,29 +2928,34 @@ RESET, at once, unclean, whatever its order. A parcel of a pair its receiver doe
 dropped in silence, but an ACCEPT, answered as section 15.18 says. A parcel its broker refuses, or
 says no subscriber takes, ends its connection, unclean, as a dropped socket does: its peer's inbox
 is gone. One its broker or its adapter refuses is reported, naming the refusal; one no subscriber
-takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). What ends
-a client's connection while its connect is under way is an end of that connect like those of section
-15.15: the first to come fails it, and it is not reported. A REFUSE, or its link's loss, that comes
-while the connect awaits its answer is one too. Its broker's own answer to its OPEN, a refusal or
-that no subscriber takes it, is none: an end that comes before the connect fails by it is the one
-that connect fails by. A refusal or a loss of its own fails it in its own words, its cause; its
-link's loss or its takeover fails it as it fails a connect still awaiting its answer; and its
-server's CLOSE or RESET, its peer's GONE, or a parcel no subscriber takes fails it as its server's
-close. Of a client's connections, a refusal is reported only of the one its connect returned open
-last, whether its client holds it or let it go. A refusal of any other is dropped whenever it comes:
-one of a connection whose connect is under way or ended without opening, or of one that a later
-connection's opening replaced. An ACCEPT that comes as its connect gives up is let go by a RESET of
-its pair. It says nothing to a connect its client made since. Its client sends that RESET when the
-ACCEPT came first, and drops its refusal; otherwise its participant sends it, holding no connection
-of that pair, and reports its refusal as it reports any parcel of no connection (section 15.1). Each
-end PINGs a connection once nothing of it has come for `heartbeat` — 30 seconds by default, or never
-— and closes it with 4001 when nothing of it has come by `heartbeat` after that PING; any parcel
-answers, and a PING waits behind what was sent before it. The heartbeat runs on the platform's
-clock, as a WebSocket's does (section 15.3). A participant's link keeps no broker session, and each
-time it connects the participant draws an incarnation, 16 bytes from a cryptographic source; each
-connection is bound to its peer's. A participant whose link goes down closes each of its
-connections, unclean, and connects anew as another incarnation, its inbox held and its names asked
-again before anything goes, and sends a RESET to each peer it held a connection with once it tells
+takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). A refusal
+its broker gave before that loss is still reported, unless that stop came after the parcel went.
+What ends a client's connection while its connect is under way is an end of that connect like
+those of section 15.15: the first to come fails it, and it is not reported. A REFUSE, or its link's
+loss, that comes while the connect awaits its answer is one too. Its broker's own answer to its
+OPEN, a refusal or that no subscriber takes it, fails the connect as well, but an end that comes
+before the connect fails by it is the one that connect fails by. Its link's loss, or its takeover,
+waits for that answer where it has not come: its adapter gives it right behind the loss (section
+15.24), and the connect fails by it where it is a refusal or that no subscriber takes the OPEN, and
+by the loss otherwise. Its timeout, its cancel and its participant's stop end that wait. A refusal
+or a loss of its own fails it in its own words, its cause; its link's loss or its takeover fails it
+as it fails a connect still awaiting its answer; and its server's CLOSE or RESET, its peer's GONE,
+or a parcel no subscriber takes fails it as its server's close. Of a client's connections, a refusal
+is reported only of the one its connect returned open last, whether its client holds it or let it
+go. A refusal of any other is dropped whenever it comes: one of a connection whose connect is under
+way or ended without opening, or of one that a later connection's opening replaced. An ACCEPT that
+comes as its connect gives up is let go by a RESET of its pair. It says nothing to a connect its
+client made since. Its client sends that RESET when the ACCEPT came first, and drops its refusal;
+otherwise its participant sends it, holding no connection of that pair, and reports its refusal as
+it reports any parcel of no connection (section 15.1). Each end PINGs a connection once nothing of
+it has come for `heartbeat` — 30 seconds by default, or never — and closes it with 4001 when nothing
+of it has come by `heartbeat` after that PING; any parcel answers, and a PING waits behind what was
+sent before it. The heartbeat runs on the platform's clock, as a WebSocket's does (section 15.3). A
+participant's link keeps no broker session, and each time it connects the participant draws an
+incarnation, 16 bytes from a cryptographic source; each connection is bound to its peer's. A
+participant whose link goes down closes each of its connections, unclean, and connects anew as
+another incarnation, its inbox held and its names asked again before anything goes, and sends a
+RESET to each peer it held a connection with once it tells
 `up` and its servers' transports have answered the OPENs they held; a reconnection that ends sends
 none of them. Its link connects from its adapter's start until it tells `up`, the subscriptions of
 its inbox and of the names it asks before `up` among it, and holds no connection until then; its
@@ -3175,12 +3180,15 @@ message it receives, with the topic it came to, and its acknowledgement; its lin
 another link of its identity took it over, told after each refusal its broker gave before that loss,
 no refusal of that link given after it, and before its participant hears of the failure of any call
 that loss fails; the largest payload a message to a topic carries, its inbox among them; the
-delivery it gives, at least once or at most once; whether its leg is secure. An adapter has no
-dispose: the end of its link, by its stop or by any other cause, releases every resource that link
-held, but a connection that still closes within its bound (sections 15.26, 15.33). A publication or
-a subscription to a topic that is not of tokens (section 15.16) is its caller's misuse: every
-adapter, the in-memory one among them, refuses it as it is asked, naming no topic, and sends nothing
-of it.
+delivery it gives, at least once or at most once; whether its leg is secure. A refusal its broker
+gave, of a subscription or of a publication, fails its call with the one error each side's core has
+for it. A participant may hear a call's failure after the loss told behind it, and that error tells
+it from what the loss failed. Each call a link held settles once that link's loss is told. An
+adapter has no dispose: the end of its link, by its stop or by any other cause, releases every
+resource that link held, but a connection that still closes within its bound (sections 15.26,
+15.33). A publication or a subscription to a topic that is not of tokens (section 15.16) is its
+caller's misuse: every adapter, the in-memory one among them, refuses it as it is asked, naming no
+topic, and sends nothing of it.
 It may offer besides a subscription in a group, its broker handing each message to one member; a
 will; a publication refused when no subscriber takes it; a message's life in its broker. A name
 served by several participants needs groups. Each side's core holds an in-memory broker that offers
@@ -3193,7 +3201,7 @@ leaves the process, so it is secure.
 
 ### MQTT 5
 
-_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttConnect`, `brokerTargets`._
+_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttMalformed`, `mqttConnect`, `brokerTargets`._
 
 15.25. A broker of MQTT 5.0
 ([OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)) carries a
@@ -3252,7 +3260,9 @@ Protocol Error ([MQTT-3.2.2-2]), it sends a DISCONNECT of 0x82 before it closes 
 once. Any other start that fails sends no DISCONNECT ([`docs/support.md`](../docs/support.md),
 "Leveled down"). Once established, a link that ends other than by its stop is lost, its down told
 once, before or after its start settles, and its start succeeds all the same; its stop ends it as it
-ends any link established. A subscription or a publication its application gives up once its packet
+ends any link established. What came with its CONNACK in one read is handled before its participant
+asks anything over it, so a DISCONNECT there loses the link before its inbox is asked (section
+15.21). A subscription or a publication its application gives up once its packet
 may have gone and before its outcome came, a SUBSCRIBE or a PUBLISH of QoS 1 sent, or a PUBLISH of
 QoS 0 not yet written (section 15.28), loses its link, no DISCONNECT, since what was asked may take
 effect yet, and what else that link awaits fails with it; a publication given up while it waits on
@@ -3477,7 +3487,11 @@ publication whose packet, counted as section
 sent.
 
 15.29. A participant acknowledges a PUBLISH of QoS 1 with a PUBACK of Reason Code 0x00 once its core
-took its parcel (section 15.19), never with one of 0x80 or more. It drops in silence, and
+took its parcel (section 15.19), never with one of 0x80 or more. One handed on as its link ends may
+go unacknowledged, and which do is each side's ([`docs/support.md`](../docs/support.md),
+"Differences"): its broker keeps no session to send it again to that participant ([MQTT 5.0
+§4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), and section 15.26 says what
+becomes of one of a group. It drops in silence, and
 acknowledges, a PUBLISH whose RETAIN is 1. It asks for no message of QoS 2 (section 15.27). One that
 comes all the same it drops in silence too, its link kept, and completes its exchange: a PUBREC of
 Reason Code 0x00 answers its PUBLISH, and a PUBCOMP of 0x00 its PUBREL ([MQTT 5.0
@@ -3493,8 +3507,11 @@ awaits it. A packet whose first byte, its type and its flags, is not one the gro
 of `spec/vectors.json` has a client read, an AUTH among them, is a Malformed Packet or a Protocol
 Error ([MQTT-2.1.3-1], [MQTT-3.3.1-2], [MQTT-3.3.1-4], [MQTT-4.12.0-6], [MQTT 5.0
 §2.1.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), judged as that byte is
-read. Any other packet its client cannot read is a Malformed Packet or a Protocol Error that
-client finds
+read. A packet too short for its Packet Identifier, or of a Packet Identifier of 0, is a Malformed
+Packet: a server gives each PUBLISH of QoS 1 or 2 one that is not 0 ([MQTT-2.2.1-4]), and an
+acknowledgement carries that of the packet it answers ([MQTT-2.2.1-5], [MQTT-2.2.1-6]).
+`mqttMalformed` of `spec/vectors.json` holds such packets. Any other packet its client cannot read
+is a Malformed Packet or a Protocol Error that client finds
 ([MQTT 5.0 §4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
 On each it first handles every packet it read whole before that one, in their order, a message among
 them handed on, whatever read brought them. It then closes its network connection, reading nothing
@@ -3629,9 +3646,14 @@ the end of its management's links, of their session or of its connection meanwhi
 start and closes its connection, its inbox ending with it; while another connection of its id holds
 the inbox, its broker answers 400, so that the earlier link keeps the id, and its participant's
 reconnection tries again. A link is established once its OPEN came and its inbox's receiver
-attached. The end of its connection that it did not ask, or of its inbox's session or receiver, is
-its link lost: it closes its connection, and its inbox is never attached again in place, since a
-receiver detached hands its unsettled messages back on the same connection. A name's receiver its
+attached. An inbox whose session or receiver its broker ends before that is refused (section 15.34),
+and so is one whose management's session, or a link of it, its broker ends as it is asked: RabbitMQ
+ends that session on a request its permissions refuse.
+From then on, the end of its connection that it did not ask, or of that session or receiver, is its
+link lost: it closes its connection, and its inbox is never attached again in place, since a
+receiver detached hands its unsettled messages back on the same connection. An inbox asked again
+while its link is up, once it was let go, is refused as the first one is. Not held, refused or given
+up, it ends that link, whose loss is told behind its refusal (section 15.24). A name's receiver its
 broker ends is attached again once, on a session of its own, within `connectTimeout`, and never
 during its participant's stop; that refused, not answered within it, or the name lost again on the
 same link, is its link lost. While its receiver is attached again, the name is held: a subscription

@@ -629,6 +629,7 @@ impl ServiceProcedure {
 // than the first's; and one of a name another holds (spec 16.6, 16.7)
 fn check_procedures(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerError> {
     let mut held = BTreeMap::new();
+    let mut names = BTreeMap::new();
 
     for (index, ServiceProcedure { procedure, .. }) in procedures.iter().enumerate() {
         let address = procedure.address();
@@ -642,10 +643,16 @@ fn check_procedures(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerErr
         }
 
         let before = procedures.iter().map(|known| &known.procedure).take(index);
-        let Some(other) = before.clone().find(|other| {
-            other.service_id != address.service_id
-                || identity::are_one_name(&other.procedure_name, name)
-        }) else {
+        let folded = name.to_ascii_lowercase();
+        // * those before it are all of the first's service id
+        let other = before
+            .clone()
+            .next()
+            .filter(|first| first.service_id != address.service_id)
+            .or_else(|| names.get(&folded).copied());
+        let Some(other) = other else {
+            names.insert(folded, procedure);
+
             continue;
         };
 

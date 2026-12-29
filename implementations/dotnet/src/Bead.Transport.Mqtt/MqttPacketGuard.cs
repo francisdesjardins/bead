@@ -9,6 +9,7 @@ using MQTTnet.Diagnostics.Logger;
 using MQTTnet.Formatter;
 using MQTTnet.Implementations;
 using MQTTnet.Packets;
+using MQTTnet.Protocol;
 
 namespace Bead.Transport.Mqtt;
 
@@ -30,7 +31,7 @@ internal sealed record MqttPacketGuardOptions
 
     /// <summary>
     /// Told once, with what its broker sent: a packet of a first byte its client does not read, a
-    /// CONNACK whose reserved flags are set, a PUBREL of a Packet Identifier of 0, or a WebSocket
+    /// CONNACK whose reserved flags are set, a packet of a Packet Identifier of 0, or a WebSocket
     /// message of text; none judges none.
     /// </summary>
     public Action<string>? Refused { get; init; }
@@ -99,6 +100,12 @@ internal sealed record MqttPacketGuardOptions
     /// client's dispose; none waits for nothing.
     /// </summary>
     public Task? Connected { get; init; }
+
+    /// <summary>
+    /// Told each read after its CONNACK that finds no packet come already: what came with that
+    /// CONNACK is read; none tells nothing.
+    /// </summary>
+    public Action? Quiet { get; init; }
 
     /// <summary>Tells <see cref="Refused"/> what its broker sent, once what came before it was handed on.</summary>
     public async Task Refuse(string sent)
@@ -266,7 +273,14 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
                 await connected.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            packet = await inner.ReceivePacketAsync(cancellationToken).ConfigureAwait(false);
+            var reading = inner.ReceivePacketAsync(cancellationToken);
+
+            if (_isConnAckRead && !reading.IsCompleted)
+            {
+                guarded.Quiet?.Invoke();
+            }
+
+            packet = await reading.ConfigureAwait(false);
         }
         catch
         {
@@ -278,6 +292,14 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         if (packet is null)
         {
             await ReadsEnded(cancellationToken).ConfigureAwait(false);
+        }
+        else if (guarded.Refused is not null && IsOfNoIdentifier(packet))
+        {
+            // ! MQTTnet reads it as any other, a publication handed on, an acknowledgement answering
+            // nothing: judged here, as it is read (MQTT 5.0 §2.2.1, spec 15.29)
+            await guarded.Refuse("a malformed packet: a Packet Identifier of 0").ConfigureAwait(false);
+
+            return null;
         }
         else if (packet is MqttPublishPacket)
         {
@@ -334,6 +356,13 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         inner.Dispose();
     }
 
+    // whether it is of a Packet Identifier of 0, which a PUBLISH of QoS 0 alone, having none, reads as
+    private static bool IsOfNoIdentifier(MqttPacket packet)
+    {
+        return packet is MqttPacketWithIdentifier { PacketIdentifier: 0 }
+            and not MqttPublishPacket { QualityOfServiceLevel: MqttQualityOfServiceLevel.AtMostOnce };
+    }
+
     // its reads' end told, then what came before it handed on, before MQTTnet hears that end and stops
     // what hands it on; its client's own end waits for nothing
     private async Task ReadsEnded(CancellationToken cancellationToken)
@@ -349,14 +378,6 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     private Task Complete(MqttPubCompPacket packet, CancellationToken cancellationToken)
     {
         Task completing;
-
-        // ! MQTTnet refuses a PUBREL of a Packet Identifier of 0 only as it writes this answer, which
-        // it is told done and which may wait behind a write its broker leaves unread: judged here, as
-        // it is read (MQTT 5.0 §2.2.1, spec 15.29)
-        if (packet.PacketIdentifier == 0)
-        {
-            return guarded.Refuse("a malformed packet: a Packet Identifier of 0");
-        }
 
         lock (_gate)
         {
