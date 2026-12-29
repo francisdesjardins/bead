@@ -27,6 +27,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -50,8 +51,8 @@ import {
   parseConfig,
   type Output,
 } from '../config.ts';
-import { checkContract } from '../config-files.ts';
-import { hasError, InputError } from '../diagnostics.ts';
+import { checkContract, checkOutputPath } from '../config-files.ts';
+import { diagnosticOf, hasError, InputError } from '../diagnostics.ts';
 import { ErrorFormat, formatDiagnostic } from '../format-diagnostic.ts';
 import { EDITOR_COPY, planOf, TARGETS, ungeneratedOf, writeEditorCopy } from '../generate.ts';
 import { compareVersions, type IProcedureEntry } from '../model/blueprint.ts';
@@ -61,10 +62,14 @@ import {
   type IWiredTransport,
   leadOf,
   leftOutOf,
+  selectionFindingsOf,
   type TransportKind,
 } from '../model/selection.ts';
 import { wiringModelOf } from '../model/wiring.ts';
 import { BEADC_FILES, HTTP_FOLDER, VALIDATE_FILE } from '../roots.ts';
+import { SERVED_FILE } from '../targets/csharp/served.ts';
+import { WIRING_FILE } from '../targets/csharp/wiring.ts';
+import { Messages } from '../targets/messages.ts';
 import { pascalOfSnake } from '../targets/names.ts';
 import { WRAPPERS, wrapperText } from '../wrappers.ts';
 import {
@@ -914,6 +919,8 @@ export const initProject = async (
       ? [`this project's files are beadc ${held.init.beadc}'s templates; this is ${version}`]
       : [];
 
+  let selectorCheckOnly = false;
+
   if (held !== undefined) {
     const { contrary, more } = differencesOf(held, { choices, name, folder });
 
@@ -921,9 +928,19 @@ export const initProject = async (
       throw new InputError(contrary.join('\n'));
     }
 
-    if (!more) {
+    const output = wiredOf(held);
+    const checksSelectors =
+      choices.procedures.length > 0 &&
+      output !== undefined &&
+      Object.values(wiredSidesOf(output)).some(({ procedures }) => {
+        return procedures === undefined;
+      });
+
+    if (!more && !checksSelectors) {
       return { written: [], kept: [], appended: [], nothing: true, notes };
     }
+
+    selectorCheckOnly = !more;
   }
 
   // * a service's folder that takes one more choice: what it held, and the choices merged, whose
@@ -945,7 +962,7 @@ export const initProject = async (
   }
 
   const wrappers = new Map(
-    WRAPPERS.map((wrapper) => {
+    (selectorCheckOnly ? [] : WRAPPERS).map((wrapper) => {
       return [wrapper, wrapperText(wrapper, { version })] as const;
     })
   );
@@ -1115,24 +1132,6 @@ export const initProject = async (
       throw new InputError(linesOf(ungenerated));
     }
 
-    const plan = planOf(config, checked);
-
-    for (const file of plan.files) {
-      planned.set(shownOf(shadow, file.path), { text: file.content, replaces: true });
-    }
-
-    // * what each printer names its messages by: C#'s types and Rust's paths, from buf's set
-    const set =
-      checked.set === undefined ? [] : fromBinary(FileDescriptorSetSchema, checked.set).file;
-    const { messageTypesOf, namespaceOfFile } = await import('../targets/csharp/csharp.ts');
-    const { messagePathsOf } = await import('../targets/rust/rust.ts');
-    const csharpTypes = messageTypesOf(set);
-    const rustPaths = messagePathsOf(set);
-    const files = new Map(
-      set.map((file) => {
-        return [file.name, file] as const;
-      })
-    );
     const firstOutput = wiredOf(config);
 
     if (firstOutput === undefined) {
@@ -1142,6 +1141,26 @@ export const initProject = async (
     const { blueprint } = checked;
 
     if (heldOutput !== undefined) {
+      const sides = Object.fromEntries(
+        Object.entries(wiredSidesOf(firstOutput)).flatMap(([side, { procedures }]) => {
+          return procedures === undefined
+            ? [[side, { procedures: [{ include: choices.procedures }] }]]
+            : [];
+        })
+      );
+      const key = `outputs[${String(config.outputs?.indexOf(firstOutput) ?? 0)}]`;
+      const unmatched = selectionFindingsOf(blueprint, { sides, key })
+        .filter(({ rule }) => {
+          return rule === 'SELECTOR_UNMATCHED';
+        })
+        .map(({ rule, message }) => {
+          return diagnosticOf(rule, { message, place: { file: CONFIG_FILE } });
+        });
+
+      if (unmatched.length > 0) {
+        throw new InputError(linesOf(unmatched));
+      }
+
       // ! init adds to one `include` list alone: a selector any other selection leaves out is refused,
       // never said to be added
       for (const side of ['server', 'client'] as const) {
@@ -1164,6 +1183,85 @@ export const initProject = async (
       }
     }
 
+    const plan = planOf(config, checked);
+    const removals = new Map<string, string>();
+    const handledWiring = new Set<string>();
+
+    if (language === 'csharp' && existing !== undefined && heldOutput !== undefined) {
+      const oldConfig = parseConfig(existing, { folder: shadow, path: nodePath });
+      const oldOutput = wiredOf(oldConfig);
+
+      if (oldOutput === undefined) {
+        throw new Error('a second service init reads one wiring');
+      }
+
+      // Compare the generated text for each set of choices. The old header alone does not show
+      // whether the project edited a file, and a sibling output can write its own BeadServed.cs.
+      const wiringPlanOf = (config: IConfig, output: Output) => {
+        return planOf(
+          { ...config, outputs: [{ ...output, messages: Messages.EXTERNAL }] },
+          checked
+        );
+      };
+      const oldWiring = wiringPlanOf(oldConfig, oldOutput);
+      const newWiring = wiringPlanOf(config, firstOutput);
+
+      for (const name of [SERVED_FILE, WIRING_FILE]) {
+        const oldFile = oldWiring.files.find(({ path }) => {
+          return nodePath.basename(path) === name;
+        });
+        const newFile = newWiring.files.find(({ path }) => {
+          return nodePath.basename(path) === name;
+        });
+
+        if (oldFile === undefined || newFile === undefined || oldFile.path === newFile.path) {
+          continue;
+        }
+
+        const path = shownOf(shadow, oldFile.path);
+
+        if (
+          !plan.files.some((file) => {
+            return file.path === oldFile.path;
+          })
+        ) {
+          removals.set(path, oldFile.content);
+        }
+        const target = shownOf(shadow, newFile.path);
+        const there = join(folder, target);
+
+        checkOutputPath(folder, { target: dirname(there), key: 'init' });
+        const entry = lstatSync(there, { throwIfNoEntry: false });
+
+        if (entry === undefined) {
+          planned.set(target, { text: newFile.content, replaces: false });
+        } else if (!entry.isFile() || readFileSync(there, 'utf8') !== newFile.content) {
+          notes.push(`left ${target}: it differs from the wiring beadc writes`);
+        }
+        handledWiring.add(target);
+      }
+    }
+
+    for (const file of plan.files) {
+      const path = shownOf(shadow, file.path);
+
+      if (!handledWiring.has(path)) {
+        planned.set(path, { text: file.content, replaces: true });
+      }
+    }
+
+    // * what each printer names its messages by: C#'s types and Rust's paths, from buf's set
+    const set =
+      checked.set === undefined ? [] : fromBinary(FileDescriptorSetSchema, checked.set).file;
+    const { messageTypesOf, namespaceOfFile } = await import('../targets/csharp/csharp.ts');
+    const { messagePathsOf } = await import('../targets/rust/rust.ts');
+    const csharpTypes = messageTypesOf(set);
+    const rustPaths = messagePathsOf(set);
+    const files = new Map(
+      set.map((file) => {
+        return [file.name, file] as const;
+      })
+    );
     const namespaceOf = (file: string | undefined): string => {
       const descriptor = file === undefined ? undefined : files.get(file);
 
@@ -1350,7 +1448,17 @@ export const initProject = async (
     }
 
     return {
-      ...commit(folder, { planned, kept, ownedLines, appends, notes, version, stage, rename }),
+      ...commit(folder, {
+        planned,
+        kept,
+        ownedLines,
+        appends,
+        notes,
+        version,
+        stage,
+        rename,
+        removals,
+      }),
       todo,
     };
   } finally {
@@ -1375,6 +1483,7 @@ const commit = (
     readonly ownedLines: ReadonlyMap<string, readonly string[]>;
     /** The files planned whole that only add lines to one there, `.env` among them. */
     readonly appends?: readonly string[];
+    readonly removals?: ReadonlyMap<string, string>;
     readonly notes: readonly string[];
     readonly version: string;
     readonly stage?: string;
@@ -1384,6 +1493,8 @@ const commit = (
   const { rename } = details;
   const { planned } = details;
   const appended: string[] = [...(details.appends ?? [])];
+  const notes = [...details.notes];
+  const removed: string[] = [];
 
   for (const [file, lines] of details.ownedLines) {
     const path = join(folder, file);
@@ -1410,22 +1521,37 @@ const commit = (
   const staged = join(stage, 'staged');
   const old = join(stage, 'old');
   // ! beadc.yaml last: a folder whose beadc.yaml is the old one holds the old choices whole
-  const order = [...planned.keys()].sort((one, other) => {
+  const order = [...(details.removals?.keys() ?? []), ...planned.keys()].sort((one, other) => {
     return Number(one === CONFIG_FILE) - Number(other === CONFIG_FILE);
   });
   const moved: { readonly path: string; readonly replaced: boolean }[] = [];
 
   try {
-    for (const path of order) {
+    for (const [path, { text }] of planned) {
       const target = join(staged, ...path.split('/'));
 
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, planned.get(path)?.text ?? '', modeOf(folder, path));
+      writeFileSync(target, text, modeOf(folder, path));
     }
 
     for (const path of order) {
       const target = join(folder, ...path.split('/'));
       const replaced = existsSync(target);
+      const expected = details.removals?.get(path);
+
+      if (expected !== undefined) {
+        checkOutputPath(folder, { target: dirname(target), key: 'init' });
+        const entry = lstatSync(target, { throwIfNoEntry: false });
+
+        if (entry === undefined) {
+          continue;
+        }
+
+        if (!entry.isFile() || readFileSync(target, 'utf8') !== expected) {
+          notes.push(`left ${path}: it differs from the wiring beadc writes`);
+          continue;
+        }
+      }
 
       if (replaced) {
         mkdirSync(dirname(join(old, ...path.split('/'))), { recursive: true });
@@ -1433,8 +1559,13 @@ const commit = (
       }
 
       moved.push({ path, replaced });
-      mkdirSync(dirname(target), { recursive: true });
-      rename(join(staged, ...path.split('/')), target);
+
+      if (expected === undefined) {
+        mkdirSync(dirname(target), { recursive: true });
+        rename(join(staged, ...path.split('/')), target);
+      } else {
+        removed.push(path);
+      }
     }
   } catch (error) {
     // * undone in reverse: each new file taken out, each old one moved back
@@ -1466,14 +1597,19 @@ const commit = (
   return {
     written: [
       ...order.filter((path) => {
-        return !appended.includes(path);
+        return planned.has(path) && !appended.includes(path);
       }),
       ...editorCopies,
     ],
     kept: details.kept,
     appended,
     nothing: false,
-    notes: details.notes,
+    notes: [
+      ...notes,
+      ...removed.map((path) => {
+        return `removed ${path}, its wiring moved`;
+      }),
+    ],
   };
 };
 
