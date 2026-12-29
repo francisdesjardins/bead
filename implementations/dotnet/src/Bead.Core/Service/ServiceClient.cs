@@ -61,7 +61,7 @@ public sealed class ServiceClient<TService>
 
     private readonly Lock _gate = new();
     private readonly ServiceManager _services;
-    private readonly Dictionary<ProcedureAddress, IServiceProcedure<TService>> _procedures = [];
+    private readonly Dictionary<ProcedureAddress, IServiceProcedure<TService>> _procedures;
     private readonly Dictionary<ProcedureAddress, object> _requesters = [];
     private readonly Dictionary<ProcedureAddress, object> _notifications = [];
     private readonly HashSet<ProcedureAddress> _answered = [];
@@ -85,10 +85,7 @@ public sealed class ServiceClient<TService>
 
         var judging = new RequesterJudging { FailFast = _failFast, Validates = options?.Validates ?? false };
 
-        foreach (var procedure in procedures)
-        {
-            ServiceLayer.Hold(_procedures, procedure);
-        }
+        _procedures = ServiceLayer.HeldOf(procedures);
 
         var notifying = _procedures.Values.Where((procedure) =>
         {

@@ -37,6 +37,24 @@ internal static class Identity
     // the characters a procedure's name holds at most (16.4)
     private const int LongestName = 63;
 
+    // each name as AreOneName compares it, for what looks one up by its name
+    public static IEqualityComparer<string> OneName { get; } = EqualityComparer<string>.Create(
+        (one, other) =>
+        {
+            return one is null || other is null ? one == other : AreOneName(one, other);
+        },
+        (name) =>
+        {
+            var hash = new HashCode();
+
+            foreach (var character in name)
+            {
+                hash.Add(Folded(character));
+            }
+
+            return hash.ToHashCode();
+        });
+
     // helpers
 
     private static bool IsLower(char character)
