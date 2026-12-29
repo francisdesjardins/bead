@@ -253,6 +253,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - beadc's Rust output compiles where an rpc is named `Get` or `Made`. `generate` writes each service's file again, with
   no change to what a program calls.
+- beadc's output compiles for more names that meet its own. A wiring takes a transport key such as `self`,
+  `class` or `mqttBroker`, and a client key that spells a service's name with another, as `main` over `Audit`
+  beside the service `MainAudit`. A C# output takes an rpc named `Served` or `Called`, a service named `TData`,
+  and a key or a service that names a member of `object`. For C#, beadc refuses the names it cannot keep clear,
+  `NAME_TARGET`: the server key `servedProcedures`, and a message named `HttpRoutes` or `ServedProcedures` in an
+  output that declares that class.
 - `beadc init`, in the C# layout `procedure`, gives the resolver of an rpc named `Of` a factory named `Of_`, so the
   project compiles.
 - `beadc check` refuses a service whose C# classes would take the name of one of the runtime's, `NAME_TARGET`,
