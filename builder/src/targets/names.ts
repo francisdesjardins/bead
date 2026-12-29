@@ -258,6 +258,39 @@ export const csharpClientMemberOf = (name: string): string => {
   return name === 'Client' || name === 'Transport' ? `${name}_` : name;
 };
 
+/**
+ * Names what a function binds on a side for a key or a service: its parts run together, with `_`
+ * after them while `taken` or others hold the name. One side's same parts always give one name.
+ *
+ * Two pairs of a key and a service may spell one name, `main` and `Audit` beside the service
+ * `MainAudit`, and a key alone may spell one the function already binds.
+ */
+export const localsOf = (details: {
+  readonly separator: '' | '_';
+  readonly taken: readonly string[];
+}): ((side: 'server' | 'client', parts: readonly string[]) => string) => {
+  const held = new Set(details.taken);
+  const names = new Map<string, string>();
+
+  return (side, parts) => {
+    const owner = [side, ...parts].join(' ');
+    let name = names.get(owner);
+
+    if (name === undefined) {
+      name = parts.join(details.separator);
+
+      while (held.has(name)) {
+        name = `${name}_`;
+      }
+
+      held.add(name);
+      names.set(owner, name);
+    }
+
+    return name;
+  };
+};
+
 /** `name` with its first character raised: `getBook` gives `GetBook`. */
 export const upperFirst = (name: string): string => {
   return `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`;

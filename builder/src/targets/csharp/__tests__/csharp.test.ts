@@ -382,7 +382,24 @@ test('writes keyword and collision services with wiring as their compiled golden
 });
 
 test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
-  const input = meetingWiredOf();
+  const input = meetingWiredOf(['Audit', 'GetType', 'MainAudit'], {
+    server: {
+      transports: [
+        { key: 'getType', kind: 'websocket' },
+        { key: 'toString', kind: 'http' },
+        { key: 'equals', kind: 'mqtt', procedures: [] },
+        { key: 'finalize', kind: 'mqtt' },
+      ],
+    },
+    client: {
+      transports: [
+        { key: 'main', kind: 'websocket' },
+        { key: 'getHashCode', kind: 'http' },
+        { key: 'memberwiseClone', kind: 'mqtt' },
+        { key: 'referenceEquals', kind: 'mqtt' },
+      ],
+    },
+  });
   const written = csharpTarget.generate(input, {
     namespace: 'Bead.MeetingNames.V1',
     messages: Messages.GENERATE,
@@ -401,6 +418,10 @@ test('writes services and keys that spell a name of its own with wiring as their
       today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
+
+  // * the service MainAudit's local, and Audit's over the client `main`
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('MainAudit = @mainAuditService,');
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('Audit = mainAuditService_,');
 
   // * a member that hides one of `object`'s says so, or CS0108 warns; `Finalize` hides none
   const served = contentOf(written, 'BeadServed.cs');

@@ -13,31 +13,34 @@ namespace Bead.MeetingNames.V1;
 /// </summary>
 public static class ServedProcedures
 {
-    /// <summary>The procedures the transport <c>getType</c> takes: <c>Audit/report</c>, <c>Audit/watch</c>, <c>GetType/report</c>.</summary>
+    /// <summary>The procedures the transport <c>getType</c> takes: <c>Audit/report</c>, <c>Audit/watch</c>, <c>GetType/report</c>, <c>MainAudit/report</c>.</summary>
     public new static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> GetType { get; } =
     [
         new(1, 1),
         new(1, 2),
         new(2, 1),
+        new(3, 1),
     ];
 
-    /// <summary>The procedures the transport <c>toString</c> takes: <c>Audit/report</c>, <c>Audit/watch</c>, <c>GetType/report</c>.</summary>
+    /// <summary>The procedures the transport <c>toString</c> takes: <c>Audit/report</c>, <c>Audit/watch</c>, <c>GetType/report</c>, <c>MainAudit/report</c>.</summary>
     public new static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> ToString { get; } =
     [
         new(1, 1),
         new(1, 2),
         new(2, 1),
+        new(3, 1),
     ];
 
     /// <summary>The procedures the transport <c>equals</c> takes: none.</summary>
     public new static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> Equals { get; } = [];
 
-    /// <summary>The procedures the transport <c>finalize</c> takes: <c>Audit/report</c>, <c>Audit/watch</c>, <c>GetType/report</c>.</summary>
+    /// <summary>The procedures the transport <c>finalize</c> takes: <c>Audit/report</c>, <c>Audit/watch</c>, <c>GetType/report</c>, <c>MainAudit/report</c>.</summary>
     public static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> Finalize { get; } =
     [
         new(1, 1),
         new(1, 2),
         new(2, 1),
+        new(3, 1),
     ];
 }
 

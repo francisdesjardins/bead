@@ -30,6 +30,8 @@ import {
   csharpHidingOf,
   csharpIdentifierOf,
   C_SHARP_WIRING_PREFIX,
+  localsOf,
+  lowerFirst,
   upperFirst,
 } from '../names.ts';
 import { DEPRECATION_ID } from '../target.ts';
@@ -169,11 +171,6 @@ const classOf = (
 // a required property whose name a key or a service gives, which may be one of `object`'s
 const requiredOf = (type: string, name: string): string => {
   return `public ${csharpHidingOf(name)}required ${type} ${name} { get; init; }`;
-};
-
-// a local of the constructor's, by a key: its first letter lowered
-const localOf = (key: string): string => {
-  return csharpIdentifierOf(`${key.slice(0, 1).toLowerCase()}${key.slice(1)}Service`);
 };
 
 // definition
@@ -768,6 +765,10 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   const at = (line: string): string => {
     return line === '' ? '' : `${INDENT}${INDENT}${line}`;
   };
+  const localOf = localsOf({ separator: '', taken: [] });
+  const serviceLocalOf = (name: string, part = ''): string => {
+    return csharpIdentifierOf(localOf('server', [lowerFirst(name), 'Service', part]));
+  };
   const constructor: string[] = [
     'global::System.ArgumentNullException.ThrowIfNull(options);',
     '',
@@ -846,19 +847,22 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         continue;
       }
 
-      const local = localOf(name);
+      const local = serviceLocalOf(name);
+      const offer = serviceLocalOf(name, 'Offer');
 
       constructor.push(
         '',
-        `var ${local}Offer = options.Services.${name}.Server(Server);`,
-        `var ${local} = new ${qualified('Server')}(${local}Offer.Options);`
+        `var ${offer} = options.Services.${name}.Server(Server);`,
+        `var ${local} = new ${qualified('Server')}(${offer}.Options);`
       );
 
       if (server.answered.length > 0) {
+        const resolvers = serviceLocalOf(name, 'Resolvers');
+
         constructor.push(
-          `var ${local}Resolvers = ${local}Offer.Resolvers(${local}.Outbound);`,
+          `var ${resolvers} = ${offer}.Resolvers(${local}.Outbound);`,
           '',
-          `${local}.On(${local}Resolvers);`
+          `${local}.On(${resolvers});`
         );
       }
 
@@ -874,7 +878,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           return server !== undefined;
         })
         .map(({ name }) => {
-          return `${INDENT}${name} = ${localOf(name)},`;
+          return `${INDENT}${name} = ${serviceLocalOf(name)},`;
         }),
       '};'
     );
@@ -939,17 +943,19 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         continue;
       }
 
-      const held = `${transport.key}${name}Service`;
+      const held = localOf('client', [transport.key, name, 'Service']);
 
       constructor.push(
         `var ${held} = new ${qualified('Client')}(${transport.key}Client, options.Services.${name}.Client);`
       );
 
       if (client.commands.length > 0) {
+        const commands = localOf('client', [transport.key, name, 'ServiceCommands']);
+
         constructor.push(
-          `var ${held}Commands = options.Services.${name}.Commands(${held});`,
+          `var ${commands} = options.Services.${name}.Commands(${held});`,
           '',
-          `${held}.On(${held}Commands);`
+          `${held}.On(${commands});`
         );
       }
     }
@@ -970,7 +976,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               return client !== undefined;
             })
             .map(({ name }) => {
-              return `${INDENT}${INDENT}${csharpClientMemberOf(name)} = ${transport.key}${name}Service,`;
+              return `${INDENT}${INDENT}${csharpClientMemberOf(name)} = ${localOf('client', [transport.key, name, 'Service'])},`;
             }),
           `${INDENT}},`,
         ];

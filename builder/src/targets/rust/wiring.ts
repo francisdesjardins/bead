@@ -29,7 +29,7 @@ import { type BrokerKind, isBrokerKind, type SocketKind } from '../../model/sele
 import type { IServiceModel } from '../../model/service.ts';
 import type { IWiringModel } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
-import { upperFirst } from '../names.ts';
+import { localsOf, upperFirst } from '../names.ts';
 import { clientPartOf, participantPartOf, reportDocOf } from '../wiring-reports.ts';
 import { HTTP_MODULE } from './http.ts';
 import { serviceFieldOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
@@ -50,7 +50,7 @@ export interface IRustWiringOptions {
 interface IWired extends IServiceModel {
   readonly name: string;
   readonly field: string;
-  readonly local: string;
+  readonly part: string;
   readonly clientField: string;
   readonly path: (suffix: string) => string;
 }
@@ -108,7 +108,7 @@ const wiredOf = (options: IRustWiringOptions): readonly IWired[] => {
       ...each,
       name: service.serviceName,
       field: snakeIdentifierOf(service.serviceName),
-      local: `${toSnakeCase(service.serviceName)}_service`,
+      part: toSnakeCase(service.serviceName),
       clientField: serviceFieldOf(service.serviceName),
       path: (suffix) => {
         return `${module}${service.serviceName}${suffix}`;
@@ -843,6 +843,13 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
   const at = (line: string): string => {
     return line === '' ? '' : `${INDENT}${INDENT}${line}`;
   };
+  const localOf = localsOf({ separator: '_', taken: [] });
+  const serviceLocalOf = (part: string): string => {
+    return localOf('server', [part, 'service']);
+  };
+  const clientOf = (key: string): string => {
+    return localOf('client', [toSnakeCase(key), 'client']);
+  };
   // Escape a field on its own, and name a longer identifier from the unescaped key.
   const made: string[] = ['let transports = &options.transports;'];
 
@@ -925,21 +932,26 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedTransportServer::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;`
     );
 
-    for (const { field, local, path, server } of wired) {
+    for (const { field, part, path, server } of wired) {
       if (server === undefined) {
         continue;
       }
 
+      const local = serviceLocalOf(part);
+      const offer = localOf('server', [part, 'service', 'offer']);
+
       made.push(
-        `let ${local}_offer = (options.services.${field}.server)(&server);`,
-        `let ${local} = ${path('Server')}::new(&${local}_offer.options)?;`
+        `let ${offer} = (options.services.${field}.server)(&server);`,
+        `let ${local} = ${path('Server')}::new(&${offer}.options)?;`
       );
 
       if (server.answered.length > 0) {
+        const resolvers = localOf('server', [part, 'service', 'resolvers']);
+
         made.push(
-          `let ${local}_resolvers = (${local}_offer.resolvers)(&${local}.outbound());`,
+          `let ${resolvers} = (${offer}.resolvers)(&${local}.outbound());`,
           '',
-          `${local}.on(${local}_resolvers)?;`
+          `${local}.on(${resolvers})?;`
         );
       }
 
@@ -979,36 +991,46 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
 
   for (const transport of clients) {
     const key = fieldOf(transport.key);
-    const part = toSnakeCase(transport.key);
+    const local = clientOf(transport.key);
 
-    made.push(
-      '',
-      ...(isBrokerKind(transport.kind)
-        ? [
-            `let ${part}_transport_client = ${transport.kind}_client_participant.client(&transports.client.${key}.transport)?;`,
-            `let ${part}_client = ::bead::Client::new(${ARC}::new(${part}_transport_client), &transports.client.${key}.client)?;`,
-          ]
-        : [
-            `let ${part}_client = ${SOCKETS[transport.kind].client}::new(&transports.client.${key}.client)?;`,
-          ])
-    );
+    if (isBrokerKind(transport.kind)) {
+      const over = localOf('client', [toSnakeCase(transport.key), 'transport', 'client']);
 
-    for (const { field, local, path, client } of wired) {
+      made.push(
+        '',
+        `let ${over} = ${transport.kind}_client_participant.client(&transports.client.${key}.transport)?;`,
+        `let ${local} = ::bead::Client::new(${ARC}::new(${over}), &transports.client.${key}.client)?;`
+      );
+    } else {
+      made.push(
+        '',
+        `let ${local} = ${SOCKETS[transport.kind].client}::new(&transports.client.${key}.client)?;`
+      );
+    }
+
+    for (const { field, part, path, client } of wired) {
       if (client === undefined) {
         continue;
       }
 
-      const held = `${part}_${local}`;
-      const over = isBrokerKind(transport.kind) ? `&${part}_client` : `${part}_client.client()`;
+      const held = localOf('client', [toSnakeCase(transport.key), part, 'service']);
+      const over = isBrokerKind(transport.kind) ? `&${local}` : `${local}.client()`;
 
       made.push(
         `let ${held} = ${path('Client')}::new(${over}, &options.services.${field}.client)?;`
       );
 
       if (client.commands.length > 0) {
+        const commands = localOf('client', [
+          toSnakeCase(transport.key),
+          part,
+          'service',
+          'commands',
+        ]);
+
         made.push(
-          `let ${held}_commands = (options.services.${field}.commands)(&${held});`,
-          `${held}.on(${held}_commands)?;`
+          `let ${commands} = (options.services.${field}.commands)(&${held});`,
+          `${held}.on(${commands})?;`
         );
       }
     }
@@ -1051,8 +1073,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
             .filter(({ server }) => {
               return server !== undefined;
             })
-            .map(({ field, local }) => {
-              return `${INDENT}${field}: ${local},`;
+            .map(({ field, part }) => {
+              return `${INDENT}${field}: ${serviceLocalOf(part)},`;
             }),
           '},',
         ]
@@ -1077,17 +1099,16 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           'clients: WiringClients {',
           ...clients.flatMap((transport) => {
             const key = fieldOf(transport.key);
-            const part = toSnakeCase(transport.key);
 
             return [
               `${INDENT}${key}: ${servicesOf(transport.key)} {`,
-              `${INDENT}${INDENT}client: ${part}_client,`,
+              `${INDENT}${INDENT}client: ${clientOf(transport.key)},`,
               ...wired
                 .filter(({ client }) => {
                   return client !== undefined;
                 })
-                .map(({ local, clientField }) => {
-                  return `${INDENT}${INDENT}${clientField}: ${part}_${local},`;
+                .map(({ part, clientField }) => {
+                  return `${INDENT}${INDENT}${clientField}: ${localOf('client', [toSnakeCase(transport.key), part, 'service'])},`;
                 }),
               `${INDENT}},`,
             ];

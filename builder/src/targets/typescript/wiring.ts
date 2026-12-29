@@ -24,7 +24,7 @@ import { InputError } from '../../diagnostics.ts';
 import type { IServiceEntry } from '../../model/blueprint.ts';
 import { type BrokerKind, isBrokerKind, type SocketKind } from '../../model/selection.ts';
 import type { IWiringModel } from '../../model/wiring.ts';
-import { typescriptServiceKeyOf, upperFirst } from '../names.ts';
+import { localsOf, typescriptServiceKeyOf, upperFirst } from '../names.ts';
 import { clientPartOf, participantPartOf, reportDocOf } from '../wiring-reports.ts';
 import { CONTRACT_DIRECTIVE } from './templates.ts';
 
@@ -111,6 +111,30 @@ const BROKERS: Readonly<Record<BrokerKind, { readonly type: string; readonly mod
     mqtt: { type: 'Mqtt', module: 'mqtt-broker-adapter' },
     amqp: { type: 'Amqp', module: 'amqp-broker-adapter' },
   });
+
+// what `createWiring` binds or imports by itself, and a key or a service's name may spell
+const BOUND: readonly string[] = Object.freeze([
+  'attachReporter',
+  'createClient',
+  'createServer',
+  'gateway',
+  'joinTransports',
+  'memory',
+  'options',
+  'report',
+  'reporterOf',
+  'server',
+  'services',
+  'start',
+  'stop',
+  'transports',
+  ...Object.values(SOCKETS).flatMap(({ client, server }) => {
+    return [client.factory, server.factory];
+  }),
+  ...Object.keys(BROKERS).flatMap((kind) => {
+    return [`${kind}ServerParticipant`, `${kind}ClientParticipant`, `${kind}TransportForBroker`];
+  }),
+]);
 
 // helpers
 
@@ -690,11 +714,19 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   );
   f.print('  const { report, services, transports } = options;');
 
+  const localOf = localsOf({ separator: '', taken: BOUND });
+  const transportOf = (key: string): string => {
+    return localOf('server', [key, 'Transport']);
+  };
+  const clientOf = (key: string): string => {
+    return localOf('client', [key, 'Client']);
+  };
+
   for (const transport of model.sockets) {
     const socket = SOCKETS[transport.kind];
 
     f.print(
-      `  const ${transport.key}Transport = `,
+      `  const ${transportOf(transport.key)} = `,
       fromPackage(socket.server.factory, socket.server.module),
       '({'
     );
@@ -766,7 +798,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   if (serving) {
     const joined = [
       ...model.sockets.map((transport) => {
-        return `${transport.key}Transport`;
+        return transportOf(transport.key);
       }),
       ...model.brokerServers.map(({ kind }) => {
         return `${kind}TransportForBroker`;
@@ -794,20 +826,25 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       }
 
       f.print();
-      f.print(`  const ${key}Offer = services.${key}.server(server);`);
+      const offer = localOf('server', [key, 'Offer']);
+      const local = localOf('server', [key, 'Service']);
+
+      f.print(`  const ${offer} = services.${key}.server(server);`);
       f.print(
-        `  const ${key}Service = new `,
+        `  const ${local} = new `,
         fromService(`${service.serviceName}Server`, service),
-        `(${key}Offer.options);`
+        `(${offer}.options);`
       );
 
       if (server.answered.length > 0) {
-        f.print(`  const ${key}Resolvers = ${key}Offer.resolvers(${key}Service);`);
+        const resolvers = localOf('server', [key, 'Resolvers']);
+
+        f.print(`  const ${resolvers} = ${offer}.resolvers(${local});`);
         f.print();
-        f.print(`  ${key}Service.on(${key}Resolvers);`);
+        f.print(`  ${local}.on(${resolvers});`);
       }
 
-      f.print(`  ${key}Service.offer(server);`);
+      f.print(`  ${local}.offer(server);`);
     }
   }
 
@@ -835,7 +872,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
     if (isBrokerKind(transport.kind)) {
       f.print(
-        `  const ${transport.key}Client = `,
+        `  const ${clientOf(transport.key)} = `,
         fromPackage('createClient', 'client'),
         `({ transport: ${transport.kind}ClientParticipant.client(transports.client.${transport.key}.transport) }, transports.client.${transport.key}.client);`
       );
@@ -843,7 +880,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       const socket = SOCKETS[transport.kind];
 
       f.print(
-        `  const ${transport.key}Client = `,
+        `  const ${clientOf(transport.key)} = `,
         fromPackage(socket.client.factory, socket.client.module),
         `(transports.client.${transport.key}.client);`
       );
@@ -854,19 +891,21 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         continue;
       }
 
-      const held = `${transport.key}${upperFirst(key)}`;
+      const held = localOf('client', [transport.key, upperFirst(key)]);
 
       f.print(
         `  const ${held} = new `,
         fromService(`${service.serviceName}Client`, service),
-        `(${transport.key}Client, services.${key}.client);`
+        `(${clientOf(transport.key)}, services.${key}.client);`
       );
 
       if (client.commands.length > 0) {
-        f.print(`  const ${held}Commands = services.${key}.commands(${held});`);
+        const commands = localOf('client', [transport.key, upperFirst(key), 'Commands']);
+
+        f.print(`  const ${commands} = services.${key}.commands(${held});`);
         f.print();
 
-        f.print(`  ${held}.on(${held}Commands);`);
+        f.print(`  ${held}.on(${commands});`);
       }
     }
   }
@@ -878,8 +917,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     ...(model.gateway ? [['gateway', 'gateway']] : []),
     ...clients.flatMap(({ key }) => {
       return [
-        [`${key}Client.router`, clientPartOf(key)],
-        [`${key}Client.transport`, clientPartOf(key)],
+        [`${clientOf(key)}.router`, clientPartOf(key)],
+        [`${clientOf(key)}.transport`, clientPartOf(key)],
       ];
     }),
     ...model.brokerClients.map(({ kind }) => {
@@ -907,7 +946,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
   for (const transport of model.sockets) {
     f.print(
-      `    const ${transport.key}Address = await ${transport.key}Transport.start(transports.server.${transport.key}.start);`
+      `    const ${transport.key}Address = await ${transportOf(transport.key)}.start(transports.server.${transport.key}.start);`
     );
   }
 
@@ -922,7 +961,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
   for (const transport of clients) {
     f.print(
-      `    await ${transport.key}Client.connect(transports.client.${transport.key}.connect);`
+      `    await ${clientOf(transport.key)}.connect(transports.client.${transport.key}.connect);`
     );
   }
 
@@ -950,7 +989,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   // kind order, the gateway, the server, then each server participant in reverse kind order
   const parts = [
     ...[...clients].reverse().map((transport) => {
-      return `${transport.key}Client`;
+      return clientOf(transport.key);
     }),
     ...[...model.brokerClients].reverse().map(({ kind }) => {
       return `${kind}ClientParticipant`;
@@ -998,7 +1037,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
           return server !== undefined;
         })
         .map(({ key }) => {
-          return `${key}: ${key}Service`;
+          return `${key}: ${localOf('server', [key, 'Service'])}`;
         })
         .join(', ')} },`
     );
@@ -1028,13 +1067,13 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
     for (const transport of clients) {
       const members = [
-        `client: ${transport.key}Client`,
+        `client: ${clientOf(transport.key)}`,
         ...wired
           .filter(({ client }) => {
             return client !== undefined;
           })
           .map(({ key }) => {
-            return `${key}: ${transport.key}${upperFirst(key)}`;
+            return `${key}: ${localOf('client', [transport.key, upperFirst(key)])}`;
           }),
       ];
 

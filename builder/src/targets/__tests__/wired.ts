@@ -117,10 +117,10 @@ export const wiredOf = (
 export const MEETING_GOLDEN = 'meeting-names/';
 
 /**
- * A wired contract of services and keys that spell a member of C#'s `object`. Compiled by each
- * target whose goldens hold it.
+ * A wired contract of `services`, the first as the wiring's own and each other its first procedure,
+ * over the keys of `sides`: names that spell, alone or run together, one the target's wiring binds.
  */
-export const meetingWiredOf = (): ITargetInput => {
+export const meetingWiredOf = (services: readonly string[], sides: ISides): ITargetInput => {
   const fixture = JSON.parse(readFileSync(WIRING_BLUEPRINT, 'utf8')) as IBlueprint;
   const service = fixture.services[0];
 
@@ -130,12 +130,12 @@ export const meetingWiredOf = (): ITargetInput => {
 
   const blueprint: IBlueprint = {
     ...fixture,
-    services: ['Audit', 'GetType'].map((serviceName, index) => {
+    services: services.map((serviceName, index) => {
       return {
         ...service,
         serviceName,
         serviceId: index + 1,
-        procedures: serviceName === 'Audit' ? service.procedures : service.procedures.slice(0, 1),
+        procedures: index === 0 ? service.procedures : service.procedures.slice(0, 1),
       };
     }),
   };
@@ -143,25 +143,7 @@ export const meetingWiredOf = (): ITargetInput => {
   return {
     blueprint,
     sources: { blueprint: 'test/golden/wiring.blueprint.json' },
-    cut: cutOf(blueprint, {
-      server: {
-        transports: [
-          { key: 'getType', kind: 'websocket' },
-          { key: 'toString', kind: 'http' },
-          { key: 'equals', kind: 'mqtt', procedures: [] },
-          { key: 'finalize', kind: 'mqtt' },
-        ],
-      },
-      client: {
-        transports: [
-          { key: 'main', kind: 'websocket' },
-          { key: 'getHashCode', kind: 'http' },
-          { key: 'memberwiseClone', kind: 'mqtt' },
-          { key: 'referenceEquals', kind: 'mqtt' },
-        ],
-      },
-      wiring: true,
-    }),
+    cut: cutOf(blueprint, { ...sides, wiring: true }),
   };
 };
 
