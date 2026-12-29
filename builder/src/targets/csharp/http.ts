@@ -103,8 +103,14 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
   const typeOf = bindingTypeOf(messageOf);
   const clients = table.flatMap(({ service, entries }) => {
     const name = `${service.serviceName}HttpClient`;
+    // an rpc HttpRoutes is a method of the client, which hides the class of that name
+    const routes = entries.some(({ procedure }) => {
+      return upperFirst(procedure.procedureName) === 'HttpRoutes';
+    })
+      ? `global::${options.namespace === '' ? '' : `${options.namespace}.`}HttpRoutes`
+      : 'HttpRoutes';
     const methods = entries.flatMap(({ procedure, index }) => {
-      const route = `HttpRoutes.All[${String(index)}]`;
+      const route = `${routes}.All[${String(index)}]`;
       const request = typeOf(procedure.request);
       const result = typeOf(procedure.result);
       const rpc = upperFirst(procedure.procedureName);
@@ -141,7 +147,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
       '    /// <summary>Its gateway URL, handler and default authorization.</summary>',
       `    public ${name}(global::System.Uri url, ${TRANSCODING}.HttpCallerOptions? options = null)`,
       '    {',
-      `        _caller = new ${TRANSCODING}.HttpCaller(HttpRoutes.All, url, options);`,
+      `        _caller = new ${TRANSCODING}.HttpCaller(${routes}.All, url, options);`,
       '    }',
       ...methods,
       '',
