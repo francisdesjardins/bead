@@ -193,6 +193,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !name.startsWith('selected-service/') &&
           !name.startsWith('selected-procedure/') &&
           !name.startsWith('keyword-wiring/') &&
+          !name.startsWith('selection-names/') &&
           !name.startsWith(WIRING_GOLDEN) &&
           (protoc || name.endsWith('Bead.cs'))
         );
@@ -297,6 +298,57 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
       )
     );
   }
+});
+
+test('keeps the C# names of Served and Called when both sides select a subset', () => {
+  const base = interop();
+  const service = base.services[0];
+
+  if (service === undefined) {
+    throw new Error('the interop blueprint has no service');
+  }
+
+  const blueprint: IBlueprint = {
+    ...base,
+    services: [
+      {
+        ...service,
+        serviceName: 'Selections',
+        failures: [],
+        procedures: ['served', 'called', 'both'].map((procedureName, index) => {
+          return {
+            admission: 'none',
+            failures: [],
+            procedureId: index + 1,
+            procedureKind: 'request',
+            procedureName,
+            request: { encoding: 'text' },
+            result: { encoding: 'text' },
+          };
+        }),
+      },
+    ],
+  };
+  const cut = cutOf(blueprint, {
+    server: { procedures: [{ include: ['Selections/served', 'Selections/both'] }] },
+    client: { procedures: [{ include: ['Selections/called', 'Selections/both'] }] },
+  });
+  const written = csharpTarget.generate(
+    { ...interopInput(blueprint), cut },
+    { namespace: 'Bead.SelectionNames', messages: Messages.GENERATE }
+  );
+  const content = contentOf(written, 'SelectionsBead.cs');
+  const golden = join(GOLDEN, 'selection-names/SelectionsBead.cs');
+
+  expect(content).toContain('SelectionsProcedures.Served_');
+  expect(content).toContain('SelectionsProcedures.Called_');
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    mkdirSync(dirname(golden), { recursive: true });
+    writeFileSync(golden, content);
+  }
+
+  expect(content).toBe(today(readFileSync(golden, 'utf8'), blueprint.specVersion));
 });
 
 test('writes keyword and collision services with wiring as their compiled goldens', () => {
