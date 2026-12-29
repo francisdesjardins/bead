@@ -157,19 +157,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connects again at its RESET finds the name served.
 - On the TypeScript side, a name its broker refuses as a participant links again is reported by the
   server transport that has it, no longer by the participant and its other transports.
-- The spec says that a server's transport over a broker tells its participant's reports (spec 15.1).
 - The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
   publication (spec 15.31). The matrix gives the setting of each broker measured.
-- **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
+- **Breaking:** a session identifier uses issuer and `sub`, issuer and `sid`, or `id`. On the
+  TypeScript and C# sides, leave out `scheme` or `Scheme`. On the Rust side, replace
+  `SessionIdentifier::JwtSub`, `JwtSid` and `Elsewhere` with `Sub`, `Sid` and `Id`. Ending by
   issuer and `sub` ends every session of that person. Ending by issuer and `sid` ends the one it
   identifies. The verifier decides which tokens can open another session (spec 13.10).
-- **Breaking** `credentials.audiences` takes the list of audiences a side accepts. A token naming one
-  of them is taken.
-- **Breaking** A resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
+- **Breaking:** replace the single `audience`/`Audience` with a list in `audiences`/`Audiences`
+  on all three sides. A token naming one of the configured audiences is taken.
+- **Breaking:** a resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
   its failure rewritten as `ACCESS_DENIED`, like an admission's refusal.
-- **Breaking** Service 0 defines `authenticate`. A side that takes access tokens answers another
+- **Breaking:** service 0 defines `authenticate`. A side that takes access tokens answers another
   procedure of that service with `PROCEDURE_UNKNOWN`.
-- **Breaking** Deleting a session on the Rust side gives a `Result`. A connection that authenticated
+- **Breaking:** deleting a session on the Rust side gives a `Result`. A connection that authenticated
   refuses an application session deletion.
 - `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
   out from the admission it replaces.
