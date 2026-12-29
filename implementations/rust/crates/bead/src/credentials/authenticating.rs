@@ -456,7 +456,7 @@ fn asked(state: &mut ClientState, (run, given): (u64, Given)) {
         .running
         .as_ref()
         .map(|running| running.signal.clone());
-    let signal = token_of_run.map(|signal| state.core.disposal.watch(&signal));
+    let signal = token_of_run.map(|signal| state.core.disposal.watch((&signal, &server_handle())));
     let deferral = state.core.deferral.clone();
     let series = of(state).series.clone();
 
@@ -611,9 +611,13 @@ fn reported(reason: &CallError) -> RouterError {
 
 // lets the connection go, told here: past it, its end is told by its transport alone
 fn lose(state: &mut ClientState, reason: &CallError) {
+    // ! as it is told: a signal that ends from now on, by a listener say, ends none of its calls
+    let ended = state.core.disposal.ended_on(&server_handle());
+
+    state.core.ended_first.clone_from(&ended);
     state.report_error(&reported(reason));
     end(state, reason);
-    state.on_close("the connection closed before the answer");
+    state.on_close(("the connection closed before the answer", ended));
 
     if let Some(transport) = state.transport.upgrade() {
         let options = crate::transport::TransportClientDisconnectOptions {

@@ -10,6 +10,7 @@ import { CredentialScheme, EnvelopeKind, ProtocolCode } from '../../envelope/con
 import { createMemoryTransportClient } from '../../memory/memory-transport-client';
 import { createMemoryTransportServer } from '../../memory/memory-transport-server';
 import { createServer } from '../../server';
+import { DisconnectError } from '../../failures/errors';
 import { createTestClock } from '../../transport/__tests__/fixtures';
 import type { IClock } from '../../runtime/clock';
 import type { AccessTokenProvider } from '../authenticating';
@@ -663,7 +664,7 @@ test('fails a call disposed while it waits for authentication without sending it
     await asked.promise;
     client.router[Symbol.dispose]();
 
-    await expect(waiting).rejects.toThrow('the router was disposed before the answer');
+    await expect(waiting).rejects.toThrow(new DisconnectError('the router was disposed'));
   } finally {
     supplied.resolve('ada');
   }

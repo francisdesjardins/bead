@@ -18,7 +18,7 @@ use crate::envelope::{
 };
 use crate::failures::errors::ProgrammerError;
 use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::router::core::microseconds_of;
+use crate::router::core::{CallSignal, microseconds_of};
 use crate::router::transfer::{
     Chunk, ChunkOutcome, IncomingBounds, IncomingTransfer, OutgoingTransfer,
 };
@@ -851,6 +851,7 @@ pub(crate) type OnSent = Box<dyn FnMut(bool) + Send>;
 /// A request waiting for its response.
 pub(crate) struct PendingRequest {
     pub(crate) id: u64,
+    pub(crate) call_id: u32,
     pub(crate) destination_id: Option<u32>,
     pub(crate) is_sent: bool,
     pub(crate) maximum_payload_bytes: u64,
@@ -859,6 +860,8 @@ pub(crate) struct PendingRequest {
     pub(crate) receiving: Option<ResultReceiving>,
     pub(crate) reply: Option<CallReply>,
     pub(crate) sending: bool,
+    // * what ends it, beside its call id: its end stands before whatever settles the call behind it
+    pub(crate) signal: Option<CallSignal>,
     pub(crate) timeout: Option<Duration>,
     pub(crate) timer: HeldTimer,
 }
