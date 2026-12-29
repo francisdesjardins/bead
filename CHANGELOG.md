@@ -327,9 +327,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   though its session was live.
 - On the C# side, a connection whose session one thread ends as another stores it closes past the
   server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
-- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
-  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
-  service, and every call reached the procedures that ask for a session and nothing else.
+- A custom C# or TypeScript server refuses a service that asks for a session unless the server
+  supplies `RequireSession` or `requireSession`. Supply that admission before offering such a service.
+  In 0.21.0, a procedure whose only rule asks for a session admitted every call when that admission
+  was missing.
 - On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
   that comes before its registration returns is sent. It was lost, with nothing reported.
 - In an OpenAPI document, a commented field keeps what its form's description says: the range of a 64-bit
