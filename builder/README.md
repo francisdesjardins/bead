@@ -236,8 +236,12 @@ brokers with `docker compose up -d --wait`. After an edit of `.env`, add `--forc
 Run `init` again to add a side, a transport, a gateway or a procedure. It adds only the new files, and
 `BEADC-TODO.md` gives the lines to add to the files you own and those they replace, as a diff. The same
 choices again write nothing. A contrary name, language, layout or contract is refused, with each difference
-named. Every line of `beadc.yaml` stays. Where `init` cannot add a choice to it as it is written, over an
-alias say, it refuses, and says how to write that output.
+named. Every line of the service's `beadc.yaml` stays. Where `init` cannot add a choice to it as it is
+written, over an alias say, it refuses, and says how to write that output.
+
+`--procedure` adds to a side whose `procedures` is one `include` list. Over any other selection, one with an
+`exclude` say, `init` refuses a procedure that selection leaves out, and you select it there yourself. A side
+added beside such a selection takes the same one, but beside `[]`, where it takes every procedure.
 
 `init` plans every file before it writes any. It refuses to run if one of them is there already and is not
 beadc's own, and puts back what it replaced if a write fails.

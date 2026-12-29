@@ -2574,6 +2574,113 @@ test('a client brought into the wiring with a list of its own has each new proce
   expect(run(['--client', 'websocket'])).toContain(step);
 });
 
+test('a second init refuses a selector that a selection written by hand leaves out, on either side, and takes one it holds', () => {
+  needsProtoc();
+
+  const folder = helloService('selected');
+  const path = join(folder, 'beadc.yaml');
+  const init = (kinds: string, selectors: readonly string[] = ['Hello/countDown']) => {
+    return beadc(
+      [
+        'init',
+        'hello',
+        '--language',
+        'typescript',
+        '--contract',
+        'contract',
+        '--server',
+        kinds,
+        ...selectors.flatMap((selector) => {
+          return ['--procedure', selector];
+        }),
+      ],
+      folder
+    );
+  };
+
+  expect(init('websocket', []).status).toBe(0);
+
+  const written = readFileSync(path, 'utf8');
+  // the file with each side's `procedures` as its owner writes them
+  const select = (sides: { readonly server?: string; readonly client?: string }): void => {
+    const { server, client } = sides;
+    const kinds = 'transports: { webSocket: { kind: websocket } }';
+
+    writeFileSync(
+      path,
+      written
+        .replace(
+          '    server:\n',
+          server === undefined ? '    server:\n' : `    server:\n      procedures: ${server}\n`
+        )
+        .replace(
+          '    wiring:',
+          client === undefined
+            ? '    wiring:'
+            : `    client: { procedures: ${client}, ${kinds} }\n    wiring:`
+        )
+    );
+  };
+
+  for (const [side, procedures, server] of [
+    ['server', '[{ include: [Hello/sayHello] }]'],
+    ['server', '{ include: [Hello/*], exclude: [Hello/countDown] }'],
+    ['server', '{ exclude: [Hello/countDown] }'],
+    ['server', '{ kind: [request] }'],
+    // * named there, and left out all the same
+    ['server', '[{ include: [Hello/countDown], kind: [request] }, { include: [Hello/sayHello] }]'],
+    ['server', '[]'],
+    // * the client's alike, whatever its server does with the selector
+    ['client', '[{ include: [Hello/sayHello] }]'],
+    ['client', '[{ include: [Hello/sayHello] }]', '{ include: [Hello/sayHello] }'],
+    ['client', '[{ include: [Hello/sayHello] }]', '{ include: [Hello/*] }'],
+  ] as const) {
+    select({ ...(server === undefined ? {} : { server }), [side]: procedures });
+
+    const before = filesOf(folder);
+
+    for (const kinds of ['websocket', 'websocket,http']) {
+      expect(init(kinds), `${side}: ${procedures}, --server ${kinds}`).toEqual({
+        status: 2,
+        stdout: '',
+        stderr: `beadc: init adds a procedure to one \`include\` list alone, and ${side}.procedures, another selection, leaves out Hello/countDown: select it there in beadc.yaml, run generate, then run init again\n`,
+      });
+    }
+
+    expect(filesOf(folder), `${side}: ${procedures}`).toEqual(before);
+  }
+
+  // * held by its service's name or by its kind: nothing to add, and another choice goes in
+  for (const server of [
+    '{ include: [Hello/*], kind: [notifies] }',
+    '{ exclude: [Hello/sayHello] }',
+  ]) {
+    select({ server });
+
+    const text = readFileSync(path, 'utf8');
+
+    expect(init('websocket'), server).toMatchObject({ status: 0, stderr: '' });
+    expect(init('websocket').stdout, server).toContain('nothing to add');
+    expect(readFileSync(path, 'utf8'), server).toBe(text);
+  }
+
+  // * what the refusal says to do, done
+  expect(beadc(['generate'], folder).status).toBe(0);
+  expect(init('websocket,http')).toMatchObject({ status: 0, stderr: '' });
+  expect(readFileSync(path, 'utf8')).toContain('        http: { kind: http }');
+  expect(init('websocket,http').stdout).toContain('nothing to add');
+
+  // * one `include` list a side: the one that lacks it takes it
+  select({
+    server: '{ include: [Hello/*, Hello/countDown] }',
+    client: '{ include: [Hello/sayHello] }',
+  });
+  expect(init('websocket').status).toBe(0);
+  expect(readFileSync(path, 'utf8')).toContain(
+    '    client: { procedures: { include: [Hello/sayHello, Hello/countDown] }, '
+  );
+});
+
 test('a second init refuses a beadc.yaml it cannot add a choice to as it is written, and writes nothing', () => {
   needsProtoc();
 

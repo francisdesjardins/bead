@@ -268,6 +268,37 @@ export const selectionOf = <Held extends IHeld>(
   });
 };
 
+/**
+ * The selectors of `selectors` that `procedures` does not hold whole: each that names a procedure it
+ * leaves out of `blueprint`, or none there. None where `procedures` is absent, which holds every one.
+ */
+export const leftOutOf = (
+  blueprint: IBlueprint,
+  details: { readonly procedures: Selections | undefined; readonly selectors: readonly string[] }
+): string[] => {
+  const { procedures, selectors } = details;
+
+  if (procedures === undefined) {
+    return [];
+  }
+
+  const every = everyOf(blueprint);
+  const held = new Set(selectionOf(procedures, every));
+
+  return selectors.filter((selector) => {
+    const named = every.filter((each) => {
+      return names(selector, each);
+    });
+
+    return (
+      named.length === 0 ||
+      named.some((each) => {
+        return !held.has(each);
+      })
+    );
+  });
+};
+
 // the blueprint with only the procedures `held` holds, a service it holds none of left out
 const viewOf = (blueprint: IBlueprint, held: readonly IHeld[]): IBlueprint => {
   const kept = new Set(held.map(nameOf));

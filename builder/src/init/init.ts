@@ -60,6 +60,7 @@ import {
   type ISides,
   type IWiredTransport,
   leadOf,
+  leftOutOf,
   type TransportKind,
 } from '../model/selection.ts';
 import { wiringModelOf } from '../model/wiring.ts';
@@ -498,12 +499,19 @@ const wiredOf = (config: IConfig): Output | undefined => {
   return wired[0];
 };
 
-// the selectors a second init's flags add to: the server's, or the client's where it serves every
-// procedure; never those of a client left out of the wiring, which are the application's
-const selectorsOf = (output: NonNullable<IConfig['outputs']>[number]): string[] => {
-  const client = output.client?.transports?.length === 0 ? undefined : output.client;
+// the sides of `output` init adds to; never a client left out of the wiring, which is the application's
+const wiredSidesOf = ({ server, client }: Output): Pick<Output, 'server' | 'client'> => {
+  return {
+    ...(server === undefined ? {} : { server }),
+    ...(client === undefined || client.transports?.length === 0 ? {} : { client }),
+  };
+};
 
-  return (output.server?.procedures ?? client?.procedures ?? []).flatMap((selection) => {
+// the selectors `output` holds: the server's, or the client's where the server serves every procedure
+const selectorsOf = (output: Output): string[] => {
+  const { server, client } = wiredSidesOf(output);
+
+  return (server?.procedures ?? client?.procedures ?? []).flatMap((selection) => {
     return selection.include ?? [];
   });
 };
@@ -567,7 +575,6 @@ const differencesOf = (
       })
     );
   };
-  const selectorsHeld = new Set(selectorsOf(output));
   const more =
     (choices.server ?? []).some((kind) => {
       return !kindsHeld('server').has(kind);
@@ -576,8 +583,16 @@ const differencesOf = (
       return !kindsHeld('client').has(kind);
     }) ||
     (choices.gateway && output.gateway === undefined) ||
+    // * a side none of whose `include` lists, each alone in its selection, names it: whether another selection
+    // holds it is the blueprint's to say
     choices.procedures.some((selector) => {
-      return selectorsHeld.size > 0 && !selectorsHeld.has(selector);
+      return Object.values(wiredSidesOf(output)).some(({ procedures }) => {
+        return (
+          procedures?.some(({ include = [], ...rest }) => {
+            return Object.keys(rest).length === 0 && include.includes(selector);
+          }) === false
+        );
+      });
     });
 
   return { contrary, more };
@@ -1107,6 +1122,30 @@ export const initProject = async (
     }
 
     const { blueprint } = checked;
+
+    if (heldOutput !== undefined) {
+      // ! init adds to one `include` list alone: a selector any other selection leaves out is refused,
+      // never said to be added
+      for (const side of ['server', 'client'] as const) {
+        const procedures =
+          merged[side] === undefined || heldOutput[side] === undefined
+            ? undefined
+            : firstOutput[side]?.procedures;
+        const lost = leftOutOf(blueprint, { procedures, selectors: choices.procedures });
+
+        if (lost.length > 0) {
+          throw new InputError(
+            `init adds a procedure to one \`include\` list alone, and ${side}.procedures, another selection, leaves out ${lost.join(', ')}: select it there in beadc.yaml, run generate, then run init again`
+          );
+        }
+      }
+
+      // * each selector asked was held already, by a selection that does not name it
+      if (configText === existing) {
+        return { written: [], kept: [], appended: [], nothing: true, notes };
+      }
+    }
+
     const namespaceOf = (file: string | undefined): string => {
       const descriptor = file === undefined ? undefined : files.get(file);
 

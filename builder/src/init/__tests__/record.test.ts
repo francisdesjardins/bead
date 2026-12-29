@@ -105,3 +105,76 @@ test('a side goes to no other output, where the key it stands before opens its o
     }).toThrow('init cannot add server to beadc.yaml in the form it is written');
   }
 });
+
+test('a comment stays with the entry it stands above, beside or under', () => {
+  const kind = ['        webSocket:', '          kind: websocket', '          # behind the proxy'];
+  const list = [
+    '      procedures:',
+    '        include: [',
+    '          Demo/echo # everyone',
+    '        ]',
+  ];
+  const above = ['    # by generate,', '    # at each run', '    wiring: {}'];
+  const text = fileOf([...HEAD, '    server:', '      transports:', ...kind, ...list, ...above]);
+
+  expect(addedTo(text, { server: [SOCKET, HTTP], client: [HTTP], selectors: ['Demo/shout'] })).toBe(
+    fileOf([
+      ...HEAD,
+      '    server:',
+      '      transports:',
+      ...kind,
+      '        http: { kind: http }',
+      ...list.toSpliced(2, 1, '          Demo/echo, # everyone', '          Demo/shout,'),
+      '    client:',
+      '      transports:',
+      '        http: { kind: http }',
+      ...above,
+    ])
+  );
+});
+
+test('a wiring that a merge key gives takes no choice', () => {
+  const text = `%YAML 1.1\n---\n${fileOf([...HEAD, ...SERVER, '    <<: { wiring: {} }'])}`;
+
+  expect(() => {
+    addedTo(text, { server: [SOCKET, HTTP] });
+  }).toThrow('init cannot add a choice to beadc.yaml in the form it is written');
+});
+
+test('a side added beside a selection written by hand takes it whole, its exclude with it', () => {
+  for (const [procedures, written] of [
+    [
+      '{ include: [Demo/*], exclude: [Demo/shout] }',
+      '{ include: [ Demo/* ], exclude: [ Demo/shout ] }',
+    ],
+    [
+      '[{ include: [Demo/echo] }, { kind: [command] }]',
+      '[ { include: [ Demo/echo ] }, { kind: [ command ] } ]',
+    ],
+  ] as const) {
+    const above = [...HEAD, '    server:', `      procedures: ${procedures}`, ...SERVER.slice(1)];
+
+    expect(
+      addedTo(fileOf([...above, '    wiring: {}']), {
+        server: [SOCKET],
+        client: [SOCKET],
+        procedures: ['Demo/*'],
+      })
+    ).toBe(
+      fileOf([
+        ...above,
+        '    client:',
+        `      procedures: ${written} # the server's`,
+        ...SERVER.slice(1),
+        '    wiring: {}',
+      ])
+    );
+  }
+
+  // * beside a side of none, whole: an output that selects nothing writes no wiring
+  const none = [...HEAD, '    server:', '      procedures: []', ...SERVER.slice(1)];
+
+  expect(addedTo(fileOf([...none, '    wiring: {}']), { server: [SOCKET], client: [SOCKET] })).toBe(
+    fileOf([...none, '    client:', ...SERVER.slice(1), '    wiring: {}'])
+  );
+});

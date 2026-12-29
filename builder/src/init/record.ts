@@ -18,6 +18,7 @@ import {
   isSeq,
   parse,
   parseDocument,
+  stringify,
   type YAMLMap,
 } from 'yaml';
 
@@ -60,11 +61,19 @@ export interface IRecord {
 /** The release a contract init gives its contract, which its owner moves at each release. */
 export const FIRST_CONTRACT_VERSION = '0.1.0';
 
+// how an output is written for a second init to add to it
+const AS_WRITTEN =
+  'in the form it is written: write its output that holds `wiring` a key a line, `language` first, with no anchor or alias, then run init again';
+
 // helpers
 
-// what `beadc.yaml` says of one side of an output, and of an output
+// what `beadc.yaml` says of a selection of procedures, of one side of an output, and of an output
+interface ISelectionData {
+  readonly include?: string[];
+}
+
 interface ISideData {
-  readonly procedures?: { readonly include?: string[] };
+  readonly procedures?: ISelectionData | readonly ISelectionData[];
   readonly transports: Record<string, { readonly kind?: string }>;
 }
 
@@ -87,6 +96,13 @@ const saidBy = (text: string): unknown => {
   } catch {
     return undefined;
   }
+};
+
+// the one `include` list init writes and adds to; none where the side says anything else of its procedures
+const includeOf = ({ procedures = {} }: ISideData): string[] | undefined => {
+  return 'include' in procedures && Object.keys(procedures).length === 1
+    ? procedures.include
+    : undefined;
 };
 
 // the lines of one side of an output: its procedures, then its transports by their kinds
@@ -224,6 +240,7 @@ export const addService = (
  * comment, a key renamed or added by hand, and a selection init does not write, an `exclude` or
  * `[]`, which a selector added leaves as it is.
  * An {@link InputError} refuses a file which would then say anything but what it said and the choices.
+ * ! It says nothing of a selector such a selection leaves out: init holds each one to the blueprint.
  */
 export const addChoices = (
   given: string,
@@ -241,8 +258,9 @@ export const addChoices = (
     : -1;
   const held = isSeq(outputs) ? outputs.items[index] : undefined;
 
+  // ! `config.ts` read a wiring there: a file whose lines hold none, over a merge key, takes no choice
   if (!isMap(held)) {
-    return given;
+    throw new InputError(`init cannot add a choice to beadc.yaml ${AS_WRITTEN}`);
   }
 
   // * what the file is to say, each choice added to it beside the edit that writes it
@@ -287,9 +305,16 @@ export const addChoices = (
     if (node.flow !== true) {
       const at = startOf(first);
       const opening = text.slice(lineOf(at), at);
+      const column = opening.search(/\S|$/u);
+      let after = nextLineOf(endOf(end));
+
+      // ! a comment under the last one, further in than it, is said of it
+      while (/^ *#/u.test(text.slice(after)) && text.slice(after).search(/\S/u) > column) {
+        after = nextLineOf(after + 1);
+      }
 
       edits.push({
-        at: nextLineOf(endOf(end)),
+        at: after,
         text: textOf(
           entries.map((entry) => {
             return `${opening}${entry}`;
@@ -305,7 +330,26 @@ export const addChoices = (
         text: `${space}${entries.join(', ')}${text[at] === '}' ? space : ''}`,
       });
     } else {
-      edits.push({ at: endOf(end), text: `, ${entries.join(', ')}` });
+      // ! a comment beside the last one, in braces over several lines, is said of it: what is added goes under
+      const [, comma] = /^[ \t]*(,?)[ \t]*#/u.exec(text.slice(endOf(end))) ?? [];
+      const line = text.slice(lineOf(startOf(first)), startOf(first));
+      const opening = line.trim() === '' ? line : `${/^ */u.exec(line)?.[0] ?? ''}  `;
+
+      edits.push(
+        ...(comma === undefined
+          ? [{ at: endOf(end), text: `, ${entries.join(', ')}` }]
+          : [
+              { at: endOf(end), text: comma === '' ? ',' : '' },
+              {
+                at: nextLineOf(endOf(end)),
+                text: textOf(
+                  entries.map((entry) => {
+                    return `${opening}${entry},`;
+                  })
+                ),
+              },
+            ])
+      );
     }
   };
   // a side, or the gateway, as recordText writes it, before the first of `keys` the output holds and
@@ -314,8 +358,14 @@ export const addChoices = (
     const next = held.items.find((pair) => {
       return isScalar(pair.key) && keys.includes(String(pair.key.value));
     });
-    const at = lineOf(startOf(next?.key));
+    let at = lineOf(startOf(next?.key));
     const indent = text.slice(at, startOf(next?.key));
+
+    // ! above the comments right above that key: they are said of it
+    while (text.startsWith(`${indent}#`, lineOf(at - 1))) {
+      at = lineOf(at - 1);
+    }
+
     const from = written.findIndex((line) => {
       return line.startsWith(`    ${key}:`);
     });
@@ -323,6 +373,23 @@ export const addChoices = (
       return position > from && /^ {4}\S/u.test(line);
     });
     const lines = written.slice(from, end);
+    const beside = key === 'server' ? 'client' : 'server';
+    const other = key === 'gateway' || output[beside] === undefined ? undefined : wired[beside];
+
+    // * the selection of the side held, whole where init does not write one like it: its `include` alone
+    // would give the side added what an `exclude` leaves out
+    // ! never `[]`: a side of none beside another gives the output nothing to write
+    const selected = [other?.procedures ?? []].flat();
+
+    if (other !== undefined && selected.length > 0 && includeOf(other) === undefined) {
+      const selection = stringify(other.procedures, { collectionStyle: 'flow', lineWidth: 0 });
+
+      lines.splice(
+        1,
+        lines[1]?.startsWith('      procedures:') === true ? 1 : 0,
+        `      procedures: ${selection.trimEnd()} # the ${beside}'s`
+      );
+    }
 
     choices.push(key);
     Object.assign(wired, dataOf(textOf(lines)));
@@ -382,8 +449,7 @@ export const addChoices = (
 
     // * each selector the side's own include list lacks; every procedure, or a selection init does not
     // write, left as it is
-    const include =
-      Object.keys(data.procedures ?? {}).length === 1 ? data.procedures?.include : undefined;
+    const include = includeOf(data);
 
     if (include !== undefined) {
       const more = details.selectors.filter((selector) => {
@@ -419,9 +485,7 @@ export const addChoices = (
   // ! an alias shares a side, a key may stand on the line that opens the output: a choice written there
   // reaches another place, or none, and is refused rather than said to be added
   if (!isDeepStrictEqual(saidBy(changed), wanted)) {
-    throw new InputError(
-      `init cannot add ${choices.join(', ')} to beadc.yaml in the form it is written: write its output that holds \`wiring\` a key a line, \`language\` first, with no anchor or alias, then run init again`
-    );
+    throw new InputError(`init cannot add ${choices.join(', ')} to beadc.yaml ${AS_WRITTEN}`);
   }
 
   return changed;
