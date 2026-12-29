@@ -834,6 +834,63 @@ async fn a_call_whose_signal_and_timeout_end_with_no_turn_between_ends_as_cancel
     }
 }
 
+// docs/support.md, Differences; spec 9.1, 13.14: neither has had its turn; on one thread, the task
+// that hears a signal waits while its owner takes both turns of a refusal that came first
+#[tokio::test]
+async fn a_call_whose_authentication_is_refused_and_whose_signal_ends_with_no_turn_between_ends_by_the_first_of_them_on_one_thread()
+ {
+    for (steps, status) in [
+        ("cancel refuse", "cancelled"),
+        ("refuse cancel", "SESSION_REQUIRED"),
+    ] {
+        let registry = registry();
+        let scripted = authenticated_by_token(&registry);
+        let ending = CancellationToken::new();
+        let mut request = request_of((None, super::TIMEOUT));
+
+        request.options.signal = Some(ending.clone());
+
+        let waiting = call_of(&scripted, request).expect("a call");
+
+        while scripted.transport.envelopes().is_empty() {
+            scripted.settle().await;
+        }
+
+        for step in steps.split(' ') {
+            if step == "cancel" {
+                ending.cancel();
+            } else {
+                scripted
+                    .transport
+                    .deliver(&failure_of(1, (ProtocolCode::SESSION_REQUIRED, None)));
+            }
+        }
+
+        let ended = super::answered(waiting).await.expect_err("ended");
+
+        if status == "cancelled" {
+            assert!(
+                matches!(ended, CallError::Cancelled(_)),
+                "{steps}: {ended:?}"
+            );
+        } else {
+            assert!(
+                matches!(&ended, CallError::Failure(failure)
+                    if failure.is_protocol_code(&[ProtocolCode::SESSION_REQUIRED])),
+                "{steps}: {ended:?}"
+            );
+        }
+
+        assert!(
+            echo_counts_of(&registry)
+                .iter()
+                .any(|line| line.contains(&format!("rpc_status_code=\"{status}\"}} 1"))),
+            "{steps}"
+        );
+        assert_eq!(kinds_of(&scripted), [EnvelopeKind::Request], "{steps}");
+    }
+}
+
 // spec 9.1; debugging 9.7: what comes first ends the call, though the close lets go of it in a later
 // turn; one that waits for authentication and one that went
 #[tokio::test]

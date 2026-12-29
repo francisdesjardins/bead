@@ -4279,6 +4279,85 @@ public sealed partial class RouterClientTests
         }
     }
 
+    // docs/support.md, Differences; spec 9.1, 13.14: the scheduler held, so neither has had its turn; the
+    // refusal reaches the call in a turn behind its own, where the end of its token is ahead of it
+    [Theory]
+    [InlineData("cancel refuse")]
+    [InlineData("refuse cancel")]
+    public async Task A_call_whose_authentication_is_refused_and_whose_signal_ends_with_no_turn_between_ends_as_cancelled_whichever_came_first(string steps)
+    {
+        var registry = new MetricsRegistry();
+        using var scripted = new ScriptedRouter(new RouterClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                return new ValueTask<string?>("e30.e30.e30");
+            },
+            MetricsRegistry = registry,
+        });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var request = RequestOf() with { Series = router.DeclareRequester(Service) };
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx && envelope.Header is RequestHeader { ServiceId: 0 })
+            {
+                asked.TrySetResult();
+            }
+        };
+
+        var waiting = router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await asked.Task.WaitAsync(Patience, Cancelled);
+        await scripted.Settle();
+        router.Core.Loop.Post(() =>
+        {
+            held.SetResult();
+            gate.Wait(Patience, Cancelled);
+        });
+        await held.Task.WaitAsync(Patience, Cancelled);
+
+        void Take(string step)
+        {
+            var queued = router.Core.Loop.Queued;
+
+            if (step is "cancel")
+            {
+                ending.Cancel();
+            }
+            else
+            {
+                transport.Deliver(FailureOf(1, ProtocolCode.SessionRequired));
+            }
+
+            Assert.Equal(queued + 1, router.Core.Loop.Queued);
+        }
+
+        foreach (var step in steps.Split(' '))
+        {
+            Take(step);
+        }
+
+        gate.Set();
+
+        var ended = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal(ending.Token, ended.CancellationToken);
+        await router.Core.Loop.WhenIdle();
+        Assert.Contains(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains("rpc_status_code=\"cancelled\"} 1", StringComparison.Ordinal);
+        });
+        Assert.Single(transport.Envelopes);
+    }
+
     // spec 9.1; debugging 9.7: what comes first ends the call, though the close lets go of it in a later
     // turn; the scheduler held, so each step comes before that turn
     [Theory]
