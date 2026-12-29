@@ -3906,10 +3906,16 @@ test.describe('createRouterClient', () => {
     // spec 9.1; debugging 9.6: what comes first ends the call, though the dispose lets go of it in
     // a later turn
     test('counts a call whose signal ends after the dispose as closed, failed as disposed, and one whose signal ended before it as cancelled', async () => {
-      for (const isSignalFirst of [true, false]) {
+      // * within a telling, the dispose's own turn is behind both
+      for (const [isSignalFirst, isTold] of [
+        [true, false],
+        [true, true],
+        [false, false],
+        [false, true],
+      ] as const) {
         const metricsRegistry = createMetricsRegistry();
         const clock = createTestClock();
-        const { transport } = createScriptedTransport({ clock });
+        const { emitter, sent, transport } = createScriptedTransport({ clock });
         const router = createRouterClient(transport, { clock, metricsRegistry });
         const controller = new AbortController();
         const waiting = router.request(new Uint8Array(0), {
@@ -3918,13 +3924,26 @@ test.describe('createRouterClient', () => {
           series: router.declareRequester(service),
         });
 
+        const end = (): void => {
+          if (isSignalFirst) {
+            controller.abort();
+            router[Symbol.dispose]();
+          } else {
+            router[Symbol.dispose]();
+            controller.abort();
+          }
+        };
+
+        if (isTold) {
+          router.on('error', end);
+          emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) });
+        } else {
+          end();
+        }
+
         if (isSignalFirst) {
-          controller.abort();
-          router[Symbol.dispose]();
           await expect(waiting).rejects.toBeInstanceOf(CancelError);
         } else {
-          router[Symbol.dispose]();
-          controller.abort();
           await expect(waiting).rejects.toThrow(
             new DisconnectError('the router was disposed before the answer')
           );
@@ -3937,6 +3956,14 @@ test.describe('createRouterClient', () => {
           made('started_total{} 1'),
           made(`duration_seconds_count{error_type="${status}",rpc_status_code="${status}"} 1`),
         ]);
+        // its peer told, as of any call cancelled (spec 10.1)
+        expect(
+          sent.map((envelope) => {
+            return envelope?.header.kind;
+          })
+        ).toEqual(
+          isSignalFirst ? [EnvelopeKind.REQUEST, EnvelopeKind.CANCEL] : [EnvelopeKind.REQUEST]
+        );
       }
     });
 
@@ -3991,6 +4018,392 @@ test.describe('createRouterClient', () => {
         await clock.tickAsync(5_000);
         expect(sent, steps).toHaveLength(isDisposed ? 1 : 0);
       }
+    });
+
+    // spec 9.1; debugging 9.1 and 9.3: made within a telling, so its signal ends before its turn
+    test('a call whose signal ends before its turn goes nowhere and counts nothing', async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const clock = createTestClock();
+      const { emitter, sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterClient(transport, { clock, metricsRegistry });
+      const controller = new AbortController();
+      let waiting: Promise<unknown> | undefined;
+
+      router.on('error', () => {
+        waiting = router.request(new Uint8Array(0), {
+          options: { ...options, signal: controller.signal },
+          procedure: service,
+          series: router.declareRequester(service),
+        });
+        // heard as it ends, behind the turn it waits for
+        waiting.catch(noop);
+        controller.abort();
+      });
+      emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) });
+      await nextTask();
+
+      await expect(waiting).rejects.toBeInstanceOf(CancelError);
+      // * past every bound a side gives a send (spec 15.12)
+      await clock.tickAsync(5_000);
+      expect(sent).toEqual([]);
+      expect(countedOf(metricsRegistry)).toEqual([]);
+    });
+
+    // spec 9.1: its signal ended first, though the dispose is heard first
+    test("a call under way whose signal's own listener disposes of its router ends as cancelled", async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const clock = createTestClock();
+      const { sent, transport } = createScriptedTransport({ clock });
+      const router = createRouterClient(transport, { clock, metricsRegistry });
+      const controller = new AbortController();
+
+      controller.signal.addEventListener('abort', () => {
+        router[Symbol.dispose]();
+      });
+
+      const waiting = router.request(new Uint8Array(0), {
+        options: { ...options, signal: controller.signal },
+        procedure: service,
+        series: router.declareRequester(service),
+      });
+
+      expect(sent).toHaveLength(1);
+      controller.abort();
+
+      await expect(waiting).rejects.toBeInstanceOf(CancelError);
+      expect(countedOf(metricsRegistry)).toContain(
+        made('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1')
+      );
+      expect(
+        sent.map((envelope) => {
+          return envelope?.header.kind;
+        })
+      ).toEqual([EnvelopeKind.REQUEST, EnvelopeKind.CANCEL]);
+    });
+
+    // spec 9.1, 13.14; debugging 9.6: a call that waits has started, its request not gone
+    test('a call that waits for authentication fails as disposed when its signal or its timeout ends after the dispose, and as cancelled when its signal ended before', async () => {
+      for (const [steps, isDisposed] of [
+        ['dispose abort', true],
+        ['dispose timeout', true],
+        ['abort dispose', false],
+      ] as const) {
+        const metricsRegistry = createMetricsRegistry();
+        const clock = createTestClock();
+        const { sent, transport } = createScriptedTransport({ clock });
+        const router = createRouterClient(transport, {
+          // one that never settles
+          accessToken: () => {
+            return Promise.withResolvers<string>().promise;
+          },
+          clock,
+          metricsRegistry,
+        });
+        const controller = new AbortController();
+        const waiting = router.request(new Uint8Array(0), {
+          options: { ...options, signal: controller.signal },
+          procedure: service,
+          series: router.declareRequester(service),
+        });
+        waiting.catch(noop);
+
+        for (const step of steps.split(' ')) {
+          if (step === 'abort') {
+            controller.abort();
+          } else if (step === 'dispose') {
+            router[Symbol.dispose]();
+          } else {
+            await clock.tickAsync(options.timeout);
+          }
+        }
+
+        if (isDisposed) {
+          await expect(waiting, steps).rejects.toThrow(
+            new DisconnectError('the router was disposed')
+          );
+        } else {
+          await expect(waiting, steps).rejects.toBeInstanceOf(CancelError);
+        }
+
+        const status = isDisposed ? 'closed' : 'cancelled';
+
+        expect(countedOf(metricsRegistry), steps).toContain(
+          made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`)
+        );
+        expect(countedOf(metricsRegistry), steps).toContain(made('started_total{} 1'));
+        expect(sent, steps).toEqual([]);
+      }
+    });
+
+    // spec 9.1; debugging 9.7: what comes first ends the call, though the close lets go of it in a
+    // later turn; one that waits for authentication and one that went
+    test('a call whose signal ends after its connection closed fails as closed, and one whose signal ended before as cancelled', async () => {
+      for (const [steps, isClosed] of [
+        ['close abort', true],
+        ['close abort dispose', true],
+        ['abort close', false],
+        ['abort close dispose', false],
+        // its signal's own listener, heard ahead of the call's
+        ['abort, which closes', false],
+      ] as const) {
+        for (const waits of [false, true]) {
+          // * within a telling, the close's own turn is behind each
+          for (const isTold of [false, true]) {
+            const at = `${steps}, ${waits ? 'waits' : 'went'}, ${isTold ? 'told' : 'outside'}`;
+            const metricsRegistry = createMetricsRegistry();
+            const clock = createTestClock();
+            const { emitter, sent, transport } = createScriptedTransport({ clock });
+            using router = createRouterClient(transport, {
+              ...(waits
+                ? {
+                    // one that never settles
+                    accessToken: () => {
+                      return Promise.withResolvers<string>().promise;
+                    },
+                  }
+                : {}),
+              clock,
+              metricsRegistry,
+            });
+            const controller = new AbortController();
+
+            if (steps === 'abort, which closes') {
+              controller.signal.addEventListener('abort', () => {
+                emitter.emit('close', false, false);
+              });
+            }
+
+            const waiting = router.request(new Uint8Array(0), {
+              options: { ...options, signal: controller.signal },
+              procedure: service,
+              series: router.declareRequester(service),
+            });
+            waiting.catch(noop);
+
+            const end = (): void => {
+              for (const step of steps.split(' ')) {
+                if (step.startsWith('abort')) {
+                  controller.abort();
+                } else if (step === 'close') {
+                  emitter.emit('close', false, false);
+                } else if (step === 'dispose') {
+                  router[Symbol.dispose]();
+                }
+              }
+            };
+
+            if (isTold) {
+              router.on('error', end);
+              emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) });
+            } else {
+              end();
+            }
+
+            if (isClosed) {
+              await expect(waiting, at).rejects.toThrow(
+                new DisconnectError('the connection closed before the answer')
+              );
+            } else {
+              await expect(waiting, at).rejects.toBeInstanceOf(CancelError);
+            }
+
+            const status = isClosed ? 'closed' : 'cancelled';
+
+            expect(countedOf(metricsRegistry), at).toContain(
+              made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`)
+            );
+            expect(
+              sent.filter((envelope) => {
+                return envelope?.header.kind === EnvelopeKind.REQUEST;
+              }),
+              at
+            ).toHaveLength(waits ? 0 : 1);
+          }
+        }
+      }
+    });
+
+    // spec 9.1, 13.14: the authentication's answer, then its signal's end, both ahead of its turn
+    test('a call whose signal ends once its connection authenticated, and before its request goes, goes nowhere', async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const clock = createTestClock();
+      const { deliver, sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterClient(transport, {
+        accessToken: () => {
+          return 'e30.e30.e30';
+        },
+        clock,
+        metricsRegistry,
+      });
+      const controller = new AbortController();
+      const asked = Promise.withResolvers<void>();
+
+      router.on('debug', ({ direction, header }) => {
+        if (direction === 'tx' && header.kind === EnvelopeKind.REQUEST) {
+          asked.resolve();
+        }
+      });
+
+      const waiting = router.request(new Uint8Array(0), {
+        options: { ...options, signal: controller.signal },
+        procedure: service,
+        series: router.declareRequester(service),
+      });
+      waiting.catch(noop);
+
+      await asked.promise;
+      expect(sent).toHaveLength(1);
+      deliver({
+        header: {
+          callId: 1,
+          credential: OPAQUE,
+          kind: EnvelopeKind.RESULT,
+        },
+        kind: EnvelopeKind.RESULT,
+        payload: Uint8Array.of(0, 9, 39, 192),
+      });
+      controller.abort();
+
+      await expect(waiting).rejects.toBeInstanceOf(CancelError);
+      // * past every bound a side gives a send (spec 15.12)
+      await clock.tickAsync(5_000);
+      expect(sent).toHaveLength(1);
+      expect(countedOf(metricsRegistry)).toContain(
+        made('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1')
+      );
+    });
+
+    // debugging 9.6: it was not its caller that cancelled it
+    test('counts an authentication under way as its connection closes, or as its router is disposed of, as closed', async () => {
+      for (const isDisposed of [false, true]) {
+        const metricsRegistry = createMetricsRegistry();
+        const { emitter, transport } = createScriptedTransport();
+        using router = createRouterClient(transport, {
+          accessToken: () => {
+            return 'e30.e30.e30';
+          },
+          metricsRegistry,
+        });
+        const asked = Promise.withResolvers<void>();
+
+        router.on('debug', ({ direction, header }) => {
+          if (direction === 'tx' && header.kind === EnvelopeKind.REQUEST) {
+            asked.resolve();
+          }
+        });
+
+        const waiting = router.request(new Uint8Array(0), { options, procedure: service });
+        waiting.catch(noop);
+
+        await asked.promise;
+
+        if (isDisposed) {
+          router[Symbol.dispose]();
+        } else {
+          emitter.emit('close', false, false);
+        }
+
+        await expect(waiting).rejects.toBeInstanceOf(DisconnectError);
+        expect(countedOf(metricsRegistry)).toContain(
+          lineOf(
+            'client',
+            '0/authenticate'
+          )('handled_total{error_type="closed",rpc_status_code="closed"} 1')
+        );
+      }
+    });
+
+    // ! Node ends its process on a rejection nobody hears, and the runner fails the test it comes in
+    test('an access token that arrives as its connection closes, or as its router is disposed of, leaves no rejection unheard and counts no cancellation', async () => {
+      for (const ends of ['a close', 'a dispose', 'a dispose within a telling']) {
+        // each step of the way from the token to its request
+        for (let steps = 0; steps < 8; steps += 1) {
+          const at = `${ends}, ${String(steps)} steps behind the token`;
+          const metricsRegistry = createMetricsRegistry();
+          const { emitter, transport } = createScriptedTransport();
+          const asked = Promise.withResolvers<void>();
+          const given = Promise.withResolvers<string>();
+          using router = createRouterClient(transport, {
+            accessToken: () => {
+              asked.resolve();
+
+              return given.promise;
+            },
+            metricsRegistry,
+          });
+          const waiting = router.request(new Uint8Array(0), { options, procedure: service });
+          waiting.catch(noop);
+
+          await asked.promise;
+          router.on('error', () => {
+            router[Symbol.dispose]();
+          });
+          given.resolve('e30.e30.e30');
+
+          for (let step = 0; step < steps; step += 1) {
+            await Promise.resolve();
+          }
+
+          if (ends === 'a close') {
+            emitter.emit('close', false, false);
+          } else if (ends === 'a dispose') {
+            router[Symbol.dispose]();
+          } else {
+            emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) });
+          }
+
+          await expect(waiting, at).rejects.toBeInstanceOf(DisconnectError);
+          // where an unheard rejection is told, behind the microtasks
+          await nextTask();
+          expect(countedOf(metricsRegistry).join('\n'), at).not.toContain('cancelled');
+        }
+      }
+    });
+
+    // DOM Standard 3.2: a signal derived from another ends with it, before any listener runs
+    test('a call given a signal derived from one whose own listener disposes of its router ends as cancelled', async () => {
+      const { transport } = createScriptedTransport();
+      const router = createRouterClient(transport);
+      const controller = new AbortController();
+      const derived = AbortSignal.any([controller.signal]);
+
+      controller.signal.addEventListener('abort', () => {
+        router[Symbol.dispose]();
+      });
+
+      const waiting = router.request(new Uint8Array(0), {
+        options: { ...options, signal: derived },
+        procedure: service,
+      });
+
+      controller.abort();
+      await expect(waiting).rejects.toBeInstanceOf(CancelError);
+    });
+
+    // decision 0045, "From outside": it goes as it is made, so its signal can only end behind it
+    test('a call made outside a telling has gone as its signal ends right behind it, and is cancelled at its peer', async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const { sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { metricsRegistry });
+      const controller = new AbortController();
+      const waiting = router.request(new Uint8Array(0), {
+        options: { ...options, signal: controller.signal },
+        procedure: service,
+        series: router.declareRequester(service),
+      });
+
+      controller.abort();
+
+      await expect(waiting).rejects.toBeInstanceOf(CancelError);
+      expect(
+        sent.map((envelope) => {
+          return envelope?.header.kind;
+        })
+      ).toEqual([EnvelopeKind.REQUEST, EnvelopeKind.CANCEL]);
+      expect(countedOf(metricsRegistry)).toContain(made('started_total{} 1'));
+      expect(countedOf(metricsRegistry)).toContain(
+        made('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1')
+      );
     });
 
     // spec 9.1; debugging 9.3

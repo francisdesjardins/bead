@@ -252,6 +252,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   // * what it tells its application, the core's and its own, runs within one telling: what that
   // application does with it from within one is taken in a later turn (spec 9.0; decision 0045)
   const telling = createTelling();
+  const callSignals = createCallSignals();
   const emitter = toldOf(createEmitter<RouterClientEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
   const metrics = attachedTo(options?.metricsRegistry);
@@ -478,7 +479,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         tell('debug', [{ connectionHandle: SERVER_CONNECTION_HANDLE, direction, header }]);
       },
     },
-    { clock: timing, intake: options?.intake, limits, metrics, telling }
+    { callSignals, clock: timing, intake: options?.intake, limits, metrics, telling }
   );
 
   const { accessToken } = options ?? {};
@@ -535,6 +536,9 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
           report: (reason) => {
             report(toError(reason));
           },
+          reject: (reason) => {
+            core.rejectWaiting(reason);
+          },
           request: async (payload, signal) => {
             const result = await core.request(payload, {
               series,
@@ -549,7 +553,6 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
-  const callSignals = createCallSignals();
   // what its dispose gives, kept for a second
   let disposed: Promise<void> | undefined;
 
@@ -786,7 +789,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         ? async (timeout: number) => {
             const from = timing.performance.now();
 
-            await authenticating.ready({ signal: options.signal, timeout });
+            await authenticating.ready(timeout);
             opaque = sessionToken;
 
             return {
@@ -891,7 +894,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     lettingGo.unfollow();
     telling.defer(() => {
       lettingGo.attempt(() => {
-        authenticating?.closed('the router was disposed before the answer');
+        authenticating?.closed(DISPOSED);
         sessionToken = undefined;
         core[Symbol.dispose]();
         dropNotifications();
