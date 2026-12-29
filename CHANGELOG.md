@@ -304,8 +304,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
-- On the TypeScript side, an HTTP request answered early can be collected after its timer fires,
-  even when its socket has since upgraded to WebSocket.
+- On the TypeScript side, a kept HTTP socket gives up the request it answered. The next head gets
+  its own headers timeout. A route that answers before its request body is read leaves that body
+  under the read's own bounds, then the socket idles. An early answer also releases its request
+  when the socket upgrades to WebSocket.
 - On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
   that holds a NUL is answered 400. A gateway told its application an error for each.
 - On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
