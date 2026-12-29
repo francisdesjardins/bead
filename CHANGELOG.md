@@ -308,6 +308,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its own headers timeout. A route that answers before its request body is read leaves that body
   under the read's own bounds, then the socket idles. An early answer also releases its request
   when the socket upgrades to WebSocket.
+- On the C# side, a WebSocket arms its message rate's timer before charging a nonfinal frame
+  to the read budget. An application observing the charge can advance its clock and the timer
+  already holds the message to its rate.
 - On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
   that holds a NUL is answered 400. A gateway told its application an error for each.
 - On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
