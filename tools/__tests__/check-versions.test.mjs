@@ -240,6 +240,46 @@ const releasing = (template, { branch = 'release/0.2.0', ...options } = {}) => {
   return fixture;
 };
 
+test('names each moved document in its own release section from 0.22.0 onward', () => {
+  const { git, commit, write, problems, tagAt } = repository();
+  const notes = (entries, unreleased = []) => {
+    return changelog({
+      versions: [
+        ['0.22.0', '2026-10-07', entries],
+        ['0.21.0', '2026-10-02', ['A rule.']],
+      ],
+      unreleased,
+    });
+  };
+  const spec = 'The spec moves to 0.1.1 (`spec-v0.1.1`)';
+  const debugging = 'the debugging companion, `spec/debugging.md`, to 0.1.1 (`debugging-v0.1.1`)';
+  const missing = /\[0\.22\.0\].*debugging-v0\.1\.1/;
+  commit(
+    files({
+      product: '0.21.0',
+      changes: changelog({ versions: [['0.21.0', '2026-10-02', ['A rule.']]] }),
+    }),
+    'feat: one'
+  );
+  git('tag', 'v0.21.0');
+  tagAt('spec-v0.1.0', 'v0.21.0');
+  tagAt('debugging-v0.1.0', 'v0.21.0');
+  git('checkout', '-q', '-b', 'release/0.22.0');
+  const tree = {
+    ...files({ product: '0.22.0', spec: '0.1.1', debugging: '0.1.1', rule: 'A rule.\n' }),
+    'spec/debugging-units.txt': 'a unit\n',
+  };
+  write({ ...tree, 'CHANGELOG.md': notes([`${spec}.`], [`${spec}, and ${debugging}.`]) });
+  assert.match(problems().join('\n'), missing);
+  write({ 'CHANGELOG.md': notes([`${spec}, and\n  ${debugging}.`]) });
+  assert.deepEqual(problems(), []);
+
+  commit({ ...tree, 'CHANGELOG.md': notes([`${spec}.`]) }, 'feat: two');
+  git('tag', 'v0.22.0');
+  git('checkout', '-q', '-b', 'develop');
+  assert.match(problems().join('\n'), missing);
+});
+
 // ── Pure ──────────────────────────────────────────────────────────────────────
 
 describe('versions, texts and modes', () => {
