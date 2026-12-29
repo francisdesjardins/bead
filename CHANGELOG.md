@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
+  every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
+  at the former path and names any files it leaves because they differ.
+
 ## [0.22.0] - 2026-12-29
 
 ### Added
@@ -236,10 +242,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   provider has no token any more.
 
 ### Fixed
-
-- A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
-  every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
-  at the former path and names any files it leaves because they differ.
 
 - On the TypeScript side, a notification registered without a callback is refused by a `ProgrammerError` before anything
   is sent. It subscribed, then failed with a `TypeError` at each notification.
