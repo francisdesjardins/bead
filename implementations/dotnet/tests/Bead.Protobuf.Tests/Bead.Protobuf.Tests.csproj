@@ -23,6 +23,8 @@
     <!-- what neither Probe nor Requiring holds, for the runtime codec's tests: a oneof of a closed
          enum, an extension, a cycle that reaches a required field and one that reaches none -->
     <Protobuf Include="Protos/codec.proto" ProtoRoot="Protos" GrpcServices="None" />
+    <!-- Toned once more, of the same full name in a namespace of its own: a message generated twice -->
+    <Protobuf Include="Protos/copy.proto" ProtoRoot="Protos" GrpcServices="None" />
   </ItemGroup>
 
   <ItemGroup>

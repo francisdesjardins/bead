@@ -126,6 +126,24 @@ pub trait PayloadCodec: Send + Sync + fmt::Debug + 'static {
 
     /// The encoding's name, as a blueprint names it.
     fn encoding(&self) -> &'static str;
+
+    // the full name of the protobuf message it reads and writes, which Bead's own codecs give: two
+    // copies generated of one message are one payload, though two types. An application's own codec
+    // names none, and is told apart by its type
+    #[doc(hidden)]
+    fn message(&self) -> Option<&str> {
+        None
+    }
+
+    // whether `other`, a codec of its type, reads and writes the same schema: one type may serve
+    // several, each value of its own
+    #[doc(hidden)]
+    fn is_same_schema(&self, _other: &Self) -> bool
+    where
+        Self: Sized,
+    {
+        true
+    }
 }
 
 /// What `codec` reads `bytes` to, within a guard: its value or its refusal, the payload's; or,

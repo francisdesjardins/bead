@@ -328,6 +328,10 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
   const fieldOf = (procedure: IProcedureEntry): string => {
     return snakeIdentifierOf(procedure.procedureName);
   };
+  // prefixed, clear of the functions that type holds beside them, `get` and `made`
+  const describerNameOf = (procedure: IProcedureEntry): string => {
+    return `describe_${toSnakeCase(procedure.procedureName)}`;
+  };
   const { codecTypeOf, codecValueOf } = codecTypesOf(options.messageOf);
   const codecOf = (binding: IBinding): string => {
     return isMessage(binding)
@@ -443,7 +447,7 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
     return [
       '',
       `${INDENT}// the descriptor of \`${procedure.procedureName}\``,
-      `${INDENT}fn ${fieldOf(procedure)}() -> Result<${descriptorTypeOf(procedure)}, ${ERROR}> {`,
+      `${INDENT}fn ${describerNameOf(procedure)}() -> Result<${descriptorTypeOf(procedure)}, ${ERROR}> {`,
       ...body,
       `${INDENT}}`,
     ];
@@ -469,7 +473,7 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
     `${INDENT}fn made() -> Result<Self, ${ERROR}> {`,
     `${INDENT}${INDENT}Ok(Self {`,
     ...service.procedures.map((procedure) => {
-      return `${INDENT}${INDENT}${INDENT}${fieldOf(procedure)}: Self::${fieldOf(procedure)}()?,`;
+      return `${INDENT}${INDENT}${INDENT}${fieldOf(procedure)}: Self::${describerNameOf(procedure)}()?,`;
     }),
     `${INDENT}${INDENT}})`,
     `${INDENT}}`,

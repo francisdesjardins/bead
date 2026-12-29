@@ -174,6 +174,9 @@ const keywords = (): IBlueprint => {
     { op: 'replace', path: '/services/0/procedures/0/procedureName', value: 'type' },
     { op: 'replace', path: '/services/0/procedures/1/procedureName', value: 'self' },
     { op: 'replace', path: '/services/0/procedures/2/procedureName', value: 'getHTTPStatus2' },
+    // the names of the functions its type holds beside its procedures'
+    { op: 'replace', path: '/services/0/procedures/3/procedureName', value: 'get' },
+    { op: 'replace', path: '/services/0/procedures/5/procedureName', value: 'made' },
     { op: 'replace', path: '/services/0/procedures/4/admission', value: { hook: 'match' } },
   ]) as IBlueprint;
 };

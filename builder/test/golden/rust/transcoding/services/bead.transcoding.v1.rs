@@ -117,34 +117,34 @@ impl TranscodingProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            echo: Self::echo()?,
-            echo_edges: Self::echo_edges()?,
-            get_book: Self::get_book()?,
-            list_books: Self::list_books()?,
-            update_book: Self::update_book()?,
-            archive_book: Self::archive_book()?,
-            list_operations: Self::list_operations()?,
-            get_operation: Self::get_operation()?,
-            judge: Self::judge()?,
-            ticks: Self::ticks()?,
-            watch: Self::watch()?,
-            raw: Self::raw()?,
-            text: Self::text()?,
-            json: Self::json()?,
-            fail: Self::fail()?,
-            who_am_i: Self::who_am_i()?,
-            ask: Self::ask()?,
-            answer: Self::answer()?,
-            hang: Self::hang()?,
-            cancels: Self::cancels()?,
-            require: Self::require()?,
-            get_needs: Self::get_needs()?,
-            update_needs: Self::update_needs()?,
+            echo: Self::describe_echo()?,
+            echo_edges: Self::describe_echo_edges()?,
+            get_book: Self::describe_get_book()?,
+            list_books: Self::describe_list_books()?,
+            update_book: Self::describe_update_book()?,
+            archive_book: Self::describe_archive_book()?,
+            list_operations: Self::describe_list_operations()?,
+            get_operation: Self::describe_get_operation()?,
+            judge: Self::describe_judge()?,
+            ticks: Self::describe_ticks()?,
+            watch: Self::describe_watch()?,
+            raw: Self::describe_raw()?,
+            text: Self::describe_text()?,
+            json: Self::describe_json()?,
+            fail: Self::describe_fail()?,
+            who_am_i: Self::describe_who_am_i()?,
+            ask: Self::describe_ask()?,
+            answer: Self::describe_answer()?,
+            hang: Self::describe_hang()?,
+            cancels: Self::describe_cancels()?,
+            require: Self::describe_require()?,
+            get_needs: Self::describe_get_needs()?,
+            update_needs: Self::describe_update_needs()?,
         })
     }
 
     // the descriptor of `echo`
-    fn echo() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Everything>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Everything>>, ::bead::ProgrammerError> {
+    fn describe_echo() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Everything>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Everything>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -164,7 +164,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `echoEdges`
-    fn echo_edges() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Edges>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Edges>>, ::bead::ProgrammerError> {
+    fn describe_echo_edges() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Edges>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Edges>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -184,7 +184,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `getBook`
-    fn get_book() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetBookRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Book>>, ::bead::ProgrammerError> {
+    fn describe_get_book() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetBookRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Book>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -204,7 +204,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `listBooks`
-    fn list_books() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListBooksRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListBooksResponse>>, ::bead::ProgrammerError> {
+    fn describe_list_books() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListBooksRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListBooksResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -224,7 +224,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `updateBook`
-    fn update_book() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::UpdateBookRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::UpdateBookRequest>>, ::bead::ProgrammerError> {
+    fn describe_update_book() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::UpdateBookRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::UpdateBookRequest>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -244,7 +244,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `archiveBook`
-    fn archive_book() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetBookRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
+    fn describe_archive_book() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetBookRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -264,7 +264,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `listOperations`
-    fn list_operations() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListOperationsRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListOperationsResponse>>, ::bead::ProgrammerError> {
+    fn describe_list_operations() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListOperationsRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListOperationsResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -284,7 +284,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `getOperation`
-    fn get_operation() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetOperationRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Operation>>, ::bead::ProgrammerError> {
+    fn describe_get_operation() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetOperationRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Operation>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -304,7 +304,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `judge`
-    fn judge() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Ruled>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
+    fn describe_judge() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Ruled>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -324,7 +324,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `ticks`
-    fn ticks() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksResponse>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Tick>>, ::bead::ProgrammerError> {
+    fn describe_ticks() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksResponse>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Tick>>, ::bead::ProgrammerError> {
         ::bead::notifying_of(
             ::bead::DescriptorInit {
                 procedure: ::bead::Procedure {
@@ -347,7 +347,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `watch`
-    fn watch() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Tick>>, ::bead::ProgrammerError> {
+    fn describe_watch() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Tick>>, ::bead::ProgrammerError> {
         ::bead::notifying_of(
             ::bead::DescriptorInit {
                 procedure: ::bead::Procedure {
@@ -370,7 +370,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `raw`
-    fn raw() -> Result<::bead::Descriptor<::bead::RawCodec, ::bead::RawCodec>, ::bead::ProgrammerError> {
+    fn describe_raw() -> Result<::bead::Descriptor<::bead::RawCodec, ::bead::RawCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -390,7 +390,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `text`
-    fn text() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
+    fn describe_text() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -410,7 +410,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `json`
-    fn json() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_json() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -430,7 +430,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `fail`
-    fn fail() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::FailRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
+    fn describe_fail() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::FailRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -450,7 +450,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `whoAmI`
-    fn who_am_i() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::WhoAmIResponse>>, ::bead::ProgrammerError> {
+    fn describe_who_am_i() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::WhoAmIResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -470,7 +470,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `ask`
-    fn ask() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::AskResponse>>, ::bead::ProgrammerError> {
+    fn describe_ask() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::AskResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -490,7 +490,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `answer`
-    fn answer() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
+    fn describe_answer() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
         ::bead::command_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -510,7 +510,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `hang`
-    fn hang() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
+    fn describe_hang() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -530,7 +530,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `cancels`
-    fn cancels() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::CancelsRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::CancelsResponse>>, ::bead::ProgrammerError> {
+    fn describe_cancels() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::CancelsRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::CancelsResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -550,7 +550,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `require`
-    fn require() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Requiring>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>, ::bead::ProgrammerError> {
+    fn describe_require() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Requiring>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -570,7 +570,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `getNeeds`
-    fn get_needs() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>, ::bead::ProgrammerError> {
+    fn describe_get_needs() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -590,7 +590,7 @@ impl TranscodingProcedures {
     }
 
     // the descriptor of `updateNeeds`
-    fn update_needs() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::NeedsUpdate>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>, ::bead::ProgrammerError> {
+    fn describe_update_needs() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::NeedsUpdate>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
