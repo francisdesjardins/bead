@@ -260,8 +260,8 @@ client's dispose is its side's, its transport included.
 
 - A transport an application writes gives its state to its client and ends any connect still under
   way when it is disposed.
-- **Nothing on the wire changes**, nor any conformance file. Unit 15.15 stays `twins`, held by the
-  twins of a client transport's dispose on every side, and 9.1 stays `cited`: the row "What an
+- **Nothing on the wire changes**, nor any conformance file. Units 15.15 and 9.1 are `cited`. The
+  transport's connect and dispose rows cite each side's tests. The row "What an
   application does with a side from within a telling, taken in a later turn behind what that turn
   sends and among what it defers, in one queue of turns per router; a call made before a dispose
   goes, a client's dispose letting it go before its transport closes, one made after fails unsent"

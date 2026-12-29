@@ -46,17 +46,17 @@ impl CommentsProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            escapes: Self::escapes()?,
-            trailing: Self::trailing()?,
-            detached: Self::detached()?,
-            block: Self::block()?,
-            indented: Self::indented()?,
-            empty: Self::empty()?,
+            escapes: Self::describe_escapes()?,
+            trailing: Self::describe_trailing()?,
+            detached: Self::describe_detached()?,
+            block: Self::describe_block()?,
+            indented: Self::describe_indented()?,
+            empty: Self::describe_empty()?,
         })
     }
 
     // the descriptor of `escapes`
-    fn escapes() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
+    fn describe_escapes() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -76,7 +76,7 @@ impl CommentsProcedures {
     }
 
     // the descriptor of `trailing`
-    fn trailing() -> Result<::bead::Descriptor<::bead::RawCodec, ::bead::RawCodec>, ::bead::ProgrammerError> {
+    fn describe_trailing() -> Result<::bead::Descriptor<::bead::RawCodec, ::bead::RawCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -96,7 +96,7 @@ impl CommentsProcedures {
     }
 
     // the descriptor of `detached`
-    fn detached() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_detached() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -116,7 +116,7 @@ impl CommentsProcedures {
     }
 
     // the descriptor of `block`
-    fn block() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_block() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -136,7 +136,7 @@ impl CommentsProcedures {
     }
 
     // the descriptor of `indented`
-    fn indented() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_indented() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -156,7 +156,7 @@ impl CommentsProcedures {
     }
 
     // the descriptor of `empty`
-    fn empty() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_empty() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -683,12 +683,12 @@ impl OldCommentsProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            escapes: Self::escapes()?,
+            escapes: Self::describe_escapes()?,
         })
     }
 
     // the descriptor of `escapes`
-    fn escapes() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
+    fn describe_escapes() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 4,

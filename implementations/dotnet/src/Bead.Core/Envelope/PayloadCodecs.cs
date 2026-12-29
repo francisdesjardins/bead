@@ -20,10 +20,38 @@ public interface IPayloadCodec<T>
 }
 
 /// <summary>
+/// A codec of a protobuf message, which it names: two copies generated of one message are one
+/// payload, though the platform makes them two types. An application's own codec names none.
+/// </summary>
+internal interface IMessageCodec
+{
+    /// <summary>Its message's full name.</summary>
+    string Message { get; }
+}
+
+/// <summary>What a payload is told apart by: its message's full name where its codec names one, else its type.</summary>
+internal readonly record struct PayloadIdentity(Type Value, string? Message)
+{
+    /// <summary>The identity of what <paramref name="codec"/> reads and writes, when one is known.</summary>
+    public static PayloadIdentity Of<T>(IPayloadCodec<T>? codec)
+    {
+        return new PayloadIdentity(typeof(T), (codec as IMessageCodec)?.Message);
+    }
+
+    /// <summary>Whether <paramref name="other"/> is the same payload, of the same types or of another copy of its message.</summary>
+    public bool IsSameAs(PayloadIdentity other)
+    {
+        return Message is { } message && other.Message is { } asked
+            ? string.Equals(message, asked, StringComparison.Ordinal)
+            : Value == other.Value;
+    }
+}
+
+/// <summary>
 /// The codecs of spec section 17, by their encoding's name — <c>raw</c>, <c>text</c> and
 /// <c>json</c>, each refusing with a <see cref="FormatException"/> of its reason in 17.2's words —
-/// and a codec made of two functions, a protobuf message's from its stock library's, as gRPC's
-/// marshallers are.
+/// and a codec made of two functions, as gRPC's marshallers are. A protobuf message's is
+/// <c>Bead.Protobuf</c>'s <c>ProtoCodecs</c>.
 /// </summary>
 public static class PayloadCodecs
 {
@@ -37,9 +65,8 @@ public static class PayloadCodecs
     public static IPayloadCodec<JsonElement> Json { get; } = new FunctionCodec<JsonElement>(Payloads.ReadJson, Payloads.WriteJson);
 
     /// <summary>
-    /// A codec of <paramref name="decode"/> and <paramref name="encode"/>: a protobuf message's,
-    /// which <c>Bead.Protobuf</c>'s <c>ProtoCodecs</c> makes of its stock library's reader and
-    /// writer, spec 17.9 held whole. What does not read throws a <see cref="FormatException"/>, its
+    /// A codec of <paramref name="decode"/> and <paramref name="encode"/>, for a payload of an
+    /// application's own. What does not read throws a <see cref="FormatException"/>, its
     /// refusal, and a request's payload so refused is answered <c>PAYLOAD_UNDECODABLE</c> as any
     /// other's, the refusal's message its detail: a codec an application writes refuses in words of
     /// its own. Anything else its reader throws is the side's own error: a request is answered

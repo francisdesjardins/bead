@@ -828,7 +828,16 @@ test.describe('createServiceManager', () => {
       const first = await notification({ text: 's' }, () => {
         return undefined;
       });
-      const second = await notification({ text: 's' }, () => {
+      // asked for again: its own is not called, whichever callback leaves last
+      const again = manager.getNotification(echo, {
+        serializer,
+        unsubscribe: () => {
+          told.push('the second ask');
+
+          return Promise.resolve();
+        },
+      });
+      const second = await again({ text: 's' }, () => {
         return undefined;
       });
 
@@ -1272,6 +1281,10 @@ test.describe('createServiceManager', () => {
         );
       }
 
+      // at another window too, the window is told first
+      expect(() => {
+        manager.getNotification(echo, { serializer: serializerOf({ request: text }), window: 4 });
+      }).toThrow(new ProgrammerError('2/1 is already a notification with no window, not window 4'));
       expect(manager.getNotification(echo, { serializer: serializerOf({}) })).toBe(known);
     });
 

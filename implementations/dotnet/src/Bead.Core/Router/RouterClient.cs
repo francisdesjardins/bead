@@ -568,7 +568,13 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     {
         ArgumentNullException.ThrowIfNull(notification);
 
-        return _notifications.TryGetValue(notification.Procedure.Address, out var held) && ReferenceEquals(held, notification);
+        return _notifications.TryGetValue(notification.Procedure.Address, out var held) && ReferenceEquals(held, HeldOf(notification));
+    }
+
+    // a notification's copies are one to its router, which holds the first
+    private static INotificationLike HeldOf(INotificationLike notification)
+    {
+        return notification is INotificationCopy copy ? copy.Held : notification;
     }
 
     /// <inheritdoc/>
@@ -633,7 +639,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                 return Task.FromException(refused);
             }
 
-            return _notifications.TryAdd(procedure.Address, notification)
+            return _notifications.TryAdd(procedure.Address, HeldOf(notification))
                 ? Task.CompletedTask
                 : Task.FromException(new InvalidOperationException($"{procedure.ProcedureName} is already a registered notification"));
         });
@@ -644,17 +650,19 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     {
         ArgumentNullException.ThrowIfNull(notification);
 
+        var held = HeldOf(notification);
+
         return _core.Loop.RunBehind(() =>
         {
             // another's of the same procedure stays: only what registered takes itself away
-            if (!_notifications.TryRemove(new KeyValuePair<ProcedureAddress, INotificationLike>(notification.Procedure.Address, notification)))
+            if (!_notifications.TryRemove(new KeyValuePair<ProcedureAddress, INotificationLike>(held.Procedure.Address, held)))
             {
                 return Task.CompletedTask;
             }
 
             // the server is told unless it ended it already; either way, what was on its way is
             // dropped in silence
-            if (Unbind(notification) is { } call)
+            if (Unbind(held) is { } call)
             {
                 if (cancel)
                 {
@@ -768,7 +776,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
         // only the notification held for the procedure is bound, or its notifications would reach
         // none that is listening
-        if (!_notifications.TryGetValue(request.Procedure.Address, out var held) || !ReferenceEquals(held, subscribes))
+        if (!_notifications.TryGetValue(request.Procedure.Address, out var held) || !ReferenceEquals(held, HeldOf(subscribes)))
         {
             return Withdrawing(
                 Task.FromException<RouterResult>(new InvalidOperationException(
@@ -776,7 +784,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                 byDefault);
         }
 
-        var subscribing = Subscribing(payload, (core, subscribes));
+        var subscribing = Subscribing(payload, (core, held));
 
         return Withdrawing(isAuthenticated ? Ending(subscribing, presents) : subscribing, byDefault);
     }

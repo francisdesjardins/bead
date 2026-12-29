@@ -266,12 +266,12 @@ dispose each end it at once, its state and its refusal as each side gives them, 
 its dispose into the attempt's token; and the three bound everything a connect awaits: the
 credential provider, the WebSocket client's `Invoker`, the HTTP client's `Handler`, and the
 TypeScript side's `fetch`. What is still awaited is observed and dropped: a late credential is
-never presented, a late failure never left unobserved. One provider call is in flight at a time,
-per client: a call is cancelled when no attempt waits on it, and an attempt that meets a call
-already cancelled waits for it to settle, within its own bound, before it calls the provider again,
-since under a refresh token's rotation two refreshes at once revoke the grant
-([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)); only a live call is
-joined. The attempt's own token decides: a cancellation it did not make is the provider's failure,
+never presented, a late failure never left unobserved. One ask of a credential source is in flight
+at a time. An attempt waits for that source's earlier ask to settle, within its own bound, then
+asks afresh (spec 15.2). It can ask another source at once. Serializing asks of one source
+keeps its refreshes apart under refresh token rotation
+([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)).
+The attempt's own token decides: a cancellation it did not make is the provider's failure,
 `the credential provider failed`, on every side. The end is told to the provider guarded, never
 inline, so a callback's throw or block reaches neither the refusal nor the connect; and on the C#
 side the pending call is published under the client's lock and the provider called once the lock is
