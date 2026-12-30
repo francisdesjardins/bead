@@ -27,8 +27,8 @@ public interface INotificationLike
 
     /// <summary>
     /// What the router calls once it dropped the notification: with its connection, or with the
-    /// failure the other end ended it with. Nothing more reaches the callbacks, and the next
-    /// registration asks anew.
+    /// failure the other end ended it with. The callbacks hear what came before, and nothing after,
+    /// and the next registration asks anew.
     /// </summary>
     void Drop(Failure? failure);
 }
@@ -103,7 +103,10 @@ public sealed record NotificationDependencies<TRequest, TResponse, TNotification
 
     /// <summary>
     /// Tells the other end to stop notifying, given the call id of the subscription and the answer
-    /// that made it. Without it, or when it fails, the router cancels the call that subscribed.
+    /// that made it. Without it, or when it fails, the router cancels the call that subscribed. A
+    /// registration made meanwhile waits for it, so one it awaits itself never settles. Neither the
+    /// registration's <see cref="RegistrationOptions.Timeout"/> nor its token ends that wait, nor does a
+    /// new connection.
     /// </summary>
     public Func<uint, TResponse, Task>? Unsubscribe { get; init; }
 }
@@ -130,8 +133,9 @@ public interface INotification<TRequest, TNotification> : INotificationLike
     /// Registers <paramref name="callback"/>, given the payload of the request that subscribes; the
     /// first registration subscribes, those meanwhile wait on it, and the payload of any but the
     /// first goes nowhere. A connection that closes before it
-    /// subscribed, or drops it meanwhile, is a <see cref="DisconnectException"/>. The request that
-    /// subscribes presents no credential: its subscription is the connection's.
+    /// subscribed, or drops it meanwhile, is a <see cref="DisconnectException"/>. Once its request went,
+    /// <paramref name="callback"/> can still hear what came before its registration failed, whatever the
+    /// failure. The request that subscribes presents no credential: its subscription is the connection's.
     /// </summary>
     Task<INotificationRegistration> Register(TRequest payload, Func<TNotification, Task> callback, RegistrationOptions? options = null);
 }
@@ -171,6 +175,14 @@ internal sealed class Notification<TRequest, TResponse, TNotification>(
         get
         {
             return _shared.Held;
+        }
+    }
+
+    public Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Binding
+    {
+        get
+        {
+            return _shared.Binding;
         }
     }
 

@@ -762,8 +762,10 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     }
 
     /// <summary>
-    /// A notification dropped: its procedure, and the failure the other end ended it with, if any. A
-    /// listener that throws is reported through the router's <c>Error</c>, and changes nothing.
+    /// A notification dropped: its procedure, and the failure the other end ended it with, if any.
+    /// Register each notification again as its own drop is told: one whose drop is still to be told is
+    /// dropped again. Its callbacks may still hear, after it is told, what came before the drop. A listener
+    /// that throws is reported through the router's <c>Error</c>, and changes nothing.
     /// </summary>
     public event Action<Procedure, Failure?>? Dropped;
 

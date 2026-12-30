@@ -818,8 +818,7 @@ public sealed class NotificationTests : IDisposable
             return left.Task;
         };
 
-        _ = CopyOf(one);
-
+        var first = CopyOf(one);
         var registered = await CopyOf(two).Register(new Copied(JsonOf("null")), (_) =>
         {
             heard += 1;
@@ -837,8 +836,27 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal((0, 2), (one.Read, two.Read));
         Assert.False(leaving.IsCompleted);
 
+        // also once another registered: its request has not gone
+        var joining = first.Register(JsonOf("null"), (_) =>
+        {
+            heard += 1;
+
+            return Task.CompletedTask;
+        });
+
+        await Tick(2);
+        await SettleUntil(() =>
+        {
+            return one.Read + two.Read == 3;
+        });
+        Assert.Equal((0, 3), (one.Read, two.Read));
+        Assert.Equal(0, heard);
+
         left.SetResult();
         await leaving.WaitAsync(Patience, Cancelled);
+        await joining.WaitAsync(Patience, Cancelled);
+        // the answer of its own request
+        Assert.Equal((1, 3), (one.Read, two.Read));
         Assert.Equal(0, heard);
     }
 

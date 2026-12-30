@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 
@@ -571,12 +572,22 @@ public sealed partial class ServiceManagerTests
         var heard = new List<string>();
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
 
-        await notification.Register(new Text("subscribe"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
-        await notification.Register(new Text("subscribe"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
+        var first = await notification.Register(new Text("subscribe"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
+        var second = await notification.Register(new Text("subscribe"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
+
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["first news", "second news"], heard);
+
+        // left, then held again by another way than a registration
+        await first.Unregister().WaitAsync(Patience, Cancelled);
+        await second.Unregister().WaitAsync(Patience, Cancelled);
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("subscribe"), HeardBy(heard, "third")).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         Assert.Single(router.Requests);
-        Assert.Equal(["first news", "second news"], heard);
+        Assert.Equal(["first news", "second news", "third news"], heard);
     }
 
     [Fact]
@@ -950,14 +961,444 @@ public sealed partial class ServiceManagerTests
         router.UnregisterGate = gate.Task;
 
         var left = leaving.Unregister();
-        var joining = notification.Register(new Text("s"), HeardBy(heard));
+        // ! held as it waits for the leave, so that the other always comes before it goes on
+        var continuations = new HeldContinuations((Patience, Cancelled));
+        var joining = continuations.Begin(() =>
+        {
+            return notification.Register(new Text("joining"), HeardBy(heard));
+        });
 
+        gate.SetResult();
+        await left.WaitAsync(Patience, Cancelled);
+
+        var after = notification.Register(new Text("after"), Unheard);
+
+        await continuations.Until(Task.WhenAll(joining, after));
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["echo", "echo"], router.RegisteredNotifications);
+        // the first to register asks for both, though the other came as soon as the last had left
+        Assert.Equal(
+            [new Text("s"), new Text("joining")],
+            router.Requests.ConvertAll((asked) =>
+            {
+                return asked.Payload;
+            }));
+        Assert.Equal(["news"], heard);
+    }
+
+    [Fact]
+    public async Task A_callback_registered_while_the_last_one_is_leaving_hears_nothing_of_the_subscription_left()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var heard = new List<string>();
+        var notification = new ServiceManager(router).GetNotification(Echo, Notified());
+        var gate = new TaskCompletionSource();
+        var last = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+
+        router.UnregisterGate = gate.Task;
+
+        var left = last.Unregister();
+        var joining = notification.Register(new Text("joining"), HeardBy(heard));
+
+        await router.Deliver(Echo.Address, new Text("of the one left")).WaitAsync(Patience, Cancelled);
         gate.SetResult();
         await left.WaitAsync(Patience, Cancelled);
         await joining.WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
+        Assert.Equal(["news"], heard);
+    }
+
+    [Fact]
+    public async Task A_registration_its_unsubscribe_makes_waits_for_the_last_one_to_leave_then_registers_anew()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var heard = new List<string>();
+        var made = new List<Task>();
+        INotification<Text, Text>? notification = null;
+
+        notification = new ServiceManager(router).GetNotification(Echo, Notified(unsubscribe: (_, _) =>
+        {
+            // before it gives its task
+            made.Add(notification?.Register(new Text("again"), HeardBy(heard)) ?? Task.CompletedTask);
+
+            return Task.CompletedTask;
+        }));
+
+        var last = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+
+        await last.Unregister().WaitAsync(Patience, Cancelled);
+        await Task.WhenAll(made).WaitAsync(Patience, Cancelled);
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        _ = Assert.Single(made);
         Assert.Equal(["echo", "echo"], router.RegisteredNotifications);
+        Assert.Equal(["news"], heard);
+    }
+
+    [Fact]
+    public async Task A_registration_dropped_while_the_last_one_is_leaving_asks_for_nothing_and_the_next_asks_for_itself()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var heard = new List<string>();
+        var notification = new ServiceManager(router).GetNotification(Echo, Notified());
+        var gate = new TaskCompletionSource();
+        var last = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+
+        router.UnregisterGate = gate.Task;
+
+        var left = last.Unregister();
+        var waiting = notification.Register(new Text("waiting"), Unheard);
+
+        router.Drop();
+        gate.SetResult();
+        await left.WaitAsync(Patience, Cancelled);
+
+        // as soon as the last one left
+        var next = notification.Register(new Text("next"), HeardBy(heard));
+
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+        await next.WaitAsync(Patience, Cancelled);
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            [new Text("s"), new Text("next")],
+            router.Requests.ConvertAll((asked) =>
+            {
+                return asked.Payload;
+            }));
+        Assert.Equal(["news"], heard);
+    }
+
+    [Fact]
+    public async Task A_registration_made_as_its_connection_closes_is_kept_though_the_request_under_way_fails_after()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var manager = new ServiceManager(router);
+        var notification = manager.GetNotification(Echo, Notified());
+        var answer = router.Answer;
+        var answered = new TaskCompletionSource<RouterResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new DisconnectException("the connection closed before the answer");
+        var heard = new List<string>();
+        var made = new List<Task>();
+
+        router.Answer = (_) =>
+        {
+            router.Answer = answer;
+
+            return answered.Task;
+        };
+        manager.Dropped += (_, _) =>
+        {
+            made.Add(notification.Register(new Text("again"), HeardBy(heard)));
+        };
+
+        var before = notification.Register(new Text("s"), Unheard);
+
+        router.Drop();
+        answered.SetException(closed);
+
+        Assert.Same(closed, await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return before.WaitAsync(Patience, Cancelled);
+        }));
+        await Task.WhenAll(made).WaitAsync(Patience, Cancelled);
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["news"], heard);
+    }
+
+    [Fact]
+    public async Task A_registration_made_as_its_notification_is_dropped_asks_anew_whatever_was_under_way()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var manager = new ServiceManager(router);
+        var notification = manager.GetNotification(Echo, Notified());
+        var answer = router.Answer;
+        var answered = new TaskCompletionSource<RouterResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var heard = new List<string>();
+        var made = new List<Task>();
+
+        router.Answer = (_) =>
+        {
+            router.Answer = answer;
+
+            return answered.Task;
+        };
+        manager.Dropped += (_, _) =>
+        {
+            made.Add(notification.Register(new Text("again"), HeardBy(heard)));
+        };
+
+        // held by the router, its request in flight
+        Task[] before = [notification.Register(new Text("s"), Unheard), notification.Register(new Text("beside"), Unheard)];
+
+        router.Drop();
+        answered.SetResult(ResultOf(Encode(new Text("ok"))));
+
+        // those of before the drop fail with it, and the one after it asks for itself
+        foreach (var registering in before)
+        {
+            await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return registering.WaitAsync(Patience, Cancelled);
+            });
+        }
+
+        await Task.WhenAll(made).WaitAsync(Patience, Cancelled);
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            [new Text("s"), new Text("again")],
+            router.Requests.ConvertAll((asked) =>
+            {
+                return asked.Payload;
+            }));
+        Assert.Equal(["news"], heard);
+    }
+
+    [Fact]
+    public async Task A_drop_told_once_its_notification_is_registered_again_has_the_router_let_go_and_the_next_register_it()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var manager = new ServiceManager(router);
+        var notification = manager.GetNotification(Echo, Notified());
+        var answered = new TaskCompletionSource<RouterResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = router.Answer;
+        var heard = new List<string>();
+        var made = new List<Task>();
+
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+        router.Answer = (_) =>
+        {
+            router.Answer = answer;
+
+            return answered.Task;
+        };
+        manager.Dropped += (_, _) =>
+        {
+            made.Add(notification.Register(new Text("again"), HeardBy(heard)));
+        };
+
+        // let go of, registered again, and only then told
+        await router.UnregisterNotification(notification).WaitAsync(Patience, Cancelled);
+
+        var between = notification.Register(new Text("between"), Unheard);
+
+        notification.Drop(null);
+        // of the subscription told dropped, so for nobody registered since
+        await router.Deliver(Echo.Address, new Text("late")).WaitAsync(Patience, Cancelled);
+        answered.SetResult(ResultOf(Encode(new Text("ok"))));
+
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return between.WaitAsync(Patience, Cancelled);
+        });
+        await Task.WhenAll(made).WaitAsync(Patience, Cancelled);
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["news"], heard);
+    }
+
+    [Fact]
+    public async Task A_dropped_notification_holds_none_of_the_callbacks_it_had()
+    {
+        var notification = new ServiceManager(new RecordingRouter(RouterSide.Client)).GetNotification(Echo, Notified());
+        var registered = await Registered();
+
+        notification.Drop(null);
+
+        for (var attempt = 0; attempt < 10 && registered.IsAlive; attempt += 1)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(registered.IsAlive);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        async Task<WeakReference> Registered()
+        {
+            var heard = new List<string>();
+
+            await notification.Register(new Text("s"), HeardBy(heard)).WaitAsync(Patience, Cancelled);
+
+            return new WeakReference(heard);
+        }
+    }
+
+    [Fact]
+    public async Task A_notification_left_holds_no_more_what_its_unsubscribe_was_given()
+    {
+        WeakReference? answer = null;
+        var notification = new ServiceManager(new RecordingRouter(RouterSide.Client)).GetNotification(
+            Echo,
+            Notified(unsubscribe: (_, response) =>
+            {
+                answer = new WeakReference(response);
+
+                return Task.CompletedTask;
+            }));
+
+        await Left();
+
+        for (var attempt = 0; attempt < 10 && answer is { IsAlive: true }; attempt += 1)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(Assert.IsType<WeakReference>(answer).IsAlive);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        async Task Left()
+        {
+            var last = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+
+            await last.Unregister().WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
+    public async Task A_registration_dropped_as_it_asks_fails_as_disconnected_unless_its_server_refused_it()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var notification = new ServiceManager(router).GetNotification(Echo, Notified());
+        var refused = new FailureException(Failure.OfProtocol(ProtocolCode.AccessDenied), new FailureException.Raised(FailureOrigin.Peer, RouterSide.Client));
+
+        // a router's own refusal, for a notification it holds no more
+        Answering(new InvalidOperationException("not the notification this router holds"));
+        await Assert.ThrowsAsync<DisconnectException>(Registering);
+
+        Answering(refused);
+        Assert.Same(refused, await Assert.ThrowsAsync<FailureException>(Registering));
+
+        // a programmer's error with nothing dropped
+        router.Answer = (_) =>
+        {
+            return Task.FromException<RouterResult>(new InvalidOperationException("a call never made"));
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(Registering);
+
+        Task Registering()
+        {
+            return notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+        }
+
+        void Answering(Exception reason)
+        {
+            router.Answer = (_) =>
+            {
+                router.Drop();
+
+                return Task.FromException<RouterResult>(reason);
+            };
+        }
+    }
+
+    [Fact]
+    public async Task A_second_drop_has_the_next_wait_for_the_registration_it_found_under_way_though_an_older_one_settles_meanwhile()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var notification = new ServiceManager(router).GetNotification(Echo, Notified());
+        var left = new TaskCompletionSource();
+        var older = new TaskCompletionSource();
+        var newer = new TaskCompletionSource();
+        var heard = new List<string>();
+        var last = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+
+        router.UnregisterGate = left.Task;
+
+        var leaving = last.Unregister();
+        var before = notification.Register(new Text("before"), Unheard);
+
+        router.Drop();
+
+        var between = notification.Register(new Text("between"), Unheard);
+
+        // each of the two is held by the router, then waits there
+        router.SubscribeGate = older.Task;
+        router.UnregisterGate = Task.CompletedTask;
+        left.SetResult();
+        await leaving.WaitAsync(Patience, Cancelled);
+        await Holding();
+        router.Drop();
+        router.SubscribeGate = newer.Task;
+        older.SetResult();
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return before.WaitAsync(Patience, Cancelled);
+        });
+        await Holding();
+
+        // the router holds the one between, about to let go of it
+        var after = notification.Register(new Text("after"), HeardBy(heard));
+
+        router.SubscribeGate = Task.CompletedTask;
+        newer.SetResult();
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return between.WaitAsync(Patience, Cancelled);
+        });
+        await after.WaitAsync(Patience, Cancelled);
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            ["s", "after"],
+            router.Requests.ConvertAll((asked) =>
+            {
+                return asked.Payload.Value;
+            }));
+        Assert.Equal(["news"], heard);
+
+        async Task Holding()
+        {
+            while (!router.Holds(Echo.Address))
+            {
+                await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_callback_registered_as_a_notification_of_the_subscription_left_is_read_does_not_hear_it()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var heard = new List<string>();
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var read = new ManualResetEventSlim();
+        var notification = new ServiceManager(router).GetNotification(Echo, new NotificationDependencies<Text, Text, Text>
+        {
+            Serializer = new NotificationCodecs<Text, Text, Text>
+            {
+                Notification = PayloadCodecs.Of((bytes) =>
+                {
+                    reading.TrySetResult();
+                    Assert.True(read.Wait(Patience, Cancelled));
+
+                    return Json.Decode(bytes);
+                }, Json.Encode),
+                Request = PayloadCodecs.Of(Json.Decode, Json.Encode),
+                Result = PayloadCodecs.Of(Json.Decode, Json.Encode),
+            },
+        });
+        var last = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+        var delivering = Task.Run(() =>
+        {
+            return router.Deliver(Echo.Address, new Text("of the one left"));
+        }, Cancelled);
+
+        await reading.Task.WaitAsync(Patience, Cancelled);
+        await last.Unregister().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("joining"), HeardBy(heard)).WaitAsync(Patience, Cancelled);
+        read.Set();
+        await delivering.WaitAsync(Patience, Cancelled);
+        await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
+
         Assert.Equal(["news"], heard);
     }
 
@@ -1077,6 +1518,33 @@ public sealed partial class ServiceManagerTests
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(["first news", "second news"], heard);
+    }
+
+    [Fact]
+    public async Task A_notification_asked_for_again_by_the_same_codecs_is_left_by_the_unsubscribe_of_the_first_ask()
+    {
+        var told = new List<string>();
+        var manager = new ServiceManager(new RecordingRouter(RouterSide.Client));
+        var first = manager.GetNotification(Echo, Notified(unsubscribe: Leaving("the first")));
+        var again = manager.GetNotification(Echo, Notified(unsubscribe: Leaving("its own")));
+
+        Assert.Same(first, again);
+
+        var registration = await again.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+
+        await registration.Unregister().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["the first"], told);
+
+        Func<uint, Text, Task> Leaving(string name)
+        {
+            return (_, _) =>
+            {
+                told.Add(name);
+
+                return Task.CompletedTask;
+            };
+        }
     }
 
     [Fact]
