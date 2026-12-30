@@ -8023,21 +8023,16 @@ fn framed_of<E>(polled: Option<Result<Frame<Bytes>, E>>) -> Framed {
     }
 }
 
-// the next frame of `body`, as its host would take it; one that never comes names who waited for it
-#[track_caller]
-fn frame_of(body: &mut HttpGatewayBody) -> impl Future<Output = Framed> {
-    let asked = core::panic::Location::caller();
+// the next frame of `body`, as its host would take it
+async fn frame_of(body: &mut HttpGatewayBody) -> Framed {
+    let polled = patience(
+        PATIENCE,
+        poll_fn(|context| Pin::new(&mut *body).poll_frame(context)),
+    )
+    .await
+    .expect("a frame in time");
 
-    async move {
-        let polled = patience(
-            PATIENCE,
-            poll_fn(|context| Pin::new(&mut *body).poll_frame(context)),
-        )
-        .await
-        .unwrap_or_else(|_late| panic!("no frame in time, waited for at {asked}"));
-
-        framed_of(polled)
-    }
+    framed_of(polled)
 }
 
 // the frame `body` holds now, polled once; none where none came yet
