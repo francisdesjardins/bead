@@ -6436,10 +6436,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Lets_a_name_go_at_its_AMQP_stop_once_a_message_not_settled_yet_is_settled_and_its_DETACH_answered_while_its_stop_waits_for_another_name_s_DETACH()
+    public async Task Lets_a_name_go_at_its_AMQP_stop_once_a_message_not_settled_yet_is_settled_and_its_DETACH_answered_while_its_stop_waits_for_another_name_s_DETACH_spec_15_34()
     {
-        // docs/support.md, Differences, "An application's own unsubscription whose DETACH has no answer
-        // as its AMQP 1.0 link stops"
         string[] other = ["bead", "s", "other"];
         var adapter = AdapterOf((options) =>
         {
@@ -6474,6 +6472,41 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         held.Settle();
         await leaving.WaitAsync(Patience, Cancelled);
         await stopping.WaitAsync(Patience, Cancelled);
+        Assert.Empty(downs);
+    }
+
+    [Fact]
+    public async Task Fails_as_stopped_ahead_of_its_stop_an_unsubscription_whose_DETACH_its_broker_answers_in_no_time_as_its_AMQP_link_stops_spec_15_34()
+    {
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var (_, downs) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+
+        var name = connection.LinkOf(NameQueue);
+
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach detach
+                && frame.Channel == name.Channel && detach.Handle == name.Handle;
+        };
+
+        var leaving = adapter.Unsubscribe(Name);
+
+        await adapter.Stop().WaitAsync(Patience, Cancelled);
+        Assert.True(leaving.IsCompleted);
+
+        var failure = await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return leaving;
+        });
+
+        Assert.Contains($"the link of {adapter.Id} stopped", failure.Message, StringComparison.Ordinal);
         Assert.Empty(downs);
     }
 

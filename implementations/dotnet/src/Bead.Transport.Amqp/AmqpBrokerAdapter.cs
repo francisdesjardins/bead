@@ -660,8 +660,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// </summary>
     public Task Unsubscribe(IReadOnlyList<string> topic)
     {
-        var losing = new Losing();
         var settled = new TaskCompletionSource();
+        var losing = new Losing { Settled = settled.Task };
 
         // ! settled with its continuations run as it settles, each queued where it awaits it, then
         // its link told lost: what hears both hears its failure first
@@ -676,6 +676,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 {
                     settled.SetResult();
                 }
+
+                losing.Forget?.Invoke();
 
                 if (losing.Lost is { } lost)
                 {
@@ -698,6 +700,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         var link = await LinkOpen(CancellationToken.None);
         var key = AmqpMessages.TopicOf(topic);
+
+        Hold((link, losing));
 
         if (IsInbox(topic))
         {
@@ -774,6 +778,25 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             await LetGo((link, receiving), losing);
         }
+    }
+
+    // * held with its link until it settles, so that a stop settles behind it
+    private void Hold((Incarnation Link, Losing Losing) holding)
+    {
+        var (link, losing) = holding;
+
+        lock (_gate)
+        {
+            link.Leaving.Add(losing.Settled);
+        }
+
+        losing.Forget = () =>
+        {
+            lock (_gate)
+            {
+                link.Leaving.Remove(losing.Settled);
+            }
+        };
     }
 
     // * a name let go within its connect timeout: its DETACH once what its receiver handed on was
@@ -1210,14 +1233,20 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             }
             finally
             {
+                Task[] leaving;
+
                 lock (_gate)
                 {
                     if (_link == link)
                     {
                         _link = null;
                     }
+
+                    leaving = [.. link.Leaving];
                 }
 
+                // * each let-go its application asked, which its link's end fails, settles before its stop
+                await Task.WhenAll(leaving).WaitAsync(_options.ConnectTimeout, _platform).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 stopping.TrySetResult();
             }
         }
@@ -2774,6 +2803,11 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     // a link a let-go past its bound lost, ended once that let-go failed
     private sealed class Losing
     {
+        // the let-go as its caller sees it
+        public required Task Settled { get; init; }
+
+        public Action? Forget { get; set; }
+
         public (Incarnation Link, IOException Reason)? Lost { get; set; }
     }
 
@@ -3038,6 +3072,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         public Dictionary<string, Reattachment> Reattachments { get; } = new(StringComparer.Ordinal);
 
         public HashSet<string> LetGo { get; } = new(StringComparer.Ordinal);
+
+        // each unsubscription its application asked and that has not settled
+        public HashSet<Task> Leaving { get; } = [];
 
         // each subscription its broker refused whose call has not failed yet
         public Dictionary<Refusing, BrokerDeniedException> Refusals { get; } = [];
