@@ -8,7 +8,11 @@ import { copyFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from '
 import { join, resolve } from 'node:path';
 
 // The entries whose declarations name a type of Node's: the server that `ws` upgrades on.
-export const NODE_ENTRIES = Object.freeze(['./websocket-server', './websocket-transport-server']);
+export const NODE_ENTRIES = Object.freeze([
+  './debugging-point',
+  './websocket-server',
+  './websocket-transport-server',
+]);
 
 // The declarations a project with `types: []` compiles, a new entry's among them.
 export const pageDeclarations = (exports) => {
