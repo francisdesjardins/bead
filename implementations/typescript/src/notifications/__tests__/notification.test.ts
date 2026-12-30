@@ -1,3 +1,6 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../../transport/errors';
 import { createRouterClient } from '../../router/router-client';
@@ -48,7 +51,7 @@ const createNotified = (
   };
   let callId = -1;
 
-  const notification = createNotification<string, string, string>(news, {
+  const { copyOf, notification } = createNotification<string, string, string>(news, {
     dependencies: {
       serializer: {
         decode: (response) => {
@@ -73,12 +76,12 @@ const createNotified = (
     onDropped: (failure) => {
       asked.dropped.push(failure);
     },
-    requesterOf: (subscribes) => {
+    requesterOf: ({ serializer }, subscribes) => {
       return (requestPayload) => {
-        asked.requests.push(`${requestPayload} for ${subscribes().procedureName}`);
+        asked.requests.push(`${String(requestPayload)} for ${subscribes().procedureName}`);
         callId += 2;
 
-        return Promise.resolve({ callId, payload: 'subscribed' });
+        return Promise.resolve({ callId, payload: serializer.decode(encode('subscribed')) });
       };
     },
     router: {
@@ -106,7 +109,57 @@ const createNotified = (
     },
   });
 
-  return { asked, held, notification };
+  return { asked, copyOf, held, notification };
+};
+
+/** A serializer of its own, which counts what it reads and refuses once given a reason. */
+const countedWords = () => {
+  const counted = {
+    answers: 0,
+    reads: 0,
+    refuses: '',
+    serializer: {
+      decode: (payload: Uint8Array): string => {
+        counted.answers += 1;
+
+        return decode(payload);
+      },
+      decodeNotification: (payload: Uint8Array): string => {
+        counted.reads += 1;
+
+        if (counted.refuses !== '') {
+          throw new SyntaxError(counted.refuses);
+        }
+
+        return decode(payload);
+      },
+      encode,
+    },
+  };
+
+  return counted;
+};
+
+/** Two copies of one notification, what each reads counted, and what their callbacks heard. */
+const createCopies = (more: Parameters<typeof createNotified>[0] = {}) => {
+  const [one, two] = [countedWords(), countedWords()];
+  const { copyOf, ...notified } = createNotified({ serializer: one.serializer, ...more });
+  const heard: string[] = [];
+
+  return {
+    ...notified,
+    copyOf,
+    first: notified.notification,
+    heard,
+    hearing: (name: string) => {
+      return (payload: string) => {
+        heard.push(`${name} ${payload}`);
+      };
+    },
+    one,
+    second: copyOf({ serializer: two.serializer }),
+    two,
+  };
 };
 
 // definition
@@ -405,5 +458,429 @@ test.describe('createNotification', () => {
         rx: undefined,
       },
     ]);
+  });
+
+  test('two copies of a notification share a subscription, each reads by its own codec once, and the last of both leaves', async () => {
+    const { asked, first, held, heard, hearing, one, second, two } = createCopies();
+    const registered = await first('first', hearing('a'));
+
+    // a copy nobody listens on reads nothing
+    await first.trigger(encode('1'));
+    expect([one.reads, two.reads]).toEqual([1, 0]);
+
+    const also = await second('second', hearing('b'));
+
+    const last = await second('second', hearing('c'));
+
+    await first.trigger(encode('2'));
+    expect([one.reads, two.reads]).toEqual([2, 1]);
+
+    await registered.unregister();
+    await first.trigger(encode('3'));
+    expect([one.reads, two.reads]).toEqual([2, 2]);
+    expect(heard).toEqual(['a 1', 'a 2', 'b 2', 'c 2', 'b 3', 'c 3']);
+
+    // of a copy that is out, it takes nothing away
+    await registered.unregister();
+    await also.unregister();
+    expect(held.size).toBe(1);
+    await last.unregister();
+    expect(held.size).toBe(0);
+    expect(asked.requests).toEqual(['first for news']);
+    expect(asked.unregistered).toEqual([{ cancel: true }]);
+  });
+
+  test('a notification that comes as the last callback leaves is read by the copy that subscribed', async () => {
+    const { copyOf, first, heard, hearing, one } = createCopies();
+    const three = countedWords();
+    const left = Promise.withResolvers<undefined>();
+    const third = copyOf({
+      serializer: three.serializer,
+      unsubscribe: () => {
+        return left.promise;
+      },
+    });
+    const registered = await third('third', hearing('c'));
+    const leaving = registered.unregister();
+
+    await first.trigger(encode('1'));
+    expect([one.reads, three.reads]).toEqual([0, 1]);
+
+    // also once another registered: its request has not gone
+    const joining = first('first', hearing('a'));
+
+    await first.trigger(encode('2'));
+    expect([one.reads, three.reads]).toEqual([0, 2]);
+    left.resolve(undefined);
+    await leaving;
+    await joining;
+    await first.trigger(encode('3'));
+    expect([one.reads, three.reads]).toEqual([1, 2]);
+    expect(heard).toEqual(['a 3']);
+  });
+
+  test('two copies registered at once send one request, and the answer is read by the copy that asked', async () => {
+    const left: string[] = [];
+    const unsubscribeOf = (name: string) => {
+      return (callId: number, answer: string) => {
+        left.push(`${name} ${String(callId)} ${answer}`);
+
+        return Promise.resolve();
+      };
+    };
+    const { asked, copyOf, first, hearing, one } = createCopies({
+      unsubscribe: unsubscribeOf('a'),
+    });
+    const three = countedWords();
+    const third = copyOf({ serializer: three.serializer, unsubscribe: unsubscribeOf('c') });
+    const [subscribed, joined] = await Promise.all([
+      third('third', hearing('c')),
+      first('first', hearing('a')),
+    ]);
+
+    expect([one.answers, three.answers]).toEqual([0, 1]);
+    expect(asked.requests).toEqual(['third for news']);
+    await subscribed.unregister();
+    expect(left).toEqual([]);
+    await joined.unregister();
+    expect(left).toEqual(['c 1 subscribed']);
+    expect(asked.unregistered).toEqual([{ cancel: false }]);
+  });
+
+  test('two copies dropped with their connection are told once, and subscribe anew once', async () => {
+    const { asked, first, held, heard, hearing, one, second, two } = createCopies();
+    const before = await first('first', hearing('before'));
+
+    await second('second', hearing('before'));
+    held.clear();
+    first.drop?.();
+    expect(asked.dropped).toEqual([undefined]);
+
+    await second('second again', hearing('b'));
+    await first('first again', hearing('a'));
+    // of the connection before, it takes nothing away
+    await before.unregister();
+    await first.trigger(encode('1'));
+
+    expect(asked.requests).toEqual(['first for news', 'second again for news']);
+    // the answer of each subscription is read by the copy that asked
+    expect([one.answers, two.answers]).toEqual([1, 1]);
+    expect(heard).toEqual(['b 1', 'a 1']);
+  });
+
+  // spec 11.11
+  test('a paced subscription two copies hear credits a notification once both settled it', async () => {
+    const pipe = createPipedTransports({ connectionHandle: 'type=MEMORY;ip=local;ordinal=1' });
+    using server = createRouterServer(pipe.server);
+    using client = createRouterClient(pipe.client);
+    const serverServices = createServiceManager(server);
+    const clientServices = createServiceManager(client);
+    const credits: number[] = [];
+    const heard: string[] = [];
+    const settled = Promise.withResolvers<undefined>();
+
+    client.on('debug', ({ direction, header }) => {
+      if (direction === 'tx' && header.kind === EnvelopeKind.CREDIT) {
+        credits.push(header.creditEnd);
+      }
+    });
+
+    const resolver = serverServices.getNotificationResolver(news, { serializer: words })((
+      _request,
+      response
+    ) => {
+      return response('');
+    });
+
+    pipe.open();
+
+    const asking = () => {
+      return clientServices.getNotification(news, {
+        serializer: countedWords().serializer,
+        window: 1,
+      });
+    };
+    const [first, second] = [asking(), asking()];
+
+    expect(second).not.toBe(first);
+    await first('s', (payload) => {
+      heard.push(payload);
+    });
+    await second('s', () => {
+      return settled.promise;
+    });
+    await resolver.notify('flash');
+    expect(heard).toEqual(['flash']);
+    expect(credits).toEqual([]);
+
+    settled.resolve(undefined);
+    await expect
+      .poll(() => {
+        return credits;
+      })
+      .toEqual([2]);
+  });
+
+  // spec 17.2.3 and debugging 4.2
+  test('a copy that does not read a notification leaves the other hearing it, and its failure is reported once', async () => {
+    const { asked, copyOf, first, heard, hearing, one, second, two } = createCopies();
+    const three = countedWords();
+    const refused = { code: ProtocolCode.PAYLOAD_UNDECODABLE, detail: 'a required field unset' };
+
+    await second('second', hearing('b'));
+    await second('second', hearing('b again'));
+    await first('first', hearing('a'));
+    two.refuses = refused.detail;
+    await first.trigger(encode('1'));
+
+    expect(heard).toEqual(['a 1']);
+    expect(asked.reported).toEqual([expect.objectContaining(refused)]);
+    expect(asked.traced).toEqual([{ error: undefined, rx: '1' }]);
+
+    // of two that refuse, each says why, in the order they registered
+    three.refuses = 'nested past 100';
+
+    const third = await copyOf({ serializer: three.serializer })('third', hearing('c'));
+
+    await first.trigger(encode('2'));
+    expect(heard).toEqual(['a 1', 'a 2']);
+    expect(asked.reported.slice(1)).toEqual([
+      expect.objectContaining(refused),
+      expect.objectContaining({ detail: 'nested past 100' }),
+    ]);
+    await third.unregister();
+
+    // none reads it: the router reports what it throws, the first's, and one step tells it
+    one.refuses = 'not its message';
+    expect(() => {
+      void first.trigger(encode('3'));
+    }).toThrow(expect.objectContaining(refused));
+    expect(heard).toEqual(['a 1', 'a 2']);
+    expect(asked.reported.slice(3)).toEqual([
+      expect.objectContaining({ detail: 'not its message' }),
+    ]);
+    expect(asked.traced).toEqual([
+      { error: undefined, rx: '1' },
+      { error: undefined, rx: '2' },
+      { error: expect.objectContaining(refused), rx: undefined },
+    ]);
+  });
+
+  test('the first callback of a copy that a codec registers as it reads hears the next notification', async () => {
+    const { copyOf, first, heard, hearing, second } = createCopies();
+    const joining = Promise.withResolvers<unknown>();
+    let isJoined = false;
+    const third = copyOf({
+      serializer: {
+        ...words,
+        decodeNotification: (payload) => {
+          if (!isJoined) {
+            isJoined = true;
+            joining.resolve(second('second', hearing('b')));
+          }
+
+          return decode(payload);
+        },
+      },
+    });
+
+    await third('third', hearing('c'));
+    await first.trigger(encode('1'));
+    await joining.promise;
+    await first.trigger(encode('2'));
+    expect(heard).toEqual(['c 1', 'c 2', 'b 2']);
+  });
+
+  test('each of several copies reads bytes of its own, one codec transferring what it is given and another writing in it', async () => {
+    const { copyOf, first, heard, hearing } = createCopies();
+    const transfers = copyOf({
+      serializer: {
+        ...words,
+        decodeNotification: (payload) => {
+          return decode(structuredClone(payload, { transfer: [payload.buffer as ArrayBuffer] }));
+        },
+      },
+    });
+    const reverses = copyOf({
+      serializer: {
+        ...words,
+        decodeNotification: (payload) => {
+          return decode(payload.reverse());
+        },
+      },
+    });
+
+    await transfers('s', hearing('transferred'));
+    await reverses('s', hearing('reversed'));
+    await first('s', hearing('plain'));
+    await first.trigger(encode('abc'));
+    expect(heard).toEqual(['transferred abc', 'reversed cba', 'plain abc']);
+
+    // a Buffer too, as a router written by hand may give, whose `slice` copies nothing
+    await first.trigger(Buffer.from('abc'));
+    expect(heard.slice(3)).toEqual(['transferred abc', 'reversed cba', 'plain abc']);
+  });
+
+  test('a notification asked for again by the same codecs goes by the rules and the unsubscribe of its own ask, and is read once', async () => {
+    const left: string[] = [];
+    const unsubscribeOf = (name: string) => {
+      return () => {
+        left.push(name);
+
+        return Promise.resolve();
+      };
+    };
+    const rules = () => {
+      return { more: 0, stopped: false, violations: [] };
+    };
+    const { copyOf, first, heard, hearing, one, second, two } = createCopies({
+      unsubscribe: unsubscribeOf('the first'),
+    });
+    const { serializer } = one;
+    const unsubscribe = unsubscribeOf('its own');
+    const again = copyOf({ serializer, unsubscribe });
+    const judged = copyOf({ serializer, unsubscribe, validate: rules });
+    const failingFast = copyOf({ failFast: true, serializer, unsubscribe, validate: rules });
+
+    // four asks that differ, and each again
+    expect(new Set([first, again, judged, failingFast]).size).toBe(4);
+    expect(copyOf({ serializer, unsubscribe })).toBe(again);
+    expect(copyOf({ failFast: false, serializer, unsubscribe, validate: rules })).toBe(judged);
+    expect(copyOf({ failFast: true, serializer, unsubscribe, validate: rules })).toBe(failingFast);
+
+    const registered = await again('again', hearing('again'));
+    const joined = await first('first', hearing('first'));
+
+    // of the second's codecs too
+    const alongside = await second('second', hearing('second'));
+    const other = await copyOf({ serializer: two.serializer, unsubscribe })(
+      'other',
+      hearing('other')
+    );
+
+    await first.trigger(encode('1'));
+    expect([one.reads, two.reads]).toEqual([1, 1]);
+    expect(heard).toEqual(['again 1', 'first 1', 'second 1', 'other 1']);
+
+    for (const { unregister } of [registered, joined, alongside, other]) {
+      await unregister();
+    }
+
+    expect(left).toEqual(['its own']);
+  });
+
+  test('a copy nothing holds any more is let go of by the collector, and leaves the list as another is asked for', async () => {
+    setFlagsFromString('--expose_gc');
+    const collect = runInNewContext('gc') as () => void;
+    setFlagsFromString('--no-expose_gc');
+    const { copyOf, first, heard, hearing, second, two } = createCopies();
+
+    await first('first', hearing('a'));
+
+    // one whose handle goes and whose callback stays, and one nothing holds
+    const [listening, spent] = await (async () => {
+      const [kept, gone] = [countedWords().serializer, countedWords().serializer];
+
+      await copyOf({ serializer: kept })('kept', hearing('b'));
+      copyOf({ serializer: gone });
+
+      return [new WeakRef(kept), new WeakRef(gone)];
+    })();
+
+    // how many of its copies, but the first, an ask for the second looks at
+    const looksAt = (): number => {
+      const { deref } = WeakRef.prototype;
+      let looked = 0;
+
+      WeakRef.prototype.deref = function counted(this: WeakRef<WeakKey>) {
+        looked += 1;
+
+        return deref.call(this) as WeakKey | undefined;
+      };
+
+      try {
+        expect(copyOf({ serializer: two.serializer })).toBe(second);
+      } finally {
+        WeakRef.prototype.deref = deref;
+      }
+
+      return looked;
+    };
+
+    await expect
+      .poll(async () => {
+        collect();
+        await sleep(0);
+
+        return spent.deref();
+      })
+      .toBeUndefined();
+    expect(listening.deref()).toBeDefined();
+    // the second, the one listened to and the one gone, which the ask takes off the list
+    expect([looksAt(), looksAt()]).toEqual([3, 2]);
+    await second('second', hearing('c'));
+    await first.trigger(encode('1'));
+    expect(heard).toEqual(['a 1', 'b 1', 'c 1']);
+  });
+
+  test("an application's serializer is a copy of its own, but the same object or a plain one of the same members", async () => {
+    class Marked {
+      readonly #mark: string;
+
+      constructor(mark: string) {
+        this.#mark = mark;
+      }
+
+      decode(payload: Uint8Array): string {
+        return this.#mark + decode(payload);
+      }
+
+      decodeNotification(payload: Uint8Array): string {
+        return this.#mark + decode(payload);
+      }
+
+      encode(value: string): Uint8Array {
+        return encode(this.#mark + value);
+      }
+    }
+
+    const { copyOf, first, heard, hearing, one } = createCopies();
+    const marked = new Marked('x');
+    const byMark = copyOf({ serializer: marked });
+
+    expect(copyOf({ serializer: { ...one.serializer } })).toBe(first);
+    expect(copyOf({ serializer: marked })).toBe(byMark);
+
+    // plain ones that hold a member more, under a name or a symbol, which their functions may read
+    const { serializer } = countedWords();
+    const under = Symbol('schema');
+    const holding = (name: string | symbol, value?: string) => {
+      return copyOf({ serializer: { ...serializer, [name]: value } });
+    };
+    const hidden = holding(under, 'x');
+
+    expect(
+      new Set([
+        holding('schema', 'x'),
+        hidden,
+        copyOf({ serializer }),
+        holding('schema', 'y'),
+        holding(under, 'y'),
+      ]).size
+    ).toBe(5);
+    expect(holding(under, 'x')).toBe(hidden);
+    // one more each, of two names, that of the later ask left undefined
+    const named = holding('schema', 'x');
+
+    expect([hidden, named]).not.toContain(holding('note'));
+
+    // ! of one class, its methods the same two functions
+    const byOther = copyOf({ serializer: new Marked('y') });
+
+    expect(byOther).not.toBe(byMark);
+    await byMark('s', hearing('one'));
+    await byOther('s', hearing('other'));
+    await first.trigger(encode('1'));
+    expect(heard).toEqual(['one x1', 'other y1']);
   });
 });

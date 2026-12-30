@@ -494,6 +494,36 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
+    public async Task A_second_client_side_of_one_contract_is_judged_as_the_first_is_whatever_its_options_say()
+    {
+        await using var link = await ServiceLink.Open();
+        var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
+
+        server.On(CheckedProcedures.News, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        server.Offer(link.Server);
+
+        var first = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
+        var second = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client, new ServiceClientOptions<CheckedProcedures> { Validates = true });
+
+        Assert.Same(first.NotificationOf(CheckedProcedures.News), second.NotificationOf(CheckedProcedures.News));
+
+        var refused = await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return second.NotificationOf(CheckedProcedures.News).Register("", (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        });
+
+        // by the server's own layer: the second judged nothing before it asked
+        Assert.Equal((ushort)ProtocolCode.PayloadInvalid, refused.Code);
+        Assert.Equal(FailureOrigin.Peer, refused.Origin);
+    }
+
+    [Fact]
     public async Task Answers_PAYLOAD_INVALID_to_a_command_its_rules_refuse_before_its_resolver()
     {
         await using var link = await ServiceLink.Open();

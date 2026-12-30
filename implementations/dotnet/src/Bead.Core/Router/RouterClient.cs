@@ -692,7 +692,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     /// fails unsent, a <see cref="DisconnectException"/>. With
     /// <see cref="RouterRequest.Subscribes"/> — the notification the router holds for the procedure —
     /// the call subscribes it: the request opens a subscription, paced when the notification has a
-    /// window, and what comes under its call id triggers the notification.
+    /// window, and what comes under its call id triggers the notification. One the router does not hold
+    /// as the call has its turn, dropped with its connection say, fails it unsent, an
+    /// <see cref="InvalidOperationException"/>.
     /// </summary>
     public Task<RouterResult> Request(ReadOnlyMemory<byte> payload, RouterRequest request)
     {
@@ -1000,6 +1002,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                             notification.Window is { } window ? new Pacing(window) : null,
                             request.Options.Timeout)
                         {
+                            // ! its callbacks run apart from this turn: what waits for them is this subscription's,
+                            // whichever the notification has by then
+                            Trigger = notification is INotificationCopy copy ? copy.Binding : notification.Trigger,
                             Hearing = _hearing.GetValueOrDefault(notification.Procedure.Address),
                         };
                         _callIds[notification] = callId;
@@ -1084,7 +1089,11 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             .StartNew(
                 () =>
                 {
-                    return subscription.Notification.Trigger(payload);
+                    // ! what came before its subscription ended is triggered: the gateway writes the end of a stream
+                    // behind it. No callback hears it once the router is disposed
+                    return _core.IsDisposed && subscription.Notification is INotificationCopy
+                        ? Task.FromResult<IReadOnlyList<Exception>>([])
+                        : subscription.Trigger(payload);
                 },
                 CancellationToken.None,
                 TaskCreationOptions.DenyChildAttach,
@@ -1244,6 +1253,8 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     // pacing when it asked for one; the series it is heard in, and whether its call was answered
     private sealed record Bound(uint CallId, INotificationLike Notification, Pacing? Pacing, TimeSpan Timeout)
     {
+        public required Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Trigger { get; init; }
+
         public HearingSeries? Hearing { get; init; }
 
         public bool IsAnswered { get; set; }

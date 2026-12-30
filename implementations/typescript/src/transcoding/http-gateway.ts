@@ -1723,7 +1723,16 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         procedure,
         ...(notification === undefined ? {} : { subscribes: notification }),
       }));
-    } catch (error) {
+    } catch (reason) {
+      // ! a router refuses as a programmer's error the call for a notification it holds no more:
+      // registered right ahead of it, this one went with its connection
+      const isDropped =
+        notification !== undefined &&
+        reason instanceof ProgrammerError &&
+        !client.router.hasNotification(notification);
+      const error = isDropped
+        ? new DisconnectError('the connection closed before the answer')
+        : reason;
       const problem = problemOfCall(error, {
         chosen,
         credential: isChallenged,

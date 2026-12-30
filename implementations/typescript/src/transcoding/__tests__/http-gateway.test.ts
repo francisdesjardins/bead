@@ -1033,6 +1033,60 @@ test('answers a call whose peer closes before its result with 502 and releases i
   expect(reported).toHaveLength(2);
 });
 
+test('fails as closed a stream whose connection closes between its registration and its call', async () => {
+  await using memory = createMemoryTransportServer();
+  await memory.start();
+  await using gateway = createHTTPGateway({
+    createServer: createNodeServer,
+    heartbeat: Infinity,
+    routes: HTTP_ROUTES,
+    transport: memory,
+  });
+  const reported = reportedBy(gateway);
+  let turns = 0;
+
+  // ! no event tells the turn between the two: each stream's connection closes a microtask later than
+  // the one before, from the turn that draws it to well past its call
+  memory.on('connection', (_client, connectionHandle) => {
+    const closeAfter = (left: number): void => {
+      if (left === 0) {
+        void memory.close(connectionHandle);
+      } else {
+        queueMicrotask(() => {
+          closeAfter(left - 1);
+        });
+      }
+    };
+
+    closeAfter(turns);
+  });
+  const { port } = await gateway.start({ address: '127.0.0.1' });
+  const statuses: number[] = [];
+
+  for (turns = 0; turns < 24; turns += 1) {
+    const { status } = await send(port, {
+      headers: { accept: 'text/event-stream' },
+      method: 'GET',
+      path: '/v1/watch',
+    });
+
+    statuses.push(status);
+  }
+
+  // refused as it connects, 503, then closed, 502, and no programmer's error between
+  expect(statuses).toEqual(
+    statuses.map((_status, turn) => {
+      return turn < statuses.indexOf(502) ? 503 : 502;
+    })
+  );
+  expect(statuses).toContain(502);
+  expect(
+    reported.filter((message) => {
+      return message.includes('is not the notification');
+    })
+  ).toEqual([]);
+});
+
 test('answers a failed stream request as a problem before writing any event', async () => {
   await using fixture = await startTranscoding({
     maximumConnections: 1,
