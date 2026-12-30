@@ -66,6 +66,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a `DisconnectException` or a `CallError::Disconnected`. It could fail with a programmer's error, which says that
   its router does not hold the notification. On the Rust side, its request also went on the next connection once
   the notification was dropped, and the server kept a subscription that nobody held. It no longer goes.
+- On every side, an HTTP gateway answers a stream 502 when its connection closes as it subscribes. It could answer
+  500, and report a programmer's error that the program had not made.
 - The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
   a spurious receive-quota warning on QoS 1 traffic.
 - C# projects from `beadc init` take their Google.Protobuf version through Bead.Protobuf.
