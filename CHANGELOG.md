@@ -26,6 +26,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   notification for itself. Where your own codec asks first, a codec of Bead's for one payload and then one
   for another no longer both get a notification. The second is refused with a `ProgrammerError`,
   `already a notification of other payloads`.
+- **Breaking:** on the C# and Rust sides, as on the TypeScript side, each client side of a shared client goes by its
+  own rules. The options of the one that subscribes, `Validates` and `FailFast` or `validates` and `fail_fast`, decide
+  whether its request is judged, and the unsubscription it was asked for with leaves its subscription. Those of the
+  side built first did, and the later ones went nowhere, with no error. On the C# side, `GetNotification` gives another
+  object for other rules or another `Unsubscribe`, where it gave one for each set of types. Keep an `Unsubscribe`
+  outside of what asks if your code compares what it is given.
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build
   it, and its `.gitignore` leaves that folder out, where 0.22.0 had you download and commit them. Commit
   `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
@@ -35,6 +41,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the Rust side, an `unsubscribe` that panics fails the leave with what it said, and the next registration asks
+  anew. The leave said that the router was disposed, and every later registration of that notification waited for ever.
 - On the TypeScript and C# sides, where two callbacks of a notification register around the leave of the last
   one, the request that goes is that of the first to register. It could be the other's, sent as soon as the
   leave had ended, and the first then heard what the other had asked for.
