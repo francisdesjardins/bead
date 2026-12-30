@@ -217,15 +217,16 @@ crate
   use router::types::AccessRefusal
   use router::types::AccessRefusalStage
   use router::types::BoxFuture
-  use router::types::BrokerCallerAddress
+  use router::types::BrokerClientAddress
   use router::types::CallAddress
   use router::types::CallSession
-  use router::types::CallerAddress
+  use router::types::ClientAddress
   use router::types::ConnectionHandle
   use router::types::Gauges
   use router::types::INTAKE_DEFAULTS
   use router::types::IntakeLimits
   use router::types::IntakeLimitsOptions
+  use router::types::IpClientAddress
   use router::types::LIMIT_DEFAULTS
   use router::types::NotifyRequest
   use router::types::Recipients
@@ -1468,9 +1469,8 @@ crate::memory
     pub clock: Option<SharedClock>
     derives Clone, Debug, Default
   struct MemoryTransportClientConnectOptions #[non_exhaustive]
-    pub caller_address: Option<crate::CallerAddress>
+    pub client_address: Option<crate::ClientAddress>
     pub server: MemoryTransportServer
-    pub address: Option<String>
     pub port: Option<u16>
     pub signal: Option<CancellationToken>
     pub timeout: Option<Duration>
@@ -1704,10 +1704,10 @@ crate::router::client
     derives Clone
 crate::router::core
   struct AdmissionRequest #[non_exhaustive]
+    pub client_address: Option<crate::ClientAddress>
     pub connection_handle: ConnectionHandle
     pub header: RequestHeader
     pub session: Option<Arc<CallSession>>
-    const fn caller_address(&self) -> Option<&crate::CallerAddress>
     implements Debug
     derives Clone
   struct AdmissionRefusal #[non_exhaustive]
@@ -1722,6 +1722,7 @@ crate::router::core
     fn answered(&self) -> BoxFuture<Option<FailureRecord>>
     fn subscribe(&self) -> BoxFuture<Result<u32, CallError>>
   struct RequestResolverProps #[non_exhaustive]
+    pub client_address: Option<crate::ClientAddress>
     pub is_admitted: bool
     pub connection_handle: ConnectionHandle
     pub header: RequestHeader
@@ -1729,7 +1730,6 @@ crate::router::core
     pub session: Option<Arc<CallSession>>
     pub signal: Signal
     pub answerer: Arc<dyn Answerer>
-    const fn caller_address(&self) -> Option<&crate::CallerAddress>
     implements Debug
     derives Clone
 crate::router::core::sealed
@@ -1947,20 +1947,24 @@ crate::router::types
     Result(Bytes)
     Failure(FailureRecord)
     derives Clone, Debug, Eq, PartialEq
-  enum CallerAddress #[non_exhaustive]
-    Ip(std::net::IpAddr)
-    Broker(BrokerCallerAddress)
+  enum ClientAddress #[non_exhaustive]
+    Ip(IpClientAddress)
+    Broker(BrokerClientAddress)
     derives Clone, Debug, Eq, PartialEq
-  struct BrokerCallerAddress
-    pub participant: Arc<str>
-    pub binding: Arc<str>
+  struct IpClientAddress #[non_exhaustive]
+    pub address: IpAddr
+    const fn new(address: IpAddr) -> Self
+    derives Clone, Debug, Eq, PartialEq
+  struct BrokerClientAddress #[non_exhaustive]
+    pub participant_id: Arc<str>
+    pub transport_type: Arc<str>
+    fn new<P: Into<Arc<str>>, T: Into<Arc<str>>>(participant_id: P, transport_type: T) -> Self
     derives Clone, Debug, Eq, PartialEq
   struct TransportMessage #[non_exhaustive]
-    pub caller_address: Option<CallerAddress>
+    pub client_address: Option<ClientAddress>
     pub data: Bytes
     pub credential: Option<String>
     pub is_credential: bool
-    pub address: Option<String>
     pub port: Option<u16>
     pub may_overtake: bool
     pub is_text: bool
@@ -2576,12 +2580,12 @@ crate::service::manager
     fn new(dependencies: RequestResolverDependencies<Req, Res>, notification: Not) -> Self
     implements Debug
   struct RequestProps<T> #[non_exhaustive]
+    pub client_address: Option<crate::ClientAddress>
     pub connection_handle: ConnectionHandle
     pub header: RequestHeader
     pub payload: T
     pub session: Option<Arc<CallSession>>
     pub signal: Signal
-    const fn caller_address(&self) -> Option<&crate::CallerAddress>
     derives Clone, Debug
   struct Response<Res: PayloadCodec>
     fn answer(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>>

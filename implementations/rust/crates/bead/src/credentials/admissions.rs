@@ -17,8 +17,9 @@ pub(crate) const CALL_IN_NO_SESSION: &str = "the call runs in no session";
 const RELAY_ADMITS_CREDENTIALS_ALONE: &str =
     "a relay admits by default only a credential it forwards";
 
-/// A `before_request`: whether a request may reach its procedure, on its connection, its header and
-/// its call's session, never a bearer credential; and the failure it refuses with.
+/// A `before_request`: whether a request may reach its procedure, on its connection, its client's
+/// address, its header and its call's session, never a bearer credential; and the failure it refuses
+/// with.
 #[derive(Clone)]
 pub struct BeforeRequest {
     admits: Arc<dyn Fn(&AdmissionRequest) -> bool + Send + Sync>,

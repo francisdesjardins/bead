@@ -1263,7 +1263,14 @@ async fn compares_message_activity() {
         assert_eq!(&*text.data, text_value.as_bytes(), "the text, as its bytes");
         assert!(text.is_text, "marked text");
         assert_eq!(on, handle, "its connection");
-        assert_eq!(text.address.as_deref(), Some("127.0.0.1"), "its address");
+        assert_eq!(
+            text.client_address
+                .as_ref()
+                .map(crate::ClientAddress::text)
+                .as_deref(),
+            Some("127.0.0.1"),
+            "its address"
+        );
         assert_eq!(
             text.port,
             Some(server.clients()[0].port.unwrap()),
@@ -4165,7 +4172,15 @@ async fn takes_a_client_s_address_from_x_forwarded_for_only_from_a_proxy_it_name
             format!("type=WS;ip={named};port={local_port};ordinal=1"),
             "behind {trusted}"
         );
-        assert_eq!(message.address.as_deref(), Some(named), "its envelopes'");
+        assert_eq!(
+            message
+                .client_address
+                .as_ref()
+                .map(crate::ClientAddress::text)
+                .as_deref(),
+            Some(named),
+            "its envelopes'"
+        );
 
         // and a refusal names it alike
         let mut refused = TcpStream::connect(("127.0.0.1", port)).await.unwrap();

@@ -9,7 +9,7 @@ use core::fmt;
 use core::time::Duration;
 use std::collections::{BTreeSet, HashMap};
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
@@ -35,7 +35,7 @@ use crate::runtime::platform::{self, Handle};
 use crate::screening::head::{Head, HeadRead, begins_head, read_head};
 use crate::screening::hosts_and_origins::{ReadField, assert_hosts, assert_origins, credential_of};
 use crate::screening::trusted_proxies::{
-    ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
+    ClientAddressOptions, TrustedProxies, client_ip_of, ip_text_of, trusted_proxies_of,
 };
 use crate::screening::websocket_handshake::{
     HandshakeRefusal, HandshakeRequest, HandshakeTaken, busy_handshake, refusal_of_handshake,
@@ -306,7 +306,7 @@ fn told_of(
 
 // a connection's client, as each of its messages is handed with it
 struct Peer {
-    address: String,
+    client: IpAddr,
     port: u16,
     credential: Option<String>,
 }
@@ -534,13 +534,14 @@ impl ServerInner {
         let forwarded = lines_of(&fields, ReadField::XForwardedFor).join(", ");
         // the client's address: the socket's, or, behind the proxies it names and counts, the
         // `X-Forwarded-For` entry of its upgrade the walk reaches (spec 15.12)
-        let address = client_address_of(
-            &peer.ip().to_string(),
+        let client = client_ip_of(
+            peer.ip(),
             &ClientAddressOptions {
                 forwarded: (!forwarded.is_empty()).then_some(forwarded.as_str()),
                 trusted_proxies: Some(&self.settings.proxies),
             },
         );
+        let address = ip_text_of(client);
         let port = peer.port();
         let request = HandshakeRequest {
             http_version: head.http_version,
@@ -589,7 +590,7 @@ impl ServerInner {
         self.run(
             (socket, read),
             Peer {
-                address,
+                client,
                 port,
                 credential,
             },
@@ -655,7 +656,7 @@ impl ServerInner {
         self.run(
             (socket, Vec::new()),
             Peer {
-                address: peer.ip().to_string(),
+                client: peer.ip(),
                 port: peer.port(),
                 credential: None,
             },
@@ -665,8 +666,7 @@ impl ServerInner {
 
     // runs a connection upgraded: drawn and told, then each message handed on, then its end told
     async fn run(self: Arc<Self>, (socket, read): (TcpStream, Vec<u8>), peer: Peer) {
-        let Peer { address, port, .. } = &peer;
-        let (address, port) = (address.clone(), *port);
+        let (address, port) = (ip_text_of(peer.client), peer.port);
         let bounds = ConnectionBounds {
             maximum_message_bytes: self.settings.maximum_message_bytes,
             close_timeout: self.settings.close_timeout,
@@ -774,8 +774,9 @@ impl ServerInner {
         let message = TransportMessage {
             data,
             credential: peer.credential.clone(),
-            address: Some(peer.address.clone()),
-            caller_address: peer.address.parse().ok().map(crate::CallerAddress::Ip),
+            client_address: Some(crate::ClientAddress::Ip(crate::IpClientAddress::new(
+                peer.client,
+            ))),
             port: Some(peer.port),
             is_credential: false,
             may_overtake: false,

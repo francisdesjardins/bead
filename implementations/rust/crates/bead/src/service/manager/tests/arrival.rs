@@ -144,7 +144,7 @@ async fn a_received_call_starts_as_it_arrives_its_admission_and_its_decoding_cou
             .expect("the registered resolver");
         let recording = Arc::new(Recording::default());
         (handler.resolve)(RequestResolverProps {
-            caller_address: None,
+            client_address: None,
             is_admitted: false,
             ..props(&recording, b"hi")
         })

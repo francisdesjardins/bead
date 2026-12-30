@@ -203,9 +203,9 @@ fn writes_its_scheme_alone_in_a_string_never_its_bytes_nor_what_its_transport_ca
 #[test]
 fn a_transport_message_writes_whether_its_transport_carried_a_credential_never_the_credential() {
     let carrying = TransportMessage {
-        caller_address: Some(crate::CallerAddress::Ip(
+        client_address: Some(crate::ClientAddress::Ip(crate::IpClientAddress::new(
             std::net::Ipv4Addr::LOCALHOST.into(),
-        )),
+        ))),
         data: Bytes::from_static(&[1, 2, 3]),
         credential: Some("Bearer SECRET".to_owned()),
         is_credential: false,
@@ -215,7 +215,7 @@ fn a_transport_message_writes_whether_its_transport_carried_a_credential_never_t
 
     assert_eq!(
         format!("{carrying:?}"),
-        "TransportMessage { data: 3 bytes, address: None, port: None, may_overtake: true, is_text: false, is_credential: false, credential: carried }",
+        "TransportMessage { data: 3 bytes, client_address: Some(Ip(IpClientAddress { address: 127.0.0.1 })), port: None, may_overtake: true, is_text: false, is_credential: false, credential: carried }",
         "its bytes counted, whether a credential came"
     );
     assert!(
@@ -244,7 +244,7 @@ fn an_admission_s_request_writes_no_transport_credential_nor_whether_one_was_car
         credential: Some(Credential::Elsewhere),
     };
     let request = AdmissionRequest {
-        caller_address: None,
+        client_address: None,
         connection_handle: handle(),
         header: header.clone(),
         session: None,
@@ -257,7 +257,9 @@ fn an_admission_s_request_writes_no_transport_credential_nor_whether_one_was_car
 
     // its public members alone: what its transport carried is the router's
     assert!(
-        written.starts_with("AdmissionRequest { connection_handle: \"first\", header: "),
+        written.starts_with(
+            "AdmissionRequest { client_address: None, connection_handle: \"first\", header: "
+        ),
         "its members: {written}"
     );
     assert!(
@@ -269,7 +271,7 @@ fn an_admission_s_request_writes_no_transport_credential_nor_whether_one_was_car
         format!(
             "{:?}",
             AdmissionRequest {
-                caller_address: None,
+                client_address: None,
                 carried: None,
                 ..request
             }

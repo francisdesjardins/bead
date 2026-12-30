@@ -44,7 +44,8 @@ const TEXT_REFUSED: &str = "an in-memory connection carries envelopes, as bytes"
 /// The type an in-memory connection's handle names.
 pub const TRANSPORT_MEMORY: &str = "MEMORY";
 
-/// The address a connect gives when it names none.
+/// The address a server gives as it starts, and a connection's handle says when its connect gave no
+/// client's address.
 pub const MEMORY_ADDRESS: &str = "local";
 
 // ── The loop ─────────────────────────────────────────────────────────────────────────────────
@@ -198,7 +199,8 @@ impl ServerInner {
 
                 let handle: ConnectionHandle = Arc::from(format!(
                     "type={TRANSPORT_MEMORY};ip={};ordinal={}",
-                    peer.address, state.ordinal
+                    peer.address(),
+                    state.ordinal
                 ));
                 let serial = state.serial;
 
@@ -206,7 +208,7 @@ impl ServerInner {
                     Arc::clone(&handle),
                     Connection {
                         serial,
-                        address: peer.address.clone(),
+                        address: peer.address(),
                         port: peer.port,
                         peer: Arc::clone(&peer),
                         last_activity: None,
@@ -574,8 +576,8 @@ impl ServerEnd {
         }
     }
 
-    // what its client sent, told with the address and the port its client gave; held behind what
-    // the connection holds, while its router paused it or anything is held (spec 15.12)
+    // what its client sent, told with the client's address and the port it gave; held behind what the
+    // connection holds, while its router paused it or anything is held (spec 15.12)
     fn receive(&self, message: TransportMessage) {
         let Some(server) = self.server.upgrade() else {
             return;
@@ -589,8 +591,7 @@ impl ServerEnd {
                     connection.last_activity = Some(now);
 
                     let told = TransportMessage {
-                        address: Some(connection.address.clone()),
-                        caller_address: connection.peer.caller_address.clone(),
+                        client_address: connection.peer.client_address.clone(),
                         port: connection.port,
                         ..message
                     };
@@ -644,12 +645,12 @@ pub struct MemoryTransportClientOptions {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct MemoryTransportClientConnectOptions {
-    /// Caller metadata for a dedicated in-process link such as a gateway's HTTP exchange.
-    pub caller_address: Option<crate::CallerAddress>,
+    /// The client's address it gives its server, whose router hands it to its admissions and its
+    /// resolvers, as a gateway gives its HTTP client's. None given, none is handed on, and the
+    /// connection's handle and the server's clients say [`MEMORY_ADDRESS`].
+    pub client_address: Option<crate::ClientAddress>,
     /// The server it connects to.
     pub server: MemoryTransportServer,
-    /// The address it gives its server: [`MEMORY_ADDRESS`] when none.
-    pub address: Option<String>,
     /// The port it gives its server.
     pub port: Option<u16>,
     /// What cancels it.
@@ -664,8 +665,7 @@ impl MemoryTransportClientConnectOptions {
     pub const fn new(server: MemoryTransportServer) -> Self {
         Self {
             server,
-            address: None,
-            caller_address: None,
+            client_address: None,
             port: None,
             signal: None,
             timeout: None,
@@ -717,14 +717,18 @@ struct ClientInner {
 
 // the client's end of a connection, as its server holds it
 struct ClientPeer {
-    caller_address: Option<crate::CallerAddress>,
+    client_address: Option<crate::ClientAddress>,
     client: Weak<ClientInner>,
     attempt: Arc<Attempt>,
-    address: String,
     port: Option<u16>,
 }
 
 impl ClientPeer {
+    // what the connection's handle and the server's clients say of it
+    fn address(&self) -> String {
+        address_text_of(self.client_address.as_ref())
+    }
+
     fn receive(&self, message: TransportMessage) {
         let Some(client) = self.client.upgrade() else {
             return;
@@ -966,6 +970,10 @@ impl fmt::Debug for MemoryTransportClient {
     }
 }
 
+fn address_text_of(client_address: Option<&crate::ClientAddress>) -> String {
+    client_address.map_or_else(|| MEMORY_ADDRESS.to_owned(), crate::ClientAddress::text)
+}
+
 // an address a handle can name: visible ASCII but `;`, which ends a handle's part
 fn is_address(address: &str) -> bool {
     !address.is_empty()
@@ -1036,14 +1044,10 @@ impl MemoryTransportClient {
             Some(timeout) => hold("a connect's timeout", timeout)?,
             None => CONNECT_TIMEOUT,
         };
-        let address = options
-            .address
-            .clone()
-            .unwrap_or_else(|| MEMORY_ADDRESS.to_owned());
 
-        if !is_address(&address) {
+        if !is_address(&address_text_of(options.client_address.as_ref())) {
             return Err(TransportError::Refused(ProgrammerError::new(
-                "an in-memory connect's address is visible ASCII but ';', at least one character",
+                "an in-memory connect's client address is visible ASCII but ';', at least one character",
             )));
         }
 
@@ -1144,10 +1148,9 @@ impl MemoryTransportClient {
         }
 
         let peer = Arc::new(ClientPeer {
-            caller_address: options.caller_address.clone(),
+            client_address: options.client_address.clone(),
             client: Arc::downgrade(inner),
             attempt: Arc::clone(&attempt),
-            address,
             port: options.port,
         });
         let accepting = options.server.inner.accept(peer, attempt.given_up.clone());

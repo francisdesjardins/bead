@@ -2285,3 +2285,50 @@ async fn answers_leg_a_destination_lost_when_its_leg_b_over_websocket_is_dropped
     device.dispose().await.expect("disposed");
     hub.dispose().await.expect("stopped");
 }
+
+#[tokio::test]
+async fn gives_the_websocket_client_address_to_its_admission_and_resolver_its_request_whole_or_split()
+ {
+    use crate::router::types::ClientAddress;
+
+    let ends = connect_with(&EndsLimits::default()).await;
+    let caller = Some(ClientAddress::Ip(crate::IpClientAddress::new(
+        std::net::Ipv4Addr::LOCALHOST.into(),
+    )));
+    let admitted: Arc<Mutex<Vec<Option<ClientAddress>>>> = Arc::default();
+    let resolved: Arc<Mutex<Vec<Option<ClientAddress>>>> = Arc::default();
+    let (admitting, resolving) = (Arc::clone(&admitted), Arc::clone(&resolved));
+
+    ends.server
+        .services()
+        .get_request_resolver(
+            &echo(),
+            RequestResolverDependencies {
+                before_request: Some(BeforeRequest::new(
+                    move |request| {
+                        locked(&admitting).push(request.client_address.clone());
+                        true
+                    },
+                    None,
+                )),
+                ..text()
+            },
+        )
+        .expect("a resolver")
+        .on(Arc::new(move |request, response| {
+            locked(&resolving).push(request.client_address.clone());
+            response.answer(request.payload)
+        }))
+        .expect("registered");
+
+    for length in [1, 300_000] {
+        let asked = core::iter::repeat_n('x', length).collect::<String>();
+        let answered = ask(&ends.client, (&echo(), &asked), &RequestOptions::default()).await;
+
+        assert_eq!(answered.expect("answered"), asked);
+    }
+
+    assert_eq!(*locked(&admitted), [caller.clone(), caller.clone()]);
+    assert_eq!(*locked(&resolved), [caller.clone(), caller]);
+    ends.end().await;
+}

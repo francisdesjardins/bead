@@ -250,7 +250,7 @@ async fn is_the_resolvers_to_answer_for_its_router_nothing_admits_a_failure_refu
  {
     let fixture = Fixture::new();
     let admission = crate::router::core::AdmissionRequest {
-        caller_address: None,
+        client_address: None,
         connection_handle: handle_of(1),
         header: header(),
         session: None,
@@ -345,7 +345,7 @@ async fn a_self_admitting_resolver_refuses_before_decoding_and_tells_no_trace_on
             .expect("registered");
         let recording = Arc::new(Recording::default());
         let request = crate::router::core::RequestResolverProps {
-            caller_address: None,
+            client_address: None,
             is_admitted: false,
             ..props(&recording, b"{not json")
         };

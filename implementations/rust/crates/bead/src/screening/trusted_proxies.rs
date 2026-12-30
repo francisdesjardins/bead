@@ -12,7 +12,7 @@
 //! IPv6 one in RFC 5952 §4's text, hexadecimal throughout.
 
 use core::fmt::Write as _;
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::failures::errors::ProgrammerError;
 use crate::screening::hosts_and_origins::{is_ip_address, is_ipv4_address, is_ipv6_address};
@@ -39,20 +39,25 @@ impl Address {
     // an address RFC 3986's grammar takes, IPv4 or IPv6 with no zone; none for any other
     fn of(text: &str) -> Option<Self> {
         if is_ipv4_address(text) {
-            return text
-                .parse::<Ipv4Addr>()
-                .ok()
-                .map(|ipv4| Self::V4(ipv4.to_bits()));
+            return text.parse().ok().map(|ipv4| Self::from(IpAddr::V4(ipv4)));
         }
 
         if !is_ipv6_address(text) {
             return None;
         }
 
-        text.parse::<Ipv6Addr>().ok().map(|ipv6| {
-            ipv6.to_ipv4_mapped()
-                .map_or_else(|| Self::V6(ipv6.to_bits()), |ipv4| Self::V4(ipv4.to_bits()))
-        })
+        text.parse().ok().map(|ipv6| Self::from(IpAddr::V6(ipv6)))
+    }
+
+    // a socket's own, its zone left out; none for any other
+    fn of_socket(text: &str) -> Option<Self> {
+        if is_ipv4_address(text) {
+            return Self::of(text);
+        }
+
+        let bare = text.split_once('%').map_or(text, |(bare, _)| bare);
+
+        Self::of(bare).filter(|_| is_ipv6_address(bare))
     }
 
     // its text: four decimal numbers, or RFC 5952 §4's
@@ -60,6 +65,26 @@ impl Address {
         match self {
             Self::V4(bits) => Ipv4Addr::from_bits(bits).to_string(),
             Self::V6(bits) => ipv6_text_of(bits),
+        }
+    }
+}
+
+impl From<IpAddr> for Address {
+    fn from(ip: IpAddr) -> Self {
+        match ip {
+            IpAddr::V4(ipv4) => Self::V4(ipv4.to_bits()),
+            IpAddr::V6(ipv6) => ipv6
+                .to_ipv4_mapped()
+                .map_or_else(|| Self::V6(ipv6.to_bits()), |ipv4| Self::V4(ipv4.to_bits())),
+        }
+    }
+}
+
+impl From<Address> for IpAddr {
+    fn from(address: Address) -> Self {
+        match address {
+            Address::V4(bits) => Self::V4(Ipv4Addr::from_bits(bits)),
+            Address::V6(bits) => Self::V6(Ipv6Addr::from_bits(bits)),
         }
     }
 }
@@ -174,16 +199,12 @@ fn is_port(text: &str) -> bool {
 /// as it came.
 #[must_use]
 pub fn held_address_of(address: &str) -> String {
-    if is_ipv4_address(address) {
-        return address.to_owned();
-    }
+    Address::of_socket(address).map_or_else(|| address.to_owned(), Address::text)
+}
 
-    let bare = address.split_once('%').map_or(address, |(bare, _)| bare);
-
-    match Address::of(bare) {
-        Some(held) if is_ipv6_address(bare) => held.text(),
-        Some(_) | None => address.to_owned(),
-    }
+/// `ip` in [`held_address_of`]'s form.
+pub(crate) fn ip_text_of(ip: IpAddr) -> String {
+    Address::from(ip).text()
 }
 
 /// The address an `X-Forwarded-For` entry names (spec 15.12), in [`held_address_of`]'s form, once
@@ -195,17 +216,22 @@ pub fn held_address_of(address: &str) -> String {
 /// empty entry among them.
 #[must_use]
 pub fn address_of_entry(entry: &str) -> Option<String> {
+    entry_of(entry).map(Address::text)
+}
+
+// the address an entry names, as `address_of_entry` tells it
+fn entry_of(entry: &str) -> Option<Address> {
     let value = trimmed(entry);
 
     if is_ipv4_address(value) {
-        return Some(value.to_owned());
+        return Address::of(value);
     }
 
     if let Some((address, port)) = value.rsplit_once(':')
         && !address.contains(':')
         && is_port(port)
     {
-        return is_ipv4_address(address).then(|| address.to_owned());
+        return Address::of(address).filter(|_| is_ipv4_address(address));
     }
 
     // an IPv6 address in its brackets, or bare; never with a zone, which names an interface of the
@@ -223,7 +249,7 @@ pub fn address_of_entry(entry: &str) -> Option<String> {
         None => value,
     };
 
-    (!address.contains('%') && is_ipv6_address(address)).then(|| held_address_of(address))
+    Address::of(address).filter(|_| is_ipv6_address(address))
 }
 
 // an entry read as its network, or refused naming it
@@ -364,11 +390,23 @@ pub fn trusted_proxies_of(
 /// count that no proxy named holds is never read.
 #[must_use]
 pub fn client_address_of(remote: &str, options: &ClientAddressOptions<'_>) -> String {
-    let mut client = held_address_of(remote);
+    reached_from(Address::of_socket(remote), options)
+        .map_or_else(|| remote.to_owned(), Address::text)
+}
+
+/// The client's address [`client_address_of`] reads from its socket's, `remote`.
+#[cfg(any(feature = "gateway", feature = "http", feature = "websocket"))]
+pub(crate) fn client_ip_of(remote: IpAddr, options: &ClientAddressOptions<'_>) -> IpAddr {
+    reached_from(Some(Address::from(remote)), options).map_or(remote, IpAddr::from)
+}
+
+// the address the walk ends at; none, still at a socket's address that is none
+fn reached_from(remote: Option<Address>, options: &ClientAddressOptions<'_>) -> Option<Address> {
+    let mut client = remote;
     let mut unnamed = options.trusted_proxies.map_or(0, TrustedProxies::unnamed);
-    let is_named = |address: &str| {
+    let is_named = |address: Option<Address>| {
         options.trusted_proxies.is_some_and(|trusted| {
-            Address::of(address).is_some_and(|address| {
+            address.is_some_and(|address| {
                 trusted
                     .networks
                     .iter()
@@ -381,7 +419,7 @@ pub fn client_address_of(remote: &str, options: &ClientAddressOptions<'_>) -> St
         forwarded.rsplit(',').collect::<Vec<&str>>()
     }) {
         // * an address no proxy named holds spends one of the count, and ends the walk past it
-        if !is_named(&client) {
+        if !is_named(client) {
             if unnamed == 0 {
                 break;
             }
@@ -389,11 +427,11 @@ pub fn client_address_of(remote: &str, options: &ClientAddressOptions<'_>) -> St
             unnamed = unnamed.saturating_sub(1);
         }
 
-        let Some(next) = address_of_entry(entry) else {
+        let Some(next) = entry_of(entry) else {
             break;
         };
 
-        client = next;
+        client = Some(next);
     }
 
     client

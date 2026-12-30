@@ -638,7 +638,7 @@ async fn keeps_its_refusal_session_required_whatever_the_call_presented_for_its_
         Some(Credential::Elsewhere),
     ] {
         let request = AdmissionRequest {
-            caller_address: None,
+            client_address: None,
             connection_handle: handle_of(1),
             header: crate::envelope::RequestHeader {
                 credential,
@@ -673,7 +673,7 @@ async fn keeps_its_refusal_session_required_whatever_the_call_presented_for_its_
 }
 
 #[tokio::test]
-async fn hands_before_request_the_connection_the_header_and_the_calls_session_alone_never_a_bearer_credential_its_call_came_with()
+async fn hands_before_request_the_connection_the_clients_address_the_header_and_the_calls_session_alone_never_a_bearer_credential_its_call_came_with()
  {
     let handed = Arc::new(Mutex::new(Vec::new()));
     let hearing = Arc::clone(&handed);
@@ -694,7 +694,7 @@ async fn hands_before_request_the_connection_the_header_and_the_calls_session_al
     };
     assert!(
         before.admission(RouterSide::Server)(&AdmissionRequest {
-            caller_address: None,
+            client_address: None,
             connection_handle: handle_of(1),
             header: header.clone(),
             session: Some(Arc::clone(&session)),

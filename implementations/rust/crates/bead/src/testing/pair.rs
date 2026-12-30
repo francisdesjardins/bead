@@ -136,7 +136,9 @@ impl Pair {
         memory.start().await.map_err(|error| error.to_string())?;
         client
             .connect(&MemoryTransportClientConnectOptions {
-                address: Some("127.0.0.1".to_owned()),
+                client_address: Some(crate::ClientAddress::Ip(crate::IpClientAddress::new(
+                    std::net::Ipv4Addr::LOCALHOST.into(),
+                ))),
                 port: Some(50_001),
                 ..MemoryTransportClientConnectOptions::new(memory.clone())
             })

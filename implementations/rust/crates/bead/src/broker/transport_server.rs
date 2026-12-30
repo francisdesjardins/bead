@@ -122,6 +122,7 @@ impl BrokerTransportServerOptions {
 // participant reads
 struct HeldConnection {
     peer_id: String,
+    client_address: crate::ClientAddress,
     // the name its OPEN reached, which says the procedures it takes
     name: String,
     opener: u64,
@@ -614,6 +615,10 @@ impl ServerInner {
             held.held.insert(
                 pair,
                 HeldConnection {
+                    client_address: crate::ClientAddress::Broker(crate::BrokerClientAddress::new(
+                        peer_id.as_str(),
+                        self.participant.config().adapter.transport_type(),
+                    )),
                     peer_id,
                     name: name.to_owned(),
                     opener: open.opener,
@@ -1779,7 +1784,7 @@ impl ConnectionOwner for ServerInner {
 
     fn delivered(&self, pair: Pair, message: TransportMessage) {
         let now = self.participant.clock().wall();
-        let (handle, participant) = {
+        let (handle, client_address) = {
             let mut state = locked(&self.state);
             let Some(held) = state.held.get_mut(&pair) else {
                 return;
@@ -1787,7 +1792,7 @@ impl ConnectionOwner for ServerInner {
 
             held.last_activity = Some(now);
 
-            let delivered = (held.handle.clone(), Arc::from(held.peer_id.as_str()));
+            let delivered = (held.handle.clone(), held.client_address.clone());
 
             drop(state);
 
@@ -1797,10 +1802,7 @@ impl ConnectionOwner for ServerInner {
             return;
         };
         let message = TransportMessage {
-            caller_address: Some(crate::CallerAddress::Broker(crate::BrokerCallerAddress {
-                participant,
-                binding: Arc::from(self.participant.config().adapter.transport_type()),
-            })),
+            client_address: Some(client_address),
             ..message
         };
 

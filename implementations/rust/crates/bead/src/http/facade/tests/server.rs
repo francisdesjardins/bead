@@ -1479,8 +1479,8 @@ async fn writes_the_authorization_of_a_relayed_request_to_leg_b_as_it_came_over_
 }
 
 #[tokio::test]
-async fn gives_the_http_caller_address_to_its_admission_and_resolver() {
-    use crate::CallerAddress;
+async fn gives_the_http_client_address_to_its_admission_and_resolver() {
+    use crate::ClientAddress;
     use crate::credentials::admissions::BeforeRequest;
 
     let connected = connect_http(Given::default()).await;
@@ -1492,7 +1492,10 @@ async fn gives_the_http_caller_address_to_its_admission_and_resolver() {
             &echo(),
             RequestResolverDependencies {
                 before_request: Some(BeforeRequest::new(
-                    move |request| request.caller_address() == Some(&CallerAddress::Ip(address)),
+                    move |request| {
+                        request.client_address
+                            == Some(ClientAddress::Ip(crate::IpClientAddress::new(address)))
+                    },
                     None,
                 )),
                 ..text()
@@ -1500,8 +1503,8 @@ async fn gives_the_http_caller_address_to_its_admission_and_resolver() {
         )
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            let value = match request.caller_address() {
-                Some(CallerAddress::Ip(ip)) => ip.to_string(),
+            let value = match &request.client_address {
+                Some(ClientAddress::Ip(client)) => client.address.to_string(),
                 _ => String::new(),
             };
             response.answer(value)

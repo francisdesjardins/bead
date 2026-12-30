@@ -1,5 +1,6 @@
 //! Credential refusals tell their stage and reason, whatever a listener does with the event.
 
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -18,13 +19,20 @@ use crate::envelope::{Credential, Envelope, RequestHeader};
 use crate::failures::failure::Failure;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::server::RouterServerOptions;
-use crate::router::types::{AccessRefusal, AccessRefusalStage, RouterError, TransportMessage};
+use crate::router::types::{
+    AccessRefusal, AccessRefusalStage, ClientAddress, IpClientAddress, RouterError,
+    TransportMessage,
+};
+
 use crate::runtime::clock::SharedClock;
 use crate::server::{Server, ServerOptions};
 use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::testing::scripted::{ScriptedServer, bytes_of};
 use crate::testing::{SteppingClock, instants, vectors};
+
+// the address a transport hands beside every request of these tests
+const CLIENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 40);
 
 fn expected((code, scheme, reason): (u16, CredentialScheme, &str)) -> AccessRefusal {
     AccessRefusal {
@@ -57,7 +65,7 @@ fn message(envelope: &Envelope, carried: Option<String>) -> TransportMessage {
     TransportMessage {
         data: bytes_of(envelope),
         credential: carried,
-        address: Some("192.0.2.40".to_owned()),
+        client_address: Some(ClientAddress::Ip(IpClientAddress::new(CLIENT.into()))),
         port: Some(50_040),
         ..TransportMessage::default()
     }
@@ -150,7 +158,9 @@ async fn tells_the_admission_a_relay_or_a_procedure_refused_with_by_its_name_no_
         served.transport.deliver_message(
             &TransportMessage {
                 data: bytes_of(&request),
-                address: Some("192.0.2.1".to_owned()),
+                client_address: Some(ClientAddress::Ip(IpClientAddress::new(
+                    Ipv4Addr::new(192, 0, 2, 1).into(),
+                ))),
                 port: Some(4_321),
                 ..TransportMessage::default()
             },
@@ -567,6 +577,78 @@ async fn tells_a_jwt_refused_by_the_step_of_section_13_8_that_refused_it_for_eve
         played += 1;
     }
     assert_eq!(played, refused, "every refused verdict");
+}
+
+// spec 14.3, 15.1
+#[tokio::test]
+async fn hands_before_route_the_address_of_leg_a_s_client() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asking = Arc::clone(&asked);
+    let clock = SteppingClock::new(instants::new_year());
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let served = Served::on(
+        (shared, clock),
+        &RouterServerOptions {
+            relay: Some(RelayOptions {
+                before_route: Some(BeforeRequest::new(
+                    move |request| {
+                        locked(&asking).push(request.client_address.clone());
+
+                        false
+                    },
+                    None,
+                )),
+                ..RelayOptions::default()
+            }),
+            ..RouterServerOptions::default()
+        },
+    );
+
+    served.transport.open(&first(), true);
+    served.transport.open(&second(), true);
+    served
+        .router
+        .register_destination(
+            RelayTarget::Connection(second()),
+            &DestinationOptions {
+                destination_id: Some(7),
+                ..DestinationOptions::default()
+            },
+        )
+        .expect("the destination registered");
+
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+
+    served.router.on_access_refused(Arc::new(move |refusal| {
+        locked(&telling).push((refusal.address.clone(), refusal.port));
+    }));
+    served.transport.deliver_message(
+        &message(
+            &Envelope::Request {
+                header: RequestHeader {
+                    destination_id: Some(7),
+                    ..header_of((1, &echo()))
+                },
+                payload: Bytes::new(),
+            },
+            None,
+        ),
+        &first(),
+    );
+    served.settle().await;
+
+    assert_eq!(
+        *locked(&asked),
+        [Some(ClientAddress::Ip(IpClientAddress::new(CLIENT.into())))],
+        "asked of leg A's client"
+    );
+    assert_eq!(
+        *locked(&told),
+        [(Some(CLIENT.to_string()), Some(50_040))],
+        "and refused, told so"
+    );
+    served.router.dispose().await.expect("disposed");
 }
 
 #[derive(Deserialize)]

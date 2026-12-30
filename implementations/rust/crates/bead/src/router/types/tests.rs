@@ -4,6 +4,27 @@
 use super::{INTAKE_DEFAULTS, IntakeLimits, IntakeLimitsOptions, intake_limits_of};
 
 #[test]
+fn tells_a_client_s_address_in_one_text_its_ip_or_its_participant_s_id() {
+    use super::{BrokerClientAddress, ClientAddress, IpClientAddress};
+
+    let of_ip = |text: &str| {
+        ClientAddress::Ip(IpClientAddress::new(text.parse().expect("an IP address"))).text()
+    };
+
+    assert_eq!(of_ip("2001:db8::5"), "2001:db8::5", "an IPv6 address");
+    assert_eq!(
+        of_ip("::ffff:192.0.2.7"),
+        "192.0.2.7",
+        "an IPv4-mapped one in section 15.12's one form"
+    );
+    assert_eq!(
+        ClientAddress::Broker(BrokerClientAddress::new("ada", "BROKER")).text(),
+        "ada",
+        "a participant's id"
+    );
+}
+
+#[test]
 fn gives_several_parts_as_one_and_refuses_a_count_two_of_them_name() {
     use super::Gauges;
     use std::collections::{BTreeMap, BTreeSet};

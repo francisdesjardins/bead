@@ -549,7 +549,9 @@ impl Connections {
                     .ok_or_else(|| format!("no client for {name}"))?;
                 let mut options = MemoryTransportClientConnectOptions::new(memory.server.clone());
 
-                options.address = Some("127.0.0.1".to_owned());
+                options.client_address = Some(bead::ClientAddress::Ip(bead::IpClientAddress::new(
+                    std::net::Ipv4Addr::LOCALHOST.into(),
+                )));
                 options.port = Some(port);
                 client
                     .connect(&options)

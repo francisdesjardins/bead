@@ -22,6 +22,7 @@ BODY_GRACE_PERIOD	BODY_GRACE_PERIOD [constant]	-	BODY_GRACE_PERIOD [constant]	sa
 BoxFuture	-	-	BoxFuture [record]	own: the runtime seam, a future boxed (0044)
 BrokerAdapter	IBrokerAdapter [record]	IBrokerAdapter [record]	BrokerAdapter [record]	same
 BrokerCapabilities	IBrokerCapabilities [record]	BrokerCapabilities [choice]	BrokerCapabilities [choice]	rendered: flags (0007, 0044)
+BrokerClientAddress	-	-	BrokerClientAddress [record]	own: the record a broker variant holds, which a field can join without a break (0044)
 BrokerDelivery	BrokerDelivery [choice]	BrokerDelivery [choice]	BrokerDelivery [choice]	same
 BrokerDeniedError	BrokerDeniedError [record]	BrokerDeniedException [record]	BrokerError::Denied [variant]	rendered: error (0007, 0044)
 BrokerDown	IBrokerDown [record]	BrokerDown [record]	BrokerDown [record]	same
@@ -50,6 +51,9 @@ CancelHeader	ICancelHeader [record]	CancelHeader [record]	CancelHeader [record]	
 ChunkHeader	IChunkHeader [record]	ChunkHeader [record]	ChunkHeader [record]	same
 Client	IClient [record], createClient [function]	Client [record]	Client [record]	same
 ClientActivityListener	-	-	ClientActivityListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+ClientAddress	ClientAddress [choice]	ClientAddress [record]	ClientAddress [choice]	same
+ClientAddress.Broker	-	ClientAddress.Broker [record]	-	own: a choice's form is a record nested in it, where the other sides write a member or a variant (0007)
+ClientAddress.Ip	-	ClientAddress.Ip [record]	-	own: a choice's form is a record nested in it, where the other sides write a member or a variant (0007)
 ClientConnect	-	ClientExtensions.Connect [function]	-	own: a class cannot constrain its own type parameter, so its connect is an extension (0007)
 ClientContract	-	IClient [record], IClient<> [record]	-	own: the interface each C# client implements, over WebSocket, over HTTP and over any transport, which a service client takes, as the TypeScript side's clients are each an IClient (0007)
 ClientEnvelopeListener	-	-	ClientEnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
@@ -69,10 +73,6 @@ CommandRequester	ICommandRequester [record]	CommandRequester [record]	CommandReq
 CONNECT_TIMEOUT	CONNECT_TIMEOUT [constant]	-	CONNECT_TIMEOUT [constant]	same
 CONNECTION_INACTIVITY_TIMEOUT	CONNECTION_INACTIVITY_TIMEOUT [constant]	-	CONNECTION_INACTIVITY_TIMEOUT [constant]	same
 ConnectError	ConnectError [record]	ConnectException [record]	ConnectError [record]	rendered: error (0007, 0044)
-CallerAddress	CallerAddress [choice]	CallerAddress [record]	CallerAddress [choice]	same
-CallerAddress.Ip	-	CallerAddress.Ip [record]	-	own: a record variant of the receiving listener's caller address (0007)
-CallerAddress.Broker	-	CallerAddress.Broker [record]	-	own: a record variant for the participant and binding (0007)
-BrokerCallerAddress	-	-	BrokerCallerAddress [record]	own: a record that holds the broker variant's two fields (0044)
 ConnectionHandle	ConnectionHandle [scalar]	-	ConnectionHandle [scalar]	same
 ConnectionTarget	IConnectionTarget [record]	ConnectionTarget [record]	-	same
 Credential	Credential [choice]	Credential [record]	Credential [choice]	same
@@ -162,6 +162,7 @@ IdentityRefusal	-	-	IdentityRefusal [choice]	own: a Result's error, where the ot
 INTAKE_DEFAULTS	INTAKE_DEFAULTS [constant]	-	INTAKE_DEFAULTS [constant]	same
 IntakeLimits	IIntakeLimits [record]	IntakeLimits [record]	IntakeLimits [record]	same
 IntakeLimitsOptions	IntakeLimitsOptions [record]	-	IntakeLimitsOptions [record]	same
+IpClientAddress	-	-	IpClientAddress [record]	own: the record an IP variant holds, which a field can join without a break (0044)
 isUnique	isUnique [function]	Validators.IsUnique [function]	is_unique [function]	rendered: of (0007, 0044)
 JoinedTransportServer	IJoinedTransportServer [record]	JoinedTransportServer [record]	JoinedTransportServer [record]	same
 JsonForm	IJsonForm [record], createJsonForm [function]	JsonForm [record]	JsonForm [record]	same

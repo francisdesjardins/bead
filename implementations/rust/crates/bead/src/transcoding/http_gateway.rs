@@ -9,7 +9,7 @@ use core::error::Error;
 use core::fmt;
 use core::time::Duration;
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -33,8 +33,8 @@ use crate::http::server_fields::{
 use crate::http::transport_server::{BODY_BYTES_BUDGET, MAXIMUM_BODY_BYTES, given_once};
 use crate::http::wire::{AnswerBody, Answered, Cut, Flow, Malformed, WireOptions, serve};
 use crate::memory::{
-    MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
-    MemoryTransportServer,
+    MEMORY_ADDRESS, MemoryTransportClient, MemoryTransportClientConnectOptions,
+    MemoryTransportClientOptions, MemoryTransportServer,
 };
 use crate::net::listening::{Acceptance, Bound, Listening, accepting, bind, io_error};
 use crate::net::loopbacks::LOCALHOST;
@@ -54,7 +54,7 @@ use crate::screening::hosts_and_origins::{
 };
 use crate::screening::http_policy::HttpPolicy;
 use crate::screening::trusted_proxies::{
-    ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
+    ClientAddressOptions, TrustedProxies, client_ip_of, ip_text_of, trusted_proxies_of,
 };
 use crate::service::identity::Procedure;
 use crate::transcoding::events::{
@@ -897,7 +897,8 @@ fn is_of_challenge(value: &str, challenge: &str) -> bool {
 
 // what an exchange is judged and answered by, as its request's head said
 struct Exchange {
-    address: String,
+    // its client's, none where its host gave no peer
+    client: Option<IpAddr>,
     port: Option<u16>,
     is_http1: bool,
     is_head: bool,
@@ -1114,15 +1115,12 @@ impl Inner {
         ))));
     }
 
-    // the client's address: its peer's, behind the proxies it names and counts, or `local`
-    fn address_of(&self, (fields, peer): (&Fields<'_>, Option<SocketAddr>)) -> String {
-        let Some(peer) = peer else {
-            return "local".to_owned();
-        };
+    // the client's address: its peer's, behind the proxies it names and counts
+    fn client_of(&self, (fields, peer): (&Fields<'_>, SocketAddr)) -> IpAddr {
         let forwarded = fields.lines_of(ReadField::XForwardedFor).join(", ");
 
-        client_address_of(
-            &peer.ip().to_string(),
+        client_ip_of(
+            peer.ip(),
             &ClientAddressOptions {
                 forwarded: (!forwarded.is_empty()).then_some(forwarded.as_str()),
                 trusted_proxies: Some(&self.settings.proxies),
@@ -1415,7 +1413,7 @@ impl Inner {
         }
 
         let exchange = Arc::new(Exchange {
-            address: self.address_of((&fields, peer)),
+            client: peer.map(|peer| self.client_of((&fields, peer))),
             port: peer.map(|peer| peer.port()),
             is_http1: fields.is_http1,
             is_head: parts.method == Method::HEAD,
@@ -1893,7 +1891,10 @@ impl Inner {
         }
 
         let is_stream = route.notification().is_some() && asks_stream(&fields);
-        let admitted = match self.admit((&exchange.address, is_stream)) {
+        let address = exchange
+            .client
+            .map_or_else(|| MEMORY_ADDRESS.to_owned(), ip_text_of);
+        let admitted = match self.admit((&address, is_stream)) {
             Ok(admitted) => Arc::new(admitted),
             Err(words) => {
                 return self.refuse(
@@ -2107,8 +2108,9 @@ impl Inner {
 
         let mut connect = MemoryTransportClientConnectOptions::new(self.settings.transport.clone());
 
-        connect.address = Some(exchange.address.clone());
-        connect.caller_address = exchange.address.parse().ok().map(crate::CallerAddress::Ip);
+        connect.client_address = exchange
+            .client
+            .map(|client| crate::ClientAddress::Ip(crate::IpClientAddress::new(client)));
         connect.port = exchange.port;
         connect.signal = Some(exchange.ended.child_token());
 

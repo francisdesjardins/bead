@@ -2117,14 +2117,11 @@ impl ParticipantState {
             PartTaking::Lost(code, why) => self.lose(pair, (code, why)),
             PartTaking::Held => {}
             PartTaking::Whole(envelope, credential) => {
-                let address = (!is_opener).then(|| connection.peer.id.clone());
-
                 self.hand(
                     pair,
                     TransportMessage {
                         data: envelope,
                         credential,
-                        address,
                         ..TransportMessage::default()
                     },
                 );

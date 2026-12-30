@@ -93,7 +93,8 @@ pub(crate) struct Carried {
 )]
 #[non_exhaustive]
 pub struct AdmissionRequest {
-    pub(crate) caller_address: Option<crate::CallerAddress>,
+    /// The client's address, as its transport observed it; none where it knows none.
+    pub client_address: Option<crate::ClientAddress>,
     /// The connection it came from.
     pub connection_handle: ConnectionHandle,
     /// Its header, a `JWT`'s token left out.
@@ -103,20 +104,13 @@ pub struct AdmissionRequest {
     pub(crate) carried: Option<Carried>,
 }
 
-impl AdmissionRequest {
-    /// The receiving listener's caller address when known. It is transport metadata.
-    #[must_use]
-    pub const fn caller_address(&self) -> Option<&crate::CallerAddress> {
-        self.caller_address.as_ref()
-    }
-}
-
 impl fmt::Debug for AdmissionRequest {
     // ! its public members alone: what its transport carried stays the router's, nor is it said
     // whether anything was
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AdmissionRequest")
+            .field("client_address", &self.client_address)
             .field("connection_handle", &self.connection_handle)
             .field("header", &self.header)
             .field("session", &self.session)
@@ -182,7 +176,7 @@ impl Handler {
                 Box::pin(async move {
                     if !props.is_admitted {
                         let request = AdmissionRequest {
-                            caller_address: props.caller_address.clone(),
+                            client_address: props.client_address.clone(),
                             connection_handle: Arc::clone(&props.connection_handle),
                             header: props.header.clone(),
                             session: props.session.clone(),
@@ -236,7 +230,7 @@ impl From<&Handler> for Handled {
 /// A request as a router dispatched it: what it is known by until nothing holds it.
 #[derive(Debug)]
 pub(crate) struct Dispatch {
-    pub(crate) caller_address: Option<crate::CallerAddress>,
+    pub(crate) client_address: Option<crate::ClientAddress>,
     pub(crate) id: u64,
     pub(crate) connection_handle: ConnectionHandle,
     /// Its header as a procedure is handed it: a `JWT`'s scheme alone.
@@ -248,7 +242,7 @@ pub(crate) struct Dispatch {
     /// What its call presented for the credential's session its side keeps, if any.
     pub(crate) presented: Mutex<Option<PresentedSession>>,
     pub(crate) answered: Mutex<Option<FailureRecord>>,
-    pub(crate) origin: (Option<String>, Option<u16>),
+    pub(crate) port: Option<u16>,
     /// Where its resolver stands, which its call shares.
     pub(crate) run: ResolverRun,
     /// Whether this side answered its call `PROCEDURE_FAILED`, its own failure: what its resolver
@@ -297,7 +291,8 @@ pub trait Answerer: sealed::Answerer + Send + Sync {
 )]
 #[non_exhaustive]
 pub struct RequestResolverProps {
-    pub(crate) caller_address: Option<crate::CallerAddress>,
+    /// The client's address, as its transport observed it; none where it knows none.
+    pub client_address: Option<crate::ClientAddress>,
     /// Whether its router has admitted it; otherwise its handler asks its own admission.
     pub is_admitted: bool,
     /// The connection it came from.
@@ -315,18 +310,11 @@ pub struct RequestResolverProps {
     pub(crate) carried: Option<Carried>,
 }
 
-impl RequestResolverProps {
-    /// The receiving listener's caller address, as its admission read it.
-    #[must_use]
-    pub const fn caller_address(&self) -> Option<&crate::CallerAddress> {
-        self.caller_address.as_ref()
-    }
-}
-
 impl fmt::Debug for RequestResolverProps {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RequestResolverProps")
+            .field("client_address", &self.client_address)
             .field("connection_handle", &self.connection_handle)
             .field("header", &self.header)
             .finish_non_exhaustive()
@@ -1287,8 +1275,8 @@ fn receive_envelope<S: Side>(
                 RequestSource {
                     handle,
                     transport_credential: message.credential,
-                    origin: (message.address, message.port),
-                    caller_address: message.caller_address,
+                    client_address: message.client_address,
+                    port: message.port,
                 },
             ),
         ),
@@ -2168,8 +2156,11 @@ pub(super) fn tell_refused<S: Side>(
         procedure_id: header.procedure_id,
         destination_id: header.destination_id,
         connection_handle: Arc::clone(&dispatch.connection_handle),
-        address: dispatch.origin.0.clone(),
-        port: dispatch.origin.1,
+        address: dispatch
+            .client_address
+            .as_ref()
+            .map(crate::ClientAddress::text),
+        port: dispatch.port,
     });
 }
 
@@ -2252,7 +2243,7 @@ fn dispatch_to<S: Side>(
     let owner = core.owner.clone();
     let session = locked(&dispatch.session).clone();
     let props = RequestResolverProps {
-        caller_address: dispatch.caller_address.clone(),
+        client_address: dispatch.client_address.clone(),
         is_admitted: true,
         connection_handle: Arc::clone(&dispatch.connection_handle),
         header: dispatch.header.clone(),
@@ -2380,7 +2371,7 @@ fn admit_routed<S: Side>(
     let handle = Arc::clone(&dispatch.connection_handle);
     let session = locked(&dispatch.session).clone();
     let request = AdmissionRequest {
-        caller_address: dispatch.caller_address.clone(),
+        client_address: dispatch.client_address.clone(),
         connection_handle: Arc::clone(&handle),
         header: dispatch.header.clone(),
         session,
@@ -2846,8 +2837,8 @@ const FORWARDED_SCHEMES: [u16; 3] = [1, 2, 3];
 struct RequestSource<'a> {
     handle: &'a ConnectionHandle,
     transport_credential: Option<String>,
-    origin: (Option<String>, Option<u16>),
-    caller_address: Option<crate::CallerAddress>,
+    client_address: Option<crate::ClientAddress>,
+    port: Option<u16>,
 }
 
 #[expect(
@@ -2861,8 +2852,8 @@ fn receive_request<S: Side>(
     let RequestSource {
         handle,
         transport_credential,
-        origin,
-        caller_address,
+        client_address,
+        port,
     } = source;
     let core = state.core();
     let side = core.side;
@@ -2928,8 +2919,8 @@ fn receive_request<S: Side>(
     };
     let id = core.draw_id();
     let dispatch = Arc::new(Dispatch {
-        caller_address: (side == RouterSide::Server)
-            .then_some(caller_address)
+        client_address: (side == RouterSide::Server)
+            .then_some(client_address)
             .flatten(),
         id,
         connection_handle: Arc::clone(handle),
@@ -2938,7 +2929,7 @@ fn receive_request<S: Side>(
         session: Mutex::new(None),
         presented: Mutex::new(None),
         answered: Mutex::new(None),
-        origin,
+        port,
         run: ResolverRun::default(),
         is_failed_answered: AtomicBool::new(false),
     });

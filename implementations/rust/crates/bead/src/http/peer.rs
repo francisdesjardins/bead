@@ -187,10 +187,9 @@ impl Started {
         connection: &ConnectionHandle,
     ) -> Result<(), RouterError> {
         let message = TransportMessage {
-            caller_address: None,
+            client_address: None,
             data: Bytes::copy_from_slice(envelope),
             credential: None,
-            address: None,
             port: None,
             is_credential: false,
             may_overtake: false,

@@ -4,6 +4,7 @@
 //! answer written by whatever ends it — a refusal, a 204, the head that says its router has it,
 //! the answer its router sends, or its socket cut.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -17,6 +18,7 @@ use crate::http::server_fields::{
 use crate::http::wire::{AnswerBody, Closed, Flow, Piece, piece_of, response_of};
 use crate::router::types::ConnectionHandle;
 use crate::runtime::clock::Timer;
+use crate::screening::trusted_proxies::ip_text_of;
 use crate::transport::TransportServerRefusal;
 
 #[cfg(test)]
@@ -96,7 +98,7 @@ impl BodyBuffer {
 /// version, and whether it says it has a body.
 #[derive(Debug, Clone)]
 pub(crate) struct Facts {
-    pub(crate) address: Option<String>,
+    pub(crate) client: IpAddr,
     pub(crate) port: u16,
     pub(crate) authority: Option<String>,
     pub(crate) origin: Option<String>,
@@ -110,7 +112,7 @@ impl Facts {
         end.reason.map(|reason| {
             let mut refusal = TransportServerRefusal::new(end.status, reason);
 
-            refusal.address.clone_from(&self.address);
+            refusal.address = Some(ip_text_of(self.client));
             refusal.authority.clone_from(&self.authority);
             refusal.origin.clone_from(&self.origin);
             refusal.port = Some(self.port);

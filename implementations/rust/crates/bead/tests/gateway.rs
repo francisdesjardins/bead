@@ -91,7 +91,7 @@ fn reported_by(fixture: &TranscodingFixture) -> Arc<Mutex<Vec<String>>> {
 #[derive(Debug, Default)]
 struct Drawn {
     peers: Mutex<Vec<(String, u16)>>,
-    callers: Mutex<Vec<Option<bead::CallerAddress>>>,
+    callers: Mutex<Vec<Option<bead::ClientAddress>>>,
     count: AtomicUsize,
     memory: Mutex<Option<bead::MemoryTransportServer>>,
 }
@@ -102,7 +102,7 @@ impl ServerListener for Drawn {
             bead::testing::scripted::envelope_of(&message.data, bead::RouterSide::Server);
 
         if envelope.header().kind() == bead::EnvelopeKind::Request {
-            locked(&self.callers).push(message.caller_address);
+            locked(&self.callers).push(message.client_address);
         }
     }
 
@@ -1724,9 +1724,9 @@ async fn hands_each_exchange_s_client_address_and_socket_port_to_its_transport_a
         );
         assert_eq!(
             *locked(&drawn.callers),
-            [Some(bead::CallerAddress::Ip(
+            [Some(bead::ClientAddress::Ip(bead::IpClientAddress::new(
                 address.parse().expect("an IP address")
-            ))]
+            )))]
         );
         until(|| fixture.memory.clients().is_empty()).await;
 
@@ -5858,7 +5858,11 @@ async fn serves_a_request_pipelined_behind_an_answer_that_keeps_its_connection_i
     );
     assert_eq!(
         *locked(&drawn.callers),
-        addresses.map(|address| Some(bead::CallerAddress::Ip(address.parse().expect("an IP"))))
+        addresses.map(
+            |address| Some(bead::ClientAddress::Ip(bead::IpClientAddress::new(
+                address.parse().expect("an IP")
+            )))
+        )
     );
 
     fixture.dispose().await.expect("disposed");

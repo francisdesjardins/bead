@@ -28,7 +28,7 @@ fn credentials() -> [Option<Credential>; 5] {
 
 fn request(credential: Option<Credential>, session: Option<Arc<CallSession>>) -> AdmissionRequest {
     AdmissionRequest {
-        caller_address: None,
+        client_address: None,
         connection_handle: Arc::from("a"),
         header: RequestHeader {
             credential,
@@ -200,7 +200,7 @@ fn keeps_its_refusal_session_required_whatever_the_call_presented_for_its_router
 }
 
 #[test]
-fn hands_before_request_the_connection_the_header_and_the_calls_session_alone_never_a_bearer_credential_its_call_came_with()
+fn hands_before_request_the_connection_the_clients_address_the_header_and_the_calls_session_alone_never_a_bearer_credential_its_call_came_with()
  {
     let asked: Arc<Mutex<Vec<AdmissionRequest>>> = Arc::default();
     let keep = Arc::clone(&asked);

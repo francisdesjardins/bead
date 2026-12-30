@@ -401,8 +401,8 @@ impl Peer {
                 session: Mutex::new(None),
                 presented: Mutex::new(None),
                 answered: Mutex::new(None),
-                caller_address: None,
-                origin: (None, None),
+                client_address: None,
+                port: None,
                 run: crate::router::parts::ResolverRun::default(),
                 is_failed_answered: std::sync::atomic::AtomicBool::new(false),
             });

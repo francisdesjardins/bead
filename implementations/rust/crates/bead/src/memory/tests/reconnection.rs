@@ -4,7 +4,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
-use super::{Ends, OnConnection, OnMessage, OnReconnect, locked, message_of, never_started, taken};
+use super::{
+    Ends, OnConnection, OnMessage, OnReconnect, known_as, locked, message_of, never_started, taken,
+};
 use crate::failures::errors::TransportError;
 use crate::memory::MemoryTransportClientConnectOptions;
 use crate::router::types::{ConnectionHandle, TransportMessage};
@@ -465,7 +467,7 @@ async fn connect_on_an_open_client_rejects_without_reaching_the_transport() {
     let (client, _) = ends.connected((Some("h"), Some(1))).await;
     let error = client
         .connect(&MemoryTransportClientConnectOptions {
-            address: Some("h".to_owned()),
+            client_address: Some(known_as("h")),
             port: Some(2),
             ..MemoryTransportClientConnectOptions::new(ends.server.clone())
         })
@@ -558,7 +560,7 @@ async fn reuses_the_options_of_the_last_accepted_connect_disposing_an_open_proto
     let (client, _) = ends.connected((Some("h"), Some(7))).await;
     let error = client
         .connect(&MemoryTransportClientConnectOptions {
-            address: Some("h".to_owned()),
+            client_address: Some(known_as("h")),
             port: Some(8),
             ..MemoryTransportClientConnectOptions::new(ends.server.clone())
         })
@@ -602,7 +604,7 @@ async fn a_connect_refused_after_a_close_keeps_the_target_before_it_which_a_reco
     );
     let error = client
         .connect(&MemoryTransportClientConnectOptions {
-            address: Some("h".to_owned()),
+            client_address: Some(known_as("h")),
             port: Some(8),
             timeout: Some(Duration::from_micros(500)),
             ..MemoryTransportClientConnectOptions::new(ends.server.clone())

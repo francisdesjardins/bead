@@ -1351,7 +1351,9 @@ mod intake {
         })
         .expect("a client");
         let connecting = client.connect(&MemoryTransportClientConnectOptions {
-            address: Some(address.to_owned()),
+            client_address: Some(crate::ClientAddress::Broker(
+                crate::BrokerClientAddress::new(address, "BROKER"),
+            )),
             ..MemoryTransportClientConnectOptions::new(memory.clone())
         });
 

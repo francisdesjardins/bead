@@ -13,11 +13,13 @@ use super::{
     MemoryTransportServer, MemoryTransportServerOptions, TRANSPORT_MEMORY,
 };
 use crate::client::ClientOptions;
-use crate::envelope::payloads::RawCodec;
+use crate::envelope::payloads::{RawCodec, TextCodec};
+use crate::envelope::{Credential, Envelope, RequestHeader};
 use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{
-    BoxFuture, ConnectionHandle, RouterError, RouterLimitsOptions, TransportMessage,
+    BoxFuture, BrokerClientAddress, ClientAddress, ConnectionHandle, IpClientAddress, RouterError,
+    RouterLimitsOptions, TransportMessage,
 };
 use crate::runtime::clock::SharedClock;
 use crate::runtime::duration::{DurationRefusal, NEVER};
@@ -43,6 +45,14 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+// the client's address `text` says: an IP address, or a participant's id
+fn known_as(text: &str) -> ClientAddress {
+    text.parse().map_or_else(
+        |_| ClientAddress::Broker(BrokerClientAddress::new(text, "BROKER")),
+        |address| ClientAddress::Ip(IpClientAddress::new(address)),
+    )
+}
+
 type Told = Arc<Mutex<Vec<String>>>;
 
 // what a server's listener hears, each told as a line
@@ -60,7 +70,7 @@ impl ServerListener for AtServer {
             "heard {} on {connection_handle} carrying {:?} from {:?} {:?}",
             hexadecimal::text_of(&message.data),
             message.credential,
-            message.address,
+            message.client_address.as_ref().map(ClientAddress::text),
             message.port
         ));
     }
@@ -189,7 +199,7 @@ impl Ends {
     ) -> (MemoryTransportClient, Told) {
         let (client, told) = self.client();
         let connecting = client.connect(&MemoryTransportClientConnectOptions {
-            address: address.map(str::to_owned),
+            client_address: address.map(known_as),
             port,
             ..MemoryTransportClientConnectOptions::new(self.server.clone())
         });
@@ -280,9 +290,8 @@ async fn hands_each_envelope_on_whole_once_and_in_order_in_a_later_turn_than_its
 
     assert_eq!(
         ends.server_told(),
-        ["01 02 03", "04", "05 06", "0B 0C"].map(|bytes| format!(
-            "heard {bytes} on {FIRST} carrying None from Some(\"local\") None"
-        )),
+        ["01 02 03", "04", "05 06", "0B 0C"]
+            .map(|bytes| format!("heard {bytes} on {FIRST} carrying None from None None")),
         "each once, whole and in order"
     );
     assert_eq!(
@@ -405,9 +414,9 @@ async fn carries_the_credential_a_request_presents_beside_it_and_none_toward_its
     assert_eq!(
         ends.server_told(),
         [
-            format!("heard 01 on {FIRST} carrying Some(\"{CARRIED}\") from Some(\"local\") None"),
-            format!("heard 02 on {FIRST} carrying None from Some(\"local\") None"),
-            format!("heard 03 on {FIRST} carrying None from Some(\"local\") None"),
+            format!("heard 01 on {FIRST} carrying Some(\"{CARRIED}\") from None None"),
+            format!("heard 02 on {FIRST} carrying None from None None"),
+            format!("heard 03 on {FIRST} carrying None from None None"),
         ],
         "carried beside its request"
     );
@@ -439,7 +448,7 @@ async fn hands_its_router_the_address_and_the_port_its_client_gave_as_it_connect
         ends.server_told(),
         [
             "heard 01 on type=MEMORY;ip=203.0.113.7;ordinal=1 carrying None from Some(\"203.0.113.7\") Some(50123)",
-            "heard 02 on type=MEMORY;ip=local;ordinal=2 carrying None from Some(\"local\") None",
+            "heard 02 on type=MEMORY;ip=local;ordinal=2 carrying None from None None",
         ],
         "each with what its client gave"
     );
@@ -467,6 +476,65 @@ async fn hands_its_router_the_address_and_the_port_its_client_gave_as_it_connect
         ],
         "its clients, as they connected"
     );
+
+    // * and its router tells an access it refuses by them (spec 13.12): one with no verifier
+    // refuses the ELSEWHERE it was handed, and tells who asked, and nothing of who gave none
+    let routed = Ends::started().await;
+    let server =
+        crate::server::Server::new(Arc::new(routed.server.clone()), &ServerOptions::default())
+            .expect("a server");
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+
+    server
+        .services()
+        .get_request_resolver(
+            &echo(),
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .expect("echo resolved")
+        .on(Arc::new(|_, response: Response<TextCodec>| {
+            response.answer("ran".to_owned())
+        }))
+        .expect("echo registered");
+    server.router().on_access_refused(Arc::new(move |refusal| {
+        locked(&telling).push((refusal.address.clone(), refusal.port));
+    }));
+
+    let (given, _) = routed.connected((Some("198.51.100.4"), Some(61_000))).await;
+    let (none, _) = routed.connected((None, None)).await;
+    let asked = crate::testing::scripted::bytes_of(&Envelope::Request {
+        header: RequestHeader {
+            call_id: 1,
+            service_id: 2,
+            procedure_id: 1,
+            destination_id: None,
+            opens_subscription: false,
+            paced: false,
+            total: None,
+            credential: Some(Credential::Elsewhere),
+        },
+        payload: Bytes::new(),
+    });
+
+    for client in [&given, &none] {
+        client
+            .send(TransportMessage {
+                data: asked.clone(),
+                ..TransportMessage::default()
+            })
+            .expect("sent");
+    }
+    routed.clock.settle().await;
+
+    assert_eq!(
+        *locked(&told),
+        [
+            (Some("198.51.100.4".to_owned()), Some(61_000)),
+            (None, None)
+        ],
+        "each refusal with what its client gave"
+    );
 }
 
 // spec 15.13
@@ -487,7 +555,7 @@ async fn draws_a_handle_of_type_memory_for_each_connect_and_gives_none_twice() {
     ends.clock.settle().await;
 
     let again = first.connect(&MemoryTransportClientConnectOptions {
-        address: Some("127.0.0.1".to_owned()),
+        client_address: Some(known_as("127.0.0.1")),
         port: Some(50_001),
         ..MemoryTransportClientConnectOptions::new(ends.server.clone())
     });
@@ -530,7 +598,7 @@ async fn draws_a_handle_of_type_memory_for_each_connect_and_gives_none_twice() {
     for address in ["", "a;ordinal=1", "a b"] {
         let refused = named
             .connect(&MemoryTransportClientConnectOptions {
-                address: Some(address.to_owned()),
+                client_address: Some(known_as(address)),
                 ..MemoryTransportClientConnectOptions::new(ends.server.clone())
             })
             .await
@@ -539,7 +607,7 @@ async fn draws_a_handle_of_type_memory_for_each_connect_and_gives_none_twice() {
         assert!(
             refused
                 .to_string()
-                .starts_with("an in-memory connect's address"),
+                .starts_with("an in-memory connect's client address"),
             "refused for its address: {refused}"
         );
     }
@@ -583,7 +651,7 @@ async fn tells_the_other_end_of_a_close_in_a_later_turn_the_closer_s_clean() {
     assert_eq!(
         ends.server_told(),
         [
-            format!("heard 01 on {FIRST} carrying None from Some(\"local\") None"),
+            format!("heard 01 on {FIRST} carrying None from None None"),
             format!("closed {FIRST} true"),
         ],
         "after what it sent, clean as the closer's"
@@ -1265,9 +1333,7 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
     ends.clock.settle().await;
     assert_eq!(
         ends.server_told(),
-        [format!(
-            "heard 02 on {FIRST} carrying None from Some(\"local\") None"
-        )],
+        [format!("heard 02 on {FIRST} carrying None from None None")],
         "the bytes alone heard"
     );
 
@@ -1438,7 +1504,7 @@ async fn refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
         ),
         (
             2,
-            "an in-memory connect's address is visible ASCII but ';', at least one character",
+            "an in-memory connect's client address is visible ASCII but ';', at least one character",
         ),
         (3, "the transport client is already open"),
     ] {
@@ -1450,7 +1516,7 @@ async fn refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
 
         let refused = client.connect(&MemoryTransportClientConnectOptions {
             timeout: (broken <= 1).then_some(Duration::ZERO),
-            address: (broken <= 2).then(|| ";".to_owned()),
+            client_address: (broken <= 2).then(|| known_as(";")),
             signal: Some(cancelled.clone()),
             ..MemoryTransportClientConnectOptions::new(ends.server.clone())
         });
@@ -1479,7 +1545,7 @@ async fn refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
     assert_eq!(
         client
             .connect(&MemoryTransportClientConnectOptions {
-                address: Some("other".to_owned()),
+                client_address: Some(known_as("other")),
                 signal: Some(cancelled),
                 ..MemoryTransportClientConnectOptions::new(ends.server.clone())
             })
@@ -1814,7 +1880,7 @@ async fn reconnects_with_its_last_connect_s_options_replacing_its_connection_wit
     client.listen(Arc::new(Breaking));
 
     let connecting = client.connect(&MemoryTransportClientConnectOptions {
-        address: Some("10.0.0.1".to_owned()),
+        client_address: Some(known_as("10.0.0.1")),
         port: Some(4_000),
         ..MemoryTransportClientConnectOptions::new(ends.server.clone())
     });
@@ -2123,7 +2189,7 @@ async fn drops_what_an_end_it_no_longer_holds_receives_and_refuses_to_send_what_
         ends.server_told(),
         [
             format!("connection {FIRST}"),
-            format!("heard 01 on {FIRST} carrying None from Some(\"local\") None"),
+            format!("heard 01 on {FIRST} carrying None from None None"),
         ],
         "heard while held"
     );
@@ -2199,9 +2265,9 @@ async fn draws_no_connection_for_a_connect_cancelled_as_it_held_it_and_reports_w
         [
             format!("connection {FIRST}"),
             format!("{BROKE} {on}"),
-            format!("heard 01 on {FIRST} carrying None from Some(\"local\") None"),
+            format!("heard 01 on {FIRST} carrying None from None None"),
             format!("{BROKE} {on}"),
-            format!("heard 02 on {FIRST} carrying None from Some(\"local\") None"),
+            format!("heard 02 on {FIRST} carrying None from None None"),
             format!("{BROKE} {on}"),
         ],
         "each panic reported with its connection"
@@ -2326,7 +2392,7 @@ async fn calls_each_listener_though_one_throws_reporting_the_throw_with_its_conn
             format!("{BROKE} {first}"),
             format!("connection {FIRST}"),
             format!("{BROKE} {first}"),
-            format!("heard 01 on {FIRST} carrying None from Some(\"local\") None"),
+            format!("heard 01 on {FIRST} carrying None from None None"),
             BROKE.to_owned(),
             "reconnect".to_owned(),
             format!("{BROKE} {first}"),
@@ -2351,8 +2417,7 @@ async fn a_paused_in_memory_transport_holds_what_it_is_sent_in_order_and_hands_i
     let ends = Ends::started().await;
     let (client, at_client) = ends.connected((None, None)).await;
     let handle: ConnectionHandle = Arc::from(FIRST);
-    let heard =
-        |bytes: &str| format!("heard {bytes} on {FIRST} carrying None from Some(\"local\") None");
+    let heard = |bytes: &str| format!("heard {bytes} on {FIRST} carrying None from None None");
 
     ends.server_told();
 

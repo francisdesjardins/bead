@@ -282,11 +282,6 @@ impl ConnectionOwner for ClientInner {
     }
 
     fn delivered(&self, pair: Pair, message: TransportMessage) {
-        let message = TransportMessage {
-            address: None,
-            port: None,
-            ..message
-        };
         let is_told = {
             let mut state = locked(&self.state);
             let is_held = state.held.is_some_and(|held| held.pair == pair);

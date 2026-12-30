@@ -8830,3 +8830,88 @@ async fn counts_a_peer_s_departure_once_its_broker_holds_that_subscription_never
 
     participant.stop().await;
 }
+
+#[tokio::test]
+async fn gives_the_broker_client_address_to_its_admission_and_resolver_its_request_whole_or_split()
+{
+    use crate::credentials::admissions::BeforeRequest;
+    use crate::router::types::{BrokerClientAddress, ClientAddress};
+
+    let broker = broker();
+    let options = BrokerParticipantOptions::default();
+    let serving = BrokerParticipant::new(Arc::new(adapter_of(&broker, "server")), &options)
+        .expect("the serving participant");
+    let ada = BrokerParticipant::new(Arc::new(adapter_of(&broker, "ada")), &options)
+        .expect("the participant");
+    let transport = serving
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("the transport");
+    let server =
+        Server::new(Arc::new(transport.clone()), &ServerOptions::default()).expect("the server");
+    let procedure = crate::testing::pair::echo();
+    let caller = Some(ClientAddress::Broker(BrokerClientAddress::new(
+        "ada", "BROKER",
+    )));
+    let admitted: Arc<Mutex<Vec<Option<ClientAddress>>>> = Arc::default();
+    let resolved: Arc<Mutex<Vec<Option<ClientAddress>>>> = Arc::default();
+    let (admitting, resolving) = (Arc::clone(&admitted), Arc::clone(&resolved));
+
+    server
+        .services()
+        .get_request_resolver(
+            &procedure,
+            RequestResolverDependencies {
+                before_request: Some(BeforeRequest::new(
+                    move |request| {
+                        locked(&admitting).push(request.client_address.clone());
+                        true
+                    },
+                    None,
+                )),
+                ..RequestResolverDependencies::new(TextCodec, TextCodec)
+            },
+        )
+        .expect("the resolver")
+        .on(Arc::new(move |request, response| {
+            locked(&resolving).push(request.client_address.clone());
+            response.answer(request.payload)
+        }))
+        .expect("the procedure");
+    transport.start().await.expect("started");
+
+    let client = Client::new(
+        Arc::new(
+            ada.client(&BrokerTransportClientOptions::default())
+                .expect("the client transport"),
+        ),
+        &ClientOptions::default(),
+    )
+    .expect("the client");
+    client
+        .connect(&BrokerTransportClientConnectOptions::new("interop"))
+        .await
+        .expect("connected");
+
+    for length in [1, 300_000] {
+        let asked = core::iter::repeat_n('x', length).collect::<String>();
+        let answered = client
+            .router()
+            .request(
+                Bytes::from(asked.clone()),
+                RouterRequest::new(
+                    procedure.clone(),
+                    &ResolvedRequestOptions::new(Duration::from_secs(5)),
+                ),
+            )
+            .expect("sent")
+            .await
+            .expect("answered");
+
+        assert_eq!(answered.payload, asked);
+    }
+
+    assert_eq!(*locked(&admitted), [caller.clone(), caller.clone()]);
+    assert_eq!(*locked(&resolved), [caller.clone(), caller]);
+    client.dispose().await.expect("disposed");
+    server.dispose().await.expect("stopped");
+}

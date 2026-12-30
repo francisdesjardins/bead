@@ -3,6 +3,7 @@
 
 use core::fmt;
 use core::future::Future;
+use core::net::IpAddr;
 use core::pin::Pin;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +23,7 @@ use crate::notifications::NotificationKey;
 use crate::router::client::NotificationLike;
 use crate::runtime::duration::{LONGEST_TIMER, hold_finite};
 use crate::runtime::lock::locked;
+use crate::screening::trusted_proxies::ip_text_of;
 use crate::service::identity::Procedure;
 
 #[cfg(test)]
@@ -774,31 +776,73 @@ pub enum RouterAnswer {
     Failure(FailureRecord),
 }
 
-/// An address observed by the receiving listener. It can be sensitive and shared with other callers.
+/// A client's address, as a server's transport observed it.
+///
+/// None, nothing is known of the client: what screens by address refuses it. A later version may add
+/// a form. Either can be personal data, in a log above all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum CallerAddress {
-    /// An IP address selected by the listener's proxy policy (spec 15.12).
-    Ip(std::net::IpAddr),
-    /// A participant as named by the deployment's broker binding.
-    Broker(BrokerCallerAddress),
+pub enum ClientAddress {
+    /// An IP address: the client's address of spec 15.12, which every client behind it shares.
+    Ip(IpClientAddress),
+    /// The participant that opened the connection, its id its own only where its broker keeps each
+    /// inbox to its participant (spec 15.31, 15.38).
+    Broker(BrokerClientAddress),
 }
 
-/// A broker participant and the binding that supplies its name.
+impl ClientAddress {
+    // it in one text, which an access refused tells and an in-memory connection's handle says
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::Ip(client) => ip_text_of(client.address),
+            Self::Broker(client) => client.participant_id.to_string(),
+        }
+    }
+}
+
+/// A client's IP address.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrokerCallerAddress {
-    /// The participant name under that broker's access controls.
-    pub participant: Arc<str>,
-    /// The broker adapter's transport type.
-    pub binding: Arc<str>,
+#[non_exhaustive]
+pub struct IpClientAddress {
+    /// The IP address, behind the proxies its server trusts.
+    pub address: IpAddr,
+}
+
+impl IpClientAddress {
+    /// The client's address, `address`.
+    #[must_use]
+    pub const fn new(address: IpAddr) -> Self {
+        Self { address }
+    }
+}
+
+/// A broker's participant, and its adapter's type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BrokerClientAddress {
+    /// The participant's id.
+    pub participant_id: Arc<str>,
+    /// Its adapter's type, as the connection's handle says it.
+    pub transport_type: Arc<str>,
+}
+
+impl BrokerClientAddress {
+    /// The participant `participant_id`, over an adapter of `transport_type`.
+    #[must_use]
+    pub fn new<P: Into<Arc<str>>, T: Into<Arc<str>>>(participant_id: P, transport_type: T) -> Self {
+        Self {
+            participant_id: participant_id.into(),
+            transport_type: transport_type.into(),
+        }
+    }
 }
 
 /// What a transport hands its router of one message: an envelope's bytes, and what came beside it.
 #[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TransportMessage {
-    /// The receiving listener's caller address, when known.
-    pub caller_address: Option<CallerAddress>,
+    /// The client's address, as its transport observed it; none where it knows none.
+    pub client_address: Option<ClientAddress>,
     /// The envelope's bytes, its transport's from the call of a send on.
     pub data: Bytes,
     /// The credential its transport carried beside it, which an `ELSEWHERE` stands for.
@@ -806,8 +850,6 @@ pub struct TransportMessage {
     /// Whether its envelope holds a credential in its payload, as an authentication's request does
     /// (spec 15.22): given to a send, never on one received.
     pub is_credential: bool,
-    /// The client's address, as its transport read it.
-    pub address: Option<String>,
     /// The client's port, as its transport read it.
     pub port: Option<u16>,
     /// Whether it came by a way that keeps no order with its call's answer.
@@ -817,10 +859,6 @@ pub struct TransportMessage {
     pub is_text: bool,
 }
 
-#[expect(
-    clippy::missing_fields_in_debug,
-    reason = "the caller address stays out of transport diagnostics"
-)]
 impl fmt::Debug for TransportMessage {
     // ! whether its transport carried a credential, never the credential; its envelope's bytes
     // counted, never written, a header's credential among them
@@ -828,7 +866,7 @@ impl fmt::Debug for TransportMessage {
         formatter
             .debug_struct("TransportMessage")
             .field("data", &format_args!("{}", byte_count_of(self.data.len())))
-            .field("address", &self.address)
+            .field("client_address", &self.client_address)
             .field("port", &self.port)
             .field("may_overtake", &self.may_overtake)
             .field("is_text", &self.is_text)
@@ -895,7 +933,7 @@ pub struct AccessRefusal {
     pub destination_id: Option<u32>,
     /// Its connection.
     pub connection_handle: ConnectionHandle,
-    /// The client's address of the request.
+    /// The client's address of the request in one text: its IP, or its participant's id.
     pub address: Option<String>,
     /// The client's port of the request.
     pub port: Option<u16>,

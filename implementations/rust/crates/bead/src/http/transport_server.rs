@@ -10,7 +10,7 @@ use core::task::Poll;
 use core::time::Duration;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
@@ -49,7 +49,7 @@ use crate::screening::hosts_and_origins::{
 };
 use crate::screening::http_policy::HttpPolicy;
 use crate::screening::trusted_proxies::{
-    ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
+    ClientAddressOptions, TrustedProxies, client_ip_of, ip_text_of, trusted_proxies_of,
 };
 use crate::service::identity::procedures_taken_of;
 use crate::transport::life::Life;
@@ -853,11 +853,11 @@ impl ServerInner {
 
     // the client's address: the socket's, in the one form, or, behind the proxies it names and
     // counts, the `X-Forwarded-For` entry the walk reaches (spec 15.12)
-    fn address_of(&self, (request, peer): (&Fields<'_>, SocketAddr)) -> String {
+    fn client_of(&self, (request, peer): (&Fields<'_>, SocketAddr)) -> IpAddr {
         let forwarded = request.lines_of(ReadField::XForwardedFor).join(", ");
 
-        client_address_of(
-            &peer.ip().to_string(),
+        client_ip_of(
+            peer.ip(),
             &ClientAddressOptions {
                 forwarded: (!forwarded.is_empty()).then_some(forwarded.as_str()),
                 trusted_proxies: Some(&self.settings.proxies),
@@ -916,7 +916,7 @@ impl ServerInner {
         };
         let authority = authority.authority.map(str::to_owned);
         let facts = Facts {
-            address: Some(self.address_of((&fields, peer))),
+            client: self.client_of((&fields, peer)),
             port: port_of(peer),
             authority: authority.clone(),
             origin: origin_of(&fields.lines_of(ReadField::Origin)),
@@ -1351,7 +1351,7 @@ impl ServerInner {
     // a connect: a connection drawn, its token said back in a 201
     fn connect(&self, (fields, facts): (&Fields<'_>, &Facts), answering: Answering) -> Answered {
         let Answering { listed, flow } = answering;
-        let address = facts.address.clone().unwrap_or_default();
+        let address = ip_text_of(facts.client);
         let is_listening = fields.listening();
 
         // a connect carries no body, and says whether it listens in the one way
@@ -2093,13 +2093,9 @@ impl ServerInner {
             let message = TransportMessage {
                 data: envelope,
                 credential: exchange.credential.clone().filter(|_| is_request),
-                address: exchange.facts.address.clone(),
-                caller_address: exchange
-                    .facts
-                    .address
-                    .as_deref()
-                    .and_then(|address| address.parse().ok())
-                    .map(crate::CallerAddress::Ip),
+                client_address: Some(crate::ClientAddress::Ip(crate::IpClientAddress::new(
+                    exchange.facts.client,
+                ))),
                 port: Some(exchange.facts.port),
                 is_credential: false,
                 may_overtake: false,
