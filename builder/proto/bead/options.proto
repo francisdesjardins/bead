@@ -25,6 +25,11 @@ extend google.protobuf.MethodOptions {
   Procedure procedure = 58500;
 }
 
+extend google.protobuf.EnumValueOptions {
+  // The HTTP response status of this application failure on a route that allows it.
+  uint32 http_failure_status = 58500;
+}
+
 // What a file's services admit when they say nothing, and the service ids and names its package
 // retired.
 message File {

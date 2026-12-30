@@ -78,3 +78,56 @@ service OfficeService {
   expect(alone.blueprint?.requires).toEqual([]);
   expect(alone.blueprint?.services[0]?.procedures[0]?.admission).toEqual({ hook: 'staff' });
 });
+
+test('reads an HTTP failure status from an imported catalogue and names the fix for an unsupported status', () => {
+  const source = 'x/v1/x.proto';
+  const failures = 'x/v1/failures.proto';
+  const project = (status: number) => {
+    const root = `http-status-${String(status)}`;
+    writeRoot(failures, {
+      root,
+      text: `syntax = "proto3";
+package x.v1;
+import "bead/options.proto";
+enum LookupFailure {
+  LOOKUP_FAILURE_UNSPECIFIED = 0;
+  LOOKUP_FAILURE_MISSING = 1 [(bead.http_failure_status) = ${String(status)}];
+  LOOKUP_FAILURE_OTHER = 2;
+}
+`,
+    });
+    return writeRoot(source, {
+      root,
+      text: `syntax = "proto3";
+package x.v1;
+import "bead/options.proto";
+import "x/v1/failures.proto";
+option (bead.file) = {admission: {none: {}}};
+// A lookup service.
+service LookupService {
+  option (bead.service) = {id: 1 revision: 1 failures: "x.v1.LookupFailure"};
+  rpc Lookup(bead.Json) returns (bead.Json) {
+    option (bead.procedure) = {id: 1 failures: ["LOOKUP_FAILURE_MISSING", "LOOKUP_FAILURE_OTHER"]};
+  }
+}
+`,
+    });
+  };
+  const valid = checkRoots([project(404)], { files: [source] });
+  const invalid = checkRoots([project(401)], { files: [source] });
+
+  expect(valid.diagnostics).toEqual([]);
+  expect(valid.blueprint?.services[0]?.failures).toMatchObject([
+    { code: 1, httpStatus: 404 },
+    { code: 2 },
+  ]);
+  expect(valid.blueprint?.services[0]?.failures[1]).not.toHaveProperty('httpStatus');
+  expect(invalid.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        rule: 'HTTP_FAILURE_STATUS',
+        message: expect.stringContaining('choose 400, 403, 404, 409, 422, 429 or 503'),
+      }),
+    ])
+  );
+});

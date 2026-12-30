@@ -59,10 +59,12 @@ namespace Bead.Protobuf {
             "LnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGITJAyABKAsyDS5iZWFkLlNlcnZp",
             "Y2VSB3NlcnZpY2U6TwoJcHJvY2VkdXJlEh4uZ29vZ2xlLnByb3RvYnVmLk1l",
             "dGhvZE9wdGlvbnMYhMkDIAEoCzIPLmJlYWQuUHJvY2VkdXJlUglwcm9jZWR1",
-            "cmVCEKoCDUJlYWQuUHJvdG9idWZiBnByb3RvMw=="));
+            "cmU6UwoTaHR0cF9mYWlsdXJlX3N0YXR1cxIhLmdvb2dsZS5wcm90b2J1Zi5F",
+            "bnVtVmFsdWVPcHRpb25zGITJAyABKA1SEWh0dHBGYWlsdXJlU3RhdHVzQhCq",
+            "Ag1CZWFkLlByb3RvYnVmYgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Google.Protobuf.Reflection.DescriptorReflection.Descriptor, },
-          new pbr::GeneratedClrTypeInfo(null, new pb::Extension[] { OptionsExtensions.File, OptionsExtensions.Service, OptionsExtensions.Procedure }, new pbr::GeneratedClrTypeInfo[] {
+          new pbr::GeneratedClrTypeInfo(null, new pb::Extension[] { OptionsExtensions.File, OptionsExtensions.Service, OptionsExtensions.Procedure, OptionsExtensions.HttpFailureStatus }, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.File), global::Bead.Protobuf.File.Parser, new[]{ "Admission", "ReservedServices", "ReservedServiceNames" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Service), global::Bead.Protobuf.Service.Parser, new[]{ "Id", "Revision", "Admission", "Failures", "DeprecationMessage", "ReservedIds", "ReservedNames" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Procedure), global::Bead.Protobuf.Procedure.Parser, new[]{ "Id", "Notifies", "Command", "Admission", "MaximumPayloadBytes", "DeprecationMessage", "Failures" }, new[]{ "ProcedureKind" }, null, null, null),
@@ -88,6 +90,11 @@ namespace Bead.Protobuf {
       new pb::Extension<global::Google.Protobuf.Reflection.ServiceOptions, global::Bead.Protobuf.Service>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Service.Parser));
     public static readonly pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Procedure> Procedure =
       new pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Procedure>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Procedure.Parser));
+    /// <summary>
+    /// The HTTP response status of this application failure on a route that allows it.
+    /// </summary>
+    public static readonly pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, uint> HttpFailureStatus =
+      new pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, uint>(58500, pb::FieldCodec.ForUInt32(468000, 0));
   }
 
   #region Messages

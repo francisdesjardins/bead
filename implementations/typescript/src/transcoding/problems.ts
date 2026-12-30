@@ -60,6 +60,8 @@ export interface IProblemRoute {
 export interface IProblemOptions {
   /** The service's catalogue, each failure's code by its name. */
   readonly catalogue?: Readonly<Record<string, number>> | undefined;
+  /** HTTP statuses selected for the route's application failure codes. */
+  readonly failureStatuses?: Readonly<Record<number, number>> | undefined;
   /** The gateway's challenge, `Bearer` by default. */
   readonly challenge?: string | undefined;
   /** The base of an application failure's type; none, `about:blank`. */
@@ -96,6 +98,7 @@ export const STATUS_PHRASES: Readonly<Record<number, string>> = Object.freeze({
   404: 'Not Found',
   405: 'Method Not Allowed',
   408: 'Request Timeout',
+  409: 'Conflict',
   413: 'Content Too Large',
   415: 'Unsupported Media Type',
   422: 'Unprocessable Content',
@@ -386,18 +389,20 @@ export const problemOfFailure = (
       return value === code;
     })?.[0];
     const identity = name ?? String(code);
+    const selected = options.failureStatuses?.[code];
+    const status = selected ?? 400;
 
     return {
       body: textOf({
         code,
         ...(detail === '' ? {} : { detail }),
         scope,
-        status: 400,
-        title: problemTypes === undefined ? STATUS_PHRASES[400] : identity,
+        status,
+        title: problemTypes === undefined ? (STATUS_PHRASES[status] ?? String(status)) : identity,
         type: problemTypes === undefined ? ABOUT_BLANK : `${problemTypes}${identity}`,
       }),
-      fields: {},
-      status: 400,
+      fields: selected === undefined ? {} : { 'cache-control': 'no-store' },
+      status,
     };
   }
 

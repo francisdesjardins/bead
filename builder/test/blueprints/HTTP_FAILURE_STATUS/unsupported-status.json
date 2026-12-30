@@ -1,0 +1,15 @@
+{
+  "patch": [
+    {
+      "op": "add",
+      "path": "/services/0/failures/0/httpStatus",
+      "value": 401
+    }
+  ],
+  "findings": [
+    {
+      "rule": "HTTP_FAILURE_STATUS",
+      "pointer": "/services/0/failures/0/httpStatus"
+    }
+  ]
+}

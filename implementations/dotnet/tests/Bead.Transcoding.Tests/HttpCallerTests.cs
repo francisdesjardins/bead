@@ -163,6 +163,7 @@ public sealed partial class HttpCallerTests
     {
         var answers = new[]
         {
+            (403, "{\"code\":1,\"scope\":\"application\",\"detail\":\"by choice\"}", "", "", 1, FailureScope.Application, FailureOrigin.Peer, "by choice"),
             (422, "{\"code\":1e0,\"scope\":\"application\",\"detail\":\"by choice\"}", "", "", 1, FailureScope.Application, FailureOrigin.Peer, "by choice"),
             (503, "{\"type\":\"about:blank\",\"detail\":\"by the gate\"}", "busy", "7", 35, FailureScope.Protocol, FailureOrigin.Peer, "the HTTP call answers 503; Retry-After: 7; by the gate"),
             (401, "", "", "3", 32, FailureScope.Protocol, FailureOrigin.Peer, "the HTTP call answers 401; Retry-After: 3"),

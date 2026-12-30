@@ -99,6 +99,7 @@ export interface IProcedureEntry {
 export interface IFailureEntry {
   readonly code: number;
   readonly failureName: string;
+  readonly httpStatus?: number;
   readonly description?: string;
   readonly deprecation?: IDeprecation;
 }
@@ -325,6 +326,11 @@ const RULE_OF_PLACE: readonly (readonly [RegExp, RuleName, string])[] = [
     /^\/services\/\d+\/procedures\/\d+\/procedureId$/u,
     'PROCEDURE_ID_RANGE',
     "a procedure's id is a whole number from 1 to 65535 (spec 16.2)",
+  ],
+  [
+    /^\/services\/\d+\/failures\/\d+\/httpStatus$/u,
+    'HTTP_FAILURE_STATUS',
+    'choose 400, 403, 404, 409, 422, 429 or 503 for the failure HTTP status',
   ],
   [
     /^\/services\/\d+\/failures\/\d+\/code$/u,

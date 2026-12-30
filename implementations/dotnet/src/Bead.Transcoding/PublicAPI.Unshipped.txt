@@ -1,1 +1,3 @@
 #nullable enable
+Bead.Transcoding.HttpRoute.FailureStatuses.get -> System.Collections.Generic.IReadOnlyDictionary<ushort, int>?
+Bead.Transcoding.HttpRoute.FailureStatuses.init -> void

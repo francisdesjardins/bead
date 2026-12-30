@@ -7,6 +7,7 @@
 // dependencies
 
 import {
+  type DescEnumValue,
   type DescFile,
   type DescMethod,
   type DescService,
@@ -19,6 +20,7 @@ import {
   type Admission_AllOf_Rule,
   type File,
   file as fileOption,
+  http_failure_status as httpFailureStatusOption,
   type Procedure,
   procedure as procedureOption,
   type Service,
@@ -86,6 +88,13 @@ export const serviceOptionsOf = (desc: DescService): Service | undefined => {
 /** `(bead.procedure)`, when the rpc states it. */
 export const procedureOptionsOf = (desc: DescMethod): Procedure | undefined => {
   return hasOption(desc, procedureOption) ? getOption(desc, procedureOption) : undefined;
+};
+
+/** `(bead.http_failure_status)`, when the enum value states it. */
+export const httpFailureStatusOf = (desc: DescEnumValue): number | undefined => {
+  return hasOption(desc, httpFailureStatusOption)
+    ? getOption(desc, httpFailureStatusOption)
+    : undefined;
 };
 
 // one rule of an `all_of`, by its `oneof`'s case; none where it states nothing

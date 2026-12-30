@@ -117,6 +117,7 @@ GATEWAY_TIMEOUT	-	-	GATEWAY_TIMEOUT [constant]	own: a gateway's call timeout, 5 
 GATEWAY_WINDOW	-	-	GATEWAY_WINDOW [constant]	own: a gateway's stream window, 16, which the TypeScript side exports as its module's WINDOW; the root's names it apart (0052)
 GatewayErrorListener	-	-	GatewayErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 Gauges	IGauges [record]	Gauges [record]	Gauges [record]	same
+GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS	GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS [constant]	-	-	own: a TypeScript guard against silently dropping the route option (0047)
 GENERATED_CODE_SUPPORTS_VERSION_5	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	GeneratedCode.SupportsVersion5 [constant]	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_8	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	GeneratedCode.SupportsVersion8 [constant]	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_11	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	GeneratedCode.SupportsVersion11 [constant]	-	rendered: constant (0007)

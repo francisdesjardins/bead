@@ -2812,6 +2812,7 @@ crate::transcoding::problems
     derives Clone, Copy, Debug #[cfg(feature = "transcoding")]
   struct ProblemOptions<'a> #[non_exhaustive] #[cfg(feature = "transcoding")]
     pub catalogue: Option<&'a [ListedFailure]> #[cfg(feature = "transcoding")]
+    pub failure_statuses: Option<&'a BTreeMap<u16, u16>> #[cfg(feature = "transcoding")]
     pub challenge: Option<&'a str> #[cfg(feature = "transcoding")]
     pub problem_types: Option<&'a str> #[cfg(feature = "transcoding")]
     pub route: Option<ProblemRoute<'a>> #[cfg(feature = "transcoding")]
@@ -2872,6 +2873,8 @@ crate::transcoding::routes
     pub routes: Vec<HttpRouteTemplate> #[cfg(feature = "transcoding")]
     derives Clone, Debug #[cfg(feature = "transcoding")]
   struct HttpRoute #[cfg(feature = "transcoding")]
+    fn with_failure_statuses(mut self, statuses: BTreeMap<u16, u16>) -> Result<Self, ProgrammerError>
+    fn failure_statuses(&self) -> &BTreeMap<u16, u16>
     fn procedure(&self) -> &ServiceProcedure
     fn request(&self) -> &HttpPayload
     fn result(&self) -> &HttpPayload

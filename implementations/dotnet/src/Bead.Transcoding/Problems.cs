@@ -62,6 +62,8 @@ internal sealed record ProblemContext
     /// <summary>Its service's catalogue, each application failure's name by its code.</summary>
     public IReadOnlyDictionary<string, int>? Failures { get; init; }
 
+    public IReadOnlyDictionary<ushort, int>? FailureStatuses { get; init; }
+
     /// <summary>Its request's message, which a <c>PAYLOAD_INVALID</c>'s pointers are named by.</summary>
     public MessageDescriptor? Request { get; init; }
 
@@ -110,6 +112,7 @@ internal static partial class HttpProblems
         [404] = "Not Found",
         [405] = "Method Not Allowed",
         [408] = "Request Timeout",
+        [409] = "Conflict",
         [413] = "Content Too Large",
         [415] = "Unsupported Media Type",
         [422] = "Unprocessable Content",
@@ -210,9 +213,12 @@ internal static partial class HttpProblems
                 return entry.Value == failure.Code;
             }).Key ?? failure.Code.ToString(CultureInfo.InvariantCulture);
 
+            var mapped = context.FailureStatuses?.GetValueOrDefault(failure.Code) ?? 0;
+            var applicationStatus = mapped is 400 or 403 or 404 or 409 or 422 or 429 or 503 ? mapped : 400;
+
             members["type"] = context.ProblemTypes is { } types ? types + name : "about:blank";
-            members["title"] = context.ProblemTypes is null ? PhraseOf(400) : name;
-            members["status"] = 400;
+            members["title"] = context.ProblemTypes is null ? PhraseOf(applicationStatus) : name;
+            members["status"] = applicationStatus;
             members["code"] = (int)failure.Code;
             members["scope"] = "application";
 
@@ -221,7 +227,12 @@ internal static partial class HttpProblems
                 members["detail"] = detail;
             }
 
-            return new HttpProblem { Status = 400, Fields = fields, Body = Canonical(members) };
+            if (mapped == applicationStatus)
+            {
+                fields["cache-control"] = "no-store";
+            }
+
+            return new HttpProblem { Status = applicationStatus, Fields = fields, Body = Canonical(members) };
         }
 
         var status = StatusOf(failure.Code, context);

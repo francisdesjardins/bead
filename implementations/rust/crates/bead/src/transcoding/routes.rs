@@ -3,6 +3,7 @@
 //! ones first, then its rules.
 
 use core::fmt;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::failures::errors::ProgrammerError;
@@ -110,9 +111,40 @@ pub struct HttpRouteInit {
 #[derive(Debug, Clone)]
 pub struct HttpRoute {
     init: Arc<HttpRouteInit>,
+    failure_statuses: Arc<BTreeMap<u16, u16>>,
 }
 
 impl HttpRoute {
+    /// Sets the HTTP statuses selected for this route's application failures.
+    ///
+    /// # Errors
+    ///
+    /// A status must name a failure in the catalogue and be one of 400, 403, 404, 409, 422, 429 or 503.
+    pub fn with_failure_statuses(
+        mut self,
+        statuses: BTreeMap<u16, u16>,
+    ) -> Result<Self, ProgrammerError> {
+        if statuses.iter().any(|(&code, &status)| {
+            !matches!(status, 400 | 403 | 404 | 409 | 422 | 429 | 503)
+                || !self.failures().iter().any(|failure| failure.code() == code)
+        }) {
+            return Err(ProgrammerError::new(format!(
+                "{}'s failure status requires a catalogue code and 400, 403, 404, 409, 422, 429 or 503",
+                self.procedure().procedure().procedure_name
+            )));
+        }
+
+        self.failure_statuses = Arc::new(statuses);
+
+        Ok(self)
+    }
+
+    /// HTTP statuses chosen for the route's application failure codes.
+    #[must_use]
+    pub fn failure_statuses(&self) -> &BTreeMap<u16, u16> {
+        &self.failure_statuses
+    }
+
     /// Its procedure.
     #[must_use]
     pub fn procedure(&self) -> &ServiceProcedure {
@@ -184,5 +216,6 @@ pub fn route_of(init: HttpRouteInit) -> Result<HttpRoute, ProgrammerError> {
 
     Ok(HttpRoute {
         init: Arc::new(init),
+        failure_statuses: Arc::default(),
     })
 }

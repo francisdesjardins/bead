@@ -7375,3 +7375,42 @@ test('sends 100 as an application route first reads its body and none after a fi
     session.close();
   }
 });
+
+test('answers a mapped application failure with its HTTP status and Bead code', async () => {
+  for (const status of [403, 422]) {
+    await using fixture = await startTranscoding({
+      routes: HTTP_ROUTES.map((init) => {
+        if (init.procedure === TranscodingProcedures.ticks) {
+          return { ...init, failureStatuses: { 2: status } };
+        }
+
+        return init.procedure === TranscodingProcedures.fail
+          ? { ...init, failureStatuses: { 1: status } }
+          : init;
+      }),
+    });
+    const failed = await send(fixture.port, {
+      body: '{"detail":"no"}',
+      path: '/api/Transcoding/fail',
+    });
+
+    expect(failed.status).toBe(status);
+    expect(JSON.parse(failed.body)).toMatchObject({
+      code: 1,
+      detail: 'no',
+      scope: 'application',
+      status,
+    });
+    expect(failed.headers['cache-control']).toBe('no-store');
+
+    const stream = await send(fixture.port, {
+      body: '{"from":2}',
+      headers: { accept: 'text/event-stream' },
+      path: '/api/Transcoding/ticks',
+    });
+    const terminal = /event: failure\nid: \d+\ndata: (.+)/u.exec(stream.body)?.[1];
+
+    expect(stream.status).toBe(200);
+    expect(JSON.parse(terminal ?? 'null')).toMatchObject({ code: 2, scope: 'application', status });
+  }
+});

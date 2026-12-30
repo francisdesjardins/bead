@@ -70,7 +70,7 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
       })
       .join(', ');
 
-    for (const { procedure, routes, noSideEffects } of entries) {
+    for (const { procedure, routes, noSideEffects, failureStatuses } of entries) {
       f.print('  ', f.import('routeOf', runtime), '({');
       f.print(
         '    procedure: ',
@@ -89,6 +89,13 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
       }
 
       f.print('    failures: {', catalogue === '' ? '' : ` ${catalogue} `, '},');
+      if (failureStatuses.length > 0) {
+        const statuses = failureStatuses.map(({ code, httpStatus }) => {
+          return `${String(code)}: ${String(httpStatus)}`;
+        });
+        f.print('    failureStatuses: { ', statuses.join(', '), ' },');
+      }
+
       f.print('    routes: [');
 
       for (const route of routes) {
@@ -227,4 +234,13 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
   );
   f.print(CONTRACT_DIRECTIVE);
   f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_5', runtime), ';');
+  if (
+    table.some(({ entries }) => {
+      return entries.some(({ failureStatuses }) => {
+        return failureStatuses.length > 0;
+      });
+    })
+  ) {
+    f.print('void ', f.import('GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS', runtime), ';');
+  }
 };

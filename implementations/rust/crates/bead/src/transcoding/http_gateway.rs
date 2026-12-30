@@ -2739,6 +2739,7 @@ impl CallContext {
             },
             &ProblemOptions {
                 catalogue: Some(served.route.failures()),
+                failure_statuses: Some(served.route.failure_statuses()),
                 challenge: inner.settings.challenge.as_deref(),
                 problem_types: inner.settings.problem_types.as_deref(),
                 route: form.map(|form| ProblemRoute {
@@ -2941,6 +2942,7 @@ impl NotificationLike for Subscribed {
                     },
                     &ProblemOptions {
                         catalogue: Some(served.route.failures()),
+                        failure_statuses: Some(served.route.failure_statuses()),
                         challenge: inner.settings.challenge.as_deref(),
                         problem_types: inner.settings.problem_types.as_deref(),
                         route: None,

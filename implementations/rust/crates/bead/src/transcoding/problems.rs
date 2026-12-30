@@ -3,6 +3,7 @@
 //! violations as `errors`, each a `pointer` or a `parameter`.
 
 use core::num::NonZeroU16;
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
@@ -109,6 +110,8 @@ pub struct ProblemRoute<'a> {
 pub struct ProblemOptions<'a> {
     /// The service's catalogue, each failure's code by its name.
     pub catalogue: Option<&'a [ListedFailure]>,
+    /// HTTP statuses selected for the route's application failure codes.
+    pub failure_statuses: Option<&'a BTreeMap<u16, u16>>,
     /// The gateway's challenge, `Bearer` by default.
     pub challenge: Option<&'a str>,
     /// The base of an application failure's type; none, `about:blank`.
@@ -147,6 +150,7 @@ pub const fn phrase_of(status: u16) -> Option<&'static str> {
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",
+        409 => "Conflict",
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
         422 => "Unprocessable Content",
@@ -566,11 +570,22 @@ pub fn problem_of_failure(failure: &CallFailure, options: &ProblemOptions<'_>) -
             members.insert("detail".to_owned(), Value::from(failure.detail.as_str()));
         }
 
+        let selected = options
+            .failure_statuses
+            .and_then(|statuses| statuses.get(&code).copied())
+            .filter(|status| matches!(status, 400 | 403 | 404 | 409 | 422 | 429 | 503));
+        let status = selected.unwrap_or(400);
+
         members.insert("scope".to_owned(), Value::from("application"));
-        members.insert("status".to_owned(), Value::from(400));
+        members.insert("status".to_owned(), Value::from(status));
 
         let (title, kind) = options.problem_types.map_or_else(
-            || ("Bad Request".to_owned(), ABOUT_BLANK.to_owned()),
+            || {
+                (
+                    phrase_of(status).map_or_else(|| status.to_string(), ToOwned::to_owned),
+                    ABOUT_BLANK.to_owned(),
+                )
+            },
             |types| (identity.clone(), format!("{types}{identity}")),
         );
 
@@ -578,7 +593,7 @@ pub fn problem_of_failure(failure: &CallFailure, options: &ProblemOptions<'_>) -
         members.insert("type".to_owned(), Value::from(kind));
 
         return Problem {
-            status: 400,
+            status,
             fields: vec![],
             body: text_of(members),
         };

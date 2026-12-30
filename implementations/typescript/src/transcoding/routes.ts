@@ -35,6 +35,8 @@ export interface IHttpRouteTemplate {
 export interface IHttpRouteInit {
   /** Its service's catalogue, each failure's name and code. */
   readonly failures: Readonly<Record<string, number>>;
+  /** HTTP statuses for the application failure codes the procedure can answer. */
+  readonly failureStatuses?: Readonly<Record<number, number>> | undefined;
   /** Whether its method is marked `NO_SIDE_EFFECTS`. */
   readonly noSideEffects?: true | undefined;
   /** Its notification's payload, for a procedure that notifies. */
@@ -61,6 +63,11 @@ export interface IHttpRouteInit {
  * void GENERATED_CODE_SUPPORTS_VERSION_5;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_5 = true;
+
+/** The generated route table can give application failures explicit HTTP statuses. */
+export const GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS = true;
+
+const FAILURE_STATUSES: ReadonlySet<number> = new Set([400, 403, 404, 409, 422, 429, 503]);
 
 const METHODS: ReadonlySet<string> = new Set(['DELETE', 'GET', 'PATCH', 'POST', 'PUT']);
 
@@ -98,7 +105,7 @@ const isPayload = (payload: unknown): boolean => {
  * });
  */
 export const routeOf = <const Init extends IHttpRouteInit>(init: Init): Init => {
-  const { notification, procedure, request, result, routes } = init;
+  const { failureStatuses, notification, procedure, request, result, routes } = init;
   const name = procedure.procedure.procedureName;
 
   if (!isPayload(request) || !isPayload(result)) {
@@ -121,8 +128,25 @@ export const routeOf = <const Init extends IHttpRouteInit>(init: Init): Init => 
     }
   }
 
+  for (const [code, status] of Object.entries(failureStatuses ?? {})) {
+    const number = Number(code);
+
+    if (
+      String(number) !== code ||
+      !Object.values(init.failures).includes(number) ||
+      !FAILURE_STATUSES.has(status)
+    ) {
+      throw new ProgrammerError(
+        `${name}'s failure status requires a catalogue code and 400, 403, 404, 409, 422, 429 or 503`
+      );
+    }
+  }
+
   return Object.freeze({
     ...init,
+    ...(failureStatuses === undefined
+      ? {}
+      : { failureStatuses: Object.freeze({ ...failureStatuses }) }),
     routes: Object.freeze(
       routes.map((route) => {
         return Object.freeze({ ...route });

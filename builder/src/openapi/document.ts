@@ -31,6 +31,7 @@ import { membersSortedTextOf } from '../model/form.ts';
 import { judgedMessagesOf } from '../model/rules.ts';
 import {
   DEFAULT_PREFIX,
+  failureStatusesOf,
   type IRoute,
   isMultiSegment,
   type ITemplate,
@@ -518,6 +519,60 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
           }
         : {}),
     };
+    const applications = new Map<number, Record<string, unknown>>();
+    const phrases: Readonly<Record<number, string>> = {
+      400: 'Bad Request',
+      403: 'Forbidden',
+      404: 'Not Found',
+      409: 'Conflict',
+      422: 'Unprocessable Content',
+      429: 'Too Many Requests',
+      503: 'Service Unavailable',
+    };
+
+    for (const { code, failureName, httpStatus } of failureStatusesOf(service, procedure)) {
+      const examples = applications.get(httpStatus) ?? {};
+      examples[failureName] = {
+        value: {
+          code,
+          scope: 'application',
+          status: httpStatus,
+          title: phrases[httpStatus],
+          type: 'about:blank',
+        },
+      };
+      applications.set(httpStatus, examples);
+    }
+
+    const applicationResponses = Object.fromEntries(
+      Array.from(applications, ([status, examples]) => {
+        const isValidation =
+          status === 422 &&
+          procedure.request.message !== undefined &&
+          judged.has(procedure.request.message);
+        const protocol =
+          status === 403 && hooksIn(procedure.admission).length > 0
+            ? ' ACCESS_DENIED and gateway refusals also use this status.'
+            : isValidation
+              ? ' PAYLOAD_INVALID also uses this status.'
+              : '';
+
+        return [
+          String(status),
+          {
+            description: `Application failure.${protocol}`,
+            content: {
+              [PROBLEM]: {
+                schema: isValidation
+                  ? { anyOf: [refOf('ValidationProblem'), refOf('Problem')] }
+                  : refOf('Problem'),
+                examples,
+              },
+            },
+          },
+        ];
+      })
+    );
     const requestBody = body();
     const needsCredential = rulesOf(procedure.admission).includes('session');
     const description = procedure.description;
@@ -583,6 +638,7 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
                 },
               }
             : {}),
+          ...applicationResponses,
           default: {
             description: 'A failure (transcoding 7).',
             content: { [PROBLEM]: { schema: refOf('Problem') } },

@@ -275,6 +275,10 @@
               "failureName": {
                 "$ref": "#/$defs/failureName"
               },
+              "httpStatus": {
+                "type": "integer",
+                "enum": [400, 403, 404, 409, 422, 429, 503]
+              },
               "description": {
                 "$ref": "#/$defs/description"
               },

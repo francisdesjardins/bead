@@ -167,6 +167,14 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             var name = route.Procedure.ProcedureName;
 
+            if (route.FailureStatuses is { } statuses && statuses.Any((entry) =>
+            {
+                return !route.Failures.Values.Contains(entry.Key) || entry.Value is not (400 or 403 or 404 or 409 or 422 or 429 or 503);
+            }))
+            {
+                throw new ArgumentException($"{name}'s failure status requires a catalogue code and 400, 403, 404, 409, 422, 429 or 503", nameof(options));
+            }
+
             // a notification exactly where its procedure notifies, by the kind its descriptor sets
             if ((route.Notification is null) == (route.Procedure.ProcedureKind == ProcedureKind.Notifies))
             {
@@ -1155,6 +1163,7 @@ public sealed class HttpGateway : IAsyncDisposable
             Challenge = _options.Challenge,
             ProblemTypes = _options.ProblemTypes,
             Failures = route.Failures,
+            FailureStatuses = route.FailureStatuses,
             Request = route.Request.Descriptor,
             Rule = served.Rule,
         };

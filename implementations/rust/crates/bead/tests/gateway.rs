@@ -3253,6 +3253,76 @@ async fn answers_500_without_detail_when_its_call_timer_fails() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_a_mapped_application_failure_with_its_http_status_and_bead_code() {
+    for status in [403, 422] {
+        let fixture = started_with((
+            |options: &mut HttpGatewayOptions| {
+                options.routes = changed_routes(
+                    &options.routes,
+                    ("fail", &|route| {
+                        route
+                            .clone()
+                            .with_failure_statuses(std::collections::BTreeMap::from([(1, status)]))
+                            .expect("valid statuses")
+                    }),
+                );
+                options.routes = changed_routes(
+                    &options.routes,
+                    ("ticks", &|route| {
+                        route
+                            .clone()
+                            .with_failure_statuses(std::collections::BTreeMap::from([(2, status)]))
+                            .expect("valid statuses")
+                    }),
+                );
+            },
+            true,
+        ))
+        .await;
+        let failed = posted(
+            fixture.port,
+            &Post {
+                path: "/api/Transcoding/fail",
+                fields: &[],
+                body: r#"{"detail":"no"}"#,
+            },
+        )
+        .await;
+        let problem: serde_json::Value = serde_json::from_slice(&failed.body).expect("a problem");
+
+        assert_eq!(failed.head.status, status);
+        assert_eq!(problem["status"], status);
+        assert_eq!(problem["code"], 1);
+        assert_eq!(problem["scope"], "application");
+        assert_eq!(problem["detail"], "no");
+        assert_eq!(field(&failed, "cache-control"), Some("no-store"));
+
+        let stream = posted(
+            fixture.port,
+            &Post {
+                path: "/api/Transcoding/ticks",
+                fields: &["Accept: text/event-stream"],
+                body: r#"{"from":2}"#,
+            },
+        )
+        .await;
+        let text = text_of(&stream);
+        let (_, terminal) = text
+            .split_once("event: failure\n")
+            .expect("a failure event");
+        let (_, data) = terminal.split_once("\ndata: ").expect("event data");
+        let ended: serde_json::Value = serde_json::from_str(data.trim()).expect("a problem");
+
+        assert_eq!(stream.head.status, 200);
+        assert_eq!(ended["status"], status);
+        assert_eq!(ended["code"], 2);
+        assert_eq!(ended["scope"], "application");
+
+        fixture.dispose().await.expect("disposed");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reports_each_failure_it_answers_a_call_with_500_or_above_and_none_below() {
     // * a route of a procedure its server does not offer, 501; a call past its timeout, 504, on a
     // clock that moves only as the test moves it, so no call races its deadline

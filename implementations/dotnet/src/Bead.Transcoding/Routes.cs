@@ -100,6 +100,9 @@ public sealed record HttpRoute
     /// <summary>Its service's catalogue: each application failure's name and code.</summary>
     public required IReadOnlyDictionary<string, int> Failures { get; init; }
 
+    /// <summary>HTTP statuses for the application failure codes this procedure can answer.</summary>
+    public IReadOnlyDictionary<ushort, int>? FailureStatuses { get; init; }
+
     /// <summary>Its routes, its default ones first, then its rules in their order.</summary>
     public required IReadOnlyList<HttpRouteTemplate> Routes { get; init; }
 }

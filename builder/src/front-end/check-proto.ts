@@ -26,6 +26,7 @@ import {
   admissionOf,
   FIELD,
   fileOptionsOf,
+  httpFailureStatusOf,
   OPTIONS_FIELD,
   optionPathOf,
   procedureOptionsOf,
@@ -190,6 +191,8 @@ export const checkProto = (
   };
 
   const typesByNamespace = typesByNamespaceOf(input);
+  const statuses = new Set([400, 403, 404, 409, 422, 429, 503]);
+  const checkedCatalogues = new Set<string>();
 
   for (const file of input.files) {
     const desc: DescFile = file.desc;
@@ -355,11 +358,36 @@ export const checkProto = (
         });
       }
 
+      if (catalogue !== undefined && !checkedCatalogues.has(catalogue.typeName)) {
+        checkedCatalogues.add(catalogue.typeName);
+        const declaring =
+          input.files.find((each) => {
+            return each.desc === catalogue.file;
+          }) ?? file;
+
+        for (const value of catalogue.values) {
+          const status = httpFailureStatusOf(value);
+
+          if (status === undefined || (value.number !== 0 && statuses.has(status))) {
+            continue;
+          }
+
+          report('HTTP_FAILURE_STATUS', {
+            file: declaring,
+            path: pathOf(value),
+            message:
+              value.number === 0
+                ? `${value.name} has code zero: remove (bead.http_failure_status) from the unspecified value`
+                : `${value.name} has HTTP status ${String(status)}: choose 400, 403, 404, 409, 422, 429 or 503`,
+          });
+        }
+      }
+
       if (catalogue?.proto.options?.allowAlias === true) {
         report('FAILURES_ENUM', {
           file,
           path: serviceField(FIELD.SERVICE_FAILURES),
-          message: `${catalogue.typeName} allows aliases: a failure's code has one name`,
+          message: `${catalogue.typeName} allows aliases: remove allow_alias and give each failure code one name`,
         });
       }
 
@@ -436,6 +464,43 @@ export const checkProto = (
                   : `${method.proto.name} notifies ${name}, no message of the set`,
             });
           }
+        }
+      }
+    }
+  }
+
+  const catalogueNames = new Set<string>();
+
+  for (const file of input.registry.files) {
+    for (const service of file.services) {
+      const name = serviceOptionsOf(service)?.failures;
+      const catalogue = name
+        ? enumNamed(input.registry, { name, scope: file.proto.package })
+        : undefined;
+
+      if (catalogue !== undefined) {
+        catalogueNames.add(catalogue.typeName);
+      }
+    }
+  }
+
+  for (const declared of input.registry) {
+    if (declared.kind !== 'enum' || catalogueNames.has(declared.typeName)) {
+      continue;
+    }
+
+    const file = input.files.find((candidate) => {
+      return candidate.desc === declared.file;
+    });
+
+    if (file !== undefined) {
+      for (const value of declared.values) {
+        if (httpFailureStatusOf(value) !== undefined) {
+          report('HTTP_FAILURE_STATUS', {
+            file,
+            path: pathOf(value),
+            message: `${value.name} is not a Bead application failure: remove (bead.http_failure_status) or name its enum in (bead.service).failures`,
+          });
         }
       }
     }

@@ -135,7 +135,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
   };
   // * a route's function: its procedure's init, `route_of` judging it
   const routeFunctionOf = (entry: IRouteEntry): string[] => {
-    const { service, procedure, index, routes, noSideEffects } = entry;
+    const { service, procedure, index, routes, noSideEffects, failureStatuses } = entry;
     const procedures = proceduresOf(service);
     const failures = `${moduleOf(service)}${service.serviceName}Failures`;
     const listed = service.failures.map((failure) => {
@@ -159,7 +159,15 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
         return `${at}${INDENT}${INDENT}::bead::HttpRouteTemplate { method: ${METHODS[route.method]}, template: ${literalOf(route.template)}.to_owned(), body: ${optionalOf(route.body)}, response_body: ${optionalOf(route.responseBody)} },`;
       }),
       `${at}${INDENT}],`,
-      `${at}})`,
+      ...(failureStatuses.length === 0
+        ? [`${at}})`]
+        : [
+            `${at}}).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([`,
+            ...failureStatuses.map(({ code, httpStatus }) => {
+              return `${at}${INDENT}(${String(code)}, ${String(httpStatus)}),`;
+            }),
+            `${at}])))`,
+          ]),
       `${INDENT}}`,
     ];
   };

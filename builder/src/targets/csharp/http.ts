@@ -61,7 +61,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
     const qualified = options.namespaceOf(service);
     const holder = `global::${qualified === '' ? '' : `${qualified}.`}${service.serviceName}Procedures`;
 
-    return entries.flatMap(({ procedure, routes, noSideEffects }) => {
+    return entries.flatMap(({ procedure, routes, noSideEffects, failureStatuses }) => {
       const at = INDENT.repeat(3);
 
       return [
@@ -80,6 +80,16 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
           return `${at}${INDENT}[${literalOf(failure.failureName)}] = ${String(failure.code)},`;
         }),
         `${at}},`,
+        ...(failureStatuses.length === 0
+          ? []
+          : [
+              `${at}FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>`,
+              `${at}{`,
+              ...failureStatuses.map(({ code, httpStatus }) => {
+                return `${at}${INDENT}[${String(code)}] = ${String(httpStatus)},`;
+              }),
+              `${at}},`,
+            ]),
         `${at}Routes =`,
         `${at}[`,
         ...routes.map((route) => {

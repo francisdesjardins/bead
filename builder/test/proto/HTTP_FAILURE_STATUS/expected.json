@@ -1,0 +1,5 @@
+[
+  { "rule": "HTTP_FAILURE_STATUS", "line": 10, "column": 3 },
+  { "rule": "HTTP_FAILURE_STATUS", "line": 11, "column": 3 },
+  { "rule": "HTTP_FAILURE_STATUS", "line": 16, "column": 3 }
+]

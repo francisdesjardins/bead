@@ -1803,6 +1803,15 @@ test.describe('createHTTPCaller, on the loopback', () => {
 test("reads a problem as its Bead failure or a gateway's own, by its refusal then its status", async () => {
   const answers = [
     [
+      403,
+      '{"code":1,"scope":"application","detail":"by choice"}',
+      {},
+      1,
+      'application',
+      'peer',
+      'by choice',
+    ],
+    [
       422,
       '{"code":1e0,"scope":"application","detail":"by choice"}',
       {},

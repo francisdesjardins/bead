@@ -758,6 +758,10 @@ async fn reads_a_problem_as_its_bead_failure_or_a_gateway_s_own_by_its_refusal_t
     let problem = "application/problem+json";
     let scripted = Scripted::new(vec![
         whole_answer_of(
+            ("403 Forbidden", problem),
+            "{\"code\":1,\"scope\":\"application\",\"detail\":\"by choice\"}",
+        ),
+        whole_answer_of(
             ("422 Unprocessable Content", problem),
             "{\"code\":1e0,\"scope\":\"application\",\"detail\":\"by choice\"}",
         ),
@@ -794,7 +798,7 @@ async fn reads_a_problem_as_its_bead_failure_or_a_gateway_s_own_by_its_refusal_t
         .expect("echo's requester");
     let mut failures = Vec::new();
 
-    for _ in 0..6 {
+    for _ in 0..7 {
         let failure = failure_of_error(
             settled(echo.call(&String::new(), &HttpCallOptions::default()))
                 .await
@@ -814,6 +818,7 @@ async fn reads_a_problem_as_its_bead_failure_or_a_gateway_s_own_by_its_refusal_t
     assert_eq!(
         failures,
         [
+            (1, FailureScope::Application, peer, "by choice".to_owned()),
             (1, FailureScope::Application, peer, "by choice".to_owned()),
             (
                 35,

@@ -129,7 +129,13 @@ import {
   problemOfRefusal,
   PROBLEM_MEDIA_TYPE,
 } from './problems';
-import type { HttpMethod, HttpPayload, IHttpRouteInit, IHttpRouteTemplate } from './routes';
+import {
+  type HttpMethod,
+  type HttpPayload,
+  type IHttpRouteInit,
+  type IHttpRouteTemplate,
+  routeOf,
+} from './routes';
 import {
   isTie,
   type ITemplate,
@@ -685,7 +691,9 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   // ── The table ──────────────────────────────────────────────────────────────
 
   // ! a template off http.proto's grammar is refused as the gateway is built, naming its route
-  const served: IServedRoute[] = routes.flatMap((init) => {
+  const served: IServedRoute[] = routes.flatMap((givenRoute) => {
+    const init = givenRoute.failureStatuses === undefined ? givenRoute : routeOf(givenRoute);
+
     return init.routes.map((route) => {
       const { reason, template } = parseTemplate(route.template);
 
@@ -1241,6 +1249,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         {
           catalogue: chosen.init.failures,
           challenge,
+          failureStatuses: chosen.init.failureStatuses,
           problemTypes,
           ...(typeof request === 'object'
             ? { route: { body: chosen.route.body, request, variables } }
@@ -1669,7 +1678,12 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
                     detail: failure.detail,
                     scope: scopeOf(failure.scope),
                   },
-                  { catalogue: init.failures, challenge, problemTypes }
+                  {
+                    catalogue: init.failures,
+                    challenge,
+                    failureStatuses: init.failureStatuses,
+                    problemTypes,
+                  }
                 )
           );
         },

@@ -106,6 +106,7 @@ export const RULES = Object.freeze({
   SERVICE_REVISION_RANGE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   PROCEDURE_ID_RANGE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   FAILURE_CODE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
+  HTTP_FAILURE_STATUS: { level: Level.BOTH, severity: Severity.ERROR },
   PROCEDURE_LIMIT_RANGE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   RESERVED_RANGE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   NAME_FORM: { level: Level.BLUEPRINT, severity: Severity.ERROR },

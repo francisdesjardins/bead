@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A contract can select HTTP statuses for its application failures with `(bead.http_failure_status)`.
+
 ### Changed
 
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build

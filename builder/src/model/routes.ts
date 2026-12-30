@@ -15,6 +15,7 @@ import type {
   FieldType,
   HttpMethod,
   IBlueprint,
+  IFailureEntry,
   IFieldEntry,
   IHttpRule,
   IMessageEntry,
@@ -80,6 +81,7 @@ export interface IRouteEntry {
   /** One at least, its default first. */
   readonly routes: readonly IRoute[];
   readonly noSideEffects: boolean;
+  readonly failureStatuses: readonly (IFailureEntry & { readonly httpStatus: number })[];
 }
 
 /** A service of a gateway's table: its entries, none where it holds commands alone. */
@@ -594,6 +596,20 @@ export const routesOf = (
   ];
 };
 
+/** Mapped failures the procedure can answer, in service catalogue order. */
+export const failureStatusesOf = (
+  service: IServiceEntry,
+  procedure: IProcedureEntry
+): (IFailureEntry & { readonly httpStatus: number })[] => {
+  const allowed = new Set(procedure.failures);
+
+  return service.failures.filter(
+    (failure): failure is IFailureEntry & { readonly httpStatus: number } => {
+      return failure.httpStatus !== undefined && allowed.has(failure.failureName);
+    }
+  );
+};
+
 /**
  * The table of a gateway of `blueprint`, at `prefix`, as every target writes it: each service, each
  * procedure of it that has a route, in the blueprint's order.
@@ -617,6 +633,7 @@ export const routeTableOf = (blueprint: IBlueprint, prefix: string): IRoutedServ
           procedure,
           index,
           routes,
+          failureStatuses: failureStatusesOf(service, procedure),
           noSideEffects: procedure.http?.idempotencyLevel === 'NO_SIDE_EFFECTS',
         };
 

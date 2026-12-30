@@ -2371,6 +2371,62 @@ public sealed class HttpGatewayTests
         Assert.StartsWith("a port is from 0 to 65535, not 70000", Assert.Single(reported), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(403)]
+    [InlineData(422)]
+    public async Task Answers_a_mapped_application_failure_with_its_HTTP_status_and_Bead_code(int status)
+    {
+        var started = await Started((options) =>
+        {
+            return options with
+            {
+                Routes = [.. options.Routes.Select((route) =>
+                {
+                    if (route.Procedure == TranscodingProcedures.Ticks.Procedure)
+                    {
+                        return route with { FailureStatuses = new Dictionary<ushort, int> { [2] = status } };
+                    }
+
+                    return route.Procedure == TranscodingProcedures.Fail.Procedure
+                        ? route with { FailureStatuses = new Dictionary<ushort, int> { [1] = status } }
+                        : route;
+                })],
+            };
+        });
+
+        try
+        {
+            using var failed = await started.Client.SendAsync(Json("/api/Transcoding/fail", "{\"detail\":\"no\"}"), Cancelled);
+            using var problem = System.Text.Json.JsonDocument.Parse(await failed.Content.ReadAsStringAsync(Cancelled));
+
+            Assert.Equal(status, (int)failed.StatusCode);
+            Assert.Equal(status, problem.RootElement.GetProperty("status").GetInt32());
+            Assert.Equal(1, problem.RootElement.GetProperty("code").GetInt32());
+            Assert.Equal("application", problem.RootElement.GetProperty("scope").GetString());
+            Assert.Equal("no", problem.RootElement.GetProperty("detail").GetString());
+            Assert.True(failed.Headers.CacheControl?.NoStore);
+
+            using var request = Json("/api/Transcoding/ticks", "{\"from\":2}");
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            using var stream = await started.Client.SendAsync(request, Cancelled);
+            var body = await stream.Content.ReadAsStringAsync(Cancelled);
+            var terminal = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries).Last();
+            var data = terminal.Split('\n').Last();
+
+            Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+            Assert.StartsWith("event: failure\n", terminal, StringComparison.Ordinal);
+            Assert.StartsWith("data: ", data, StringComparison.Ordinal);
+            using var ended = System.Text.Json.JsonDocument.Parse(data[6..]);
+            Assert.Equal(status, ended.RootElement.GetProperty("status").GetInt32());
+            Assert.Equal(2, ended.RootElement.GetProperty("code").GetInt32());
+            Assert.Equal("application", ended.RootElement.GetProperty("scope").GetString());
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
     [Fact]
     public async Task Reports_each_failure_it_answers_a_call_with_500_or_above_and_none_below()
     {
