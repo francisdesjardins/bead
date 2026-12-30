@@ -344,6 +344,7 @@ test.describe('guardPackets', () => {
     guarded.push(null);
     expect(guarded.pushed).toEqual([atBound, Uint8Array.from(PINGRESP), null]);
     expect(guarded.guard.handed).toBe(3);
+    expect(guarded.guard.messages).toBe(1);
     expect(guarded.tripped).toEqual([]);
 
     // * a Remaining Length still continuing at its fourth byte, malformed: handed on, and nothing

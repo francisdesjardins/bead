@@ -5542,6 +5542,22 @@ test.describe('createMqttBrokerAdapter', () => {
       await isLostIn(link, 3);
       expect(pushed.reads).toBe(1);
     });
+
+    // * that property in an UNSUBACK of 0x00: what awaits it fails with that loss, never let go
+    const link = await linkUp({ adapter, script });
+    const leaving = failureOf(adapter.unsubscribe(NAME));
+    const { messageId } = await link.next('unsubscribe');
+
+    link.write(
+      Uint8Array.from(
+        ackBytes(11, { codes: [0x00], identifier: messageId ?? 0, properties: [0x7f, 0x00] })
+      )
+    );
+    expect(await leaving).toMatchObject({
+      message: `the link of ${ID} went down: its broker sent a packet its client cannot read`,
+    });
+    expect(await closedWithin(link)).toBe(true);
+    expect(downs).toHaveLength(4);
     expect(messages).toEqual([]);
     await adapter.stop();
   });
@@ -8497,7 +8513,7 @@ test.describe('createMqttBrokerAdapter', () => {
 
   test('lets a subscription go over MQTT on an UNSUBACK behind a message its application has not settled, and holds the one asked again behind it (spec 15.27)', async () => {
     await using peer = await createMqttScript();
-    const adapter = adapterOf(peer);
+    const adapter = adapterOf(peer, { connectTimeout: 2_000 });
     const { messages } = heardOf(adapter);
     const link = await linkUp({ adapter, script: peer });
     const subscribing = adapter.subscribe(NAME);
@@ -8514,6 +8530,12 @@ test.describe('createMqttBrokerAdapter', () => {
     });
     link.write(unsubackBytes(unsubscribe));
     await leaving;
+
+    // * a second let go behind that UNSUBACK, which MQTT.js still holds back, and a PINGRESP
+    const other = failureOf(adapter.unsubscribe(INBOX));
+
+    link.write(Buffer.concat([PINGRESP, unsubackBytes(await link.next('unsubscribe'))]));
+    expect(await other).toBeUndefined();
 
     const again = adapter.subscribe(NAME);
 
@@ -8546,6 +8568,37 @@ test.describe('createMqttBrokerAdapter', () => {
     });
     messages[1]?.settle();
     await adapter.stop();
+  });
+
+  // docs/support.md, Differences, "An UNSUBACK behind an MQTT 5 message not handed on yet"
+  test('lets a subscription go on an UNSUBACK its MQTT client cannot read, behind a message its application has not settled, and loses its link once that message is settled', async () => {
+    await using peer = await createMqttScript();
+    const adapter = adapterOf(peer);
+    const { downs, messages } = heardOf(adapter);
+    const link = await linkUp({ adapter, script: peer });
+    const leaving = failureOf(adapter.unsubscribe(NAME));
+    const { messageId } = await link.next('unsubscribe');
+
+    link.write(inboxBytes(9));
+    await until(() => {
+      return messages.length === 1;
+    });
+    // * 0x7F, a property MQTT 5 does not define (MQTT 5.0 §2.2.2.2)
+    link.write(
+      Uint8Array.from(
+        ackBytes(11, { codes: [0x00], identifier: messageId ?? 0, properties: [0x7f, 0x00] })
+      )
+    );
+    expect(await leaving).toBeUndefined();
+    await sleep(BOUND_WAIT);
+    expect(downs, 'that packet unread behind the message').toEqual([]);
+    messages[0]?.settle();
+    expect(await closedWithin(link)).toBe(true);
+    await until(() => {
+      return downs.length === 1;
+    });
+    await adapter.stop();
+    expect(downs).toEqual([{ isTakenOver: false }]);
   });
 
   test('fails as stopped, no down told, what is left as its MQTT link is lost at its stop with no SUBACK nor PUBACK awaited, or once its DISCONNECT is asked (spec 15.24, 15.26)', async () => {

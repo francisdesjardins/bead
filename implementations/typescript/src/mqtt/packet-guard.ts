@@ -79,6 +79,8 @@ export interface IPacketGuardOptions {
 export interface IPacketGuard {
   /** The packets it handed on whole. */
   readonly handed: number;
+  /** The PUBLISHes among them. */
+  readonly messages: number;
 }
 
 // the body of a packet of a Packet Identifier, followed byte by byte but for a PUBLISH's topic and
@@ -377,6 +379,7 @@ export const guardPackets = (
   let isTripped = false;
   let isJudging = true;
   let handed = 0;
+  let messages = 0;
 
   // ! every stream MQTT.js builds feeds what it receives through its own `push` (`net.Socket`,
   // `TLSSocket`, `ws`'s duplex, the browser's `BufferedDuplex` or its proxy): a bump of MQTT.js
@@ -555,6 +558,11 @@ export const guardPackets = (
       if (header === 0 && body === 0) {
         isOpened = true;
         handed += 1;
+
+        if (first >> PACKET_TYPE_SHIFT === PUBLISH) {
+          messages += 1;
+        }
+
         handOn(at);
 
         // * a packet whose judgment has what follows it dropped
@@ -570,6 +578,9 @@ export const guardPackets = (
   return {
     get handed() {
       return handed;
+    },
+    get messages() {
+      return messages;
     },
   };
 };
