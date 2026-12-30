@@ -623,7 +623,9 @@ impl ServiceManager {
     /// The notification of `procedure`, a client's router's alone, one per procedure: asked for
     /// again, the same is given, typed by the codecs it is asked for with. Two types generated from
     /// one protobuf message are one payload, told by the message's full name: their callbacks share
-    /// one subscription, and each hears what its own copy reads. The first registration subscribes
+    /// one subscription, and each hears what its own copy reads. So do those of two codecs an
+    /// application writes, which [`PayloadCodec`] tells apart. A notification that one does not read
+    /// is reported by the router, and its callbacks do not hear it. The first registration subscribes
     /// for them all, by the rules of its ask, and the last one taken away leaves by the
     /// `unsubscribe` of that ask. The payloads given to the others go nowhere.
     ///

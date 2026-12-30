@@ -252,9 +252,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     }
 
     /// <summary>
-    /// The messages it handed its participant at least once that are not acknowledged yet. It falls at
-    /// the settle, which writes its PUBACK at once; a message settled once its stop asked its
-    /// DISCONNECT is not acknowledged, and counts until its link ends.
+    /// The messages it handed its participant at least once that are not settled yet. It falls at the
+    /// settle, whose PUBACK goes once each message that came before it is settled ([MQTT-4.6.0-2]); a
+    /// message settled once its stop asked its DISCONNECT is not acknowledged, and counts until its
+    /// link ends.
     /// </summary>
     public int Unsettled
     {
@@ -614,7 +615,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         }
 
         var token = subscription?.CancellationToken ?? CancellationToken.None;
-        var link = await LinkUp(token);
+        var link = await LinkUp(token).ConfigureAwait(false);
 
         token.ThrowIfCancellationRequested();
 
@@ -640,7 +641,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             // gate a stop is named under: a stop then finds it, its UNSUBSCRIBE behind it on the
             // link, which its broker reads in their order ([MQTT-3.10.4-2]), or it is refused,
             // nothing sent
-            if (!link.IsStopping && !link.IsEnded)
+            if (Track(link, answer.Task))
             {
                 link.Filters[key] = held;
                 subscribing = Sent(() =>
@@ -652,7 +653,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         if (subscribing is null)
         {
-            await EndTold(link, token);
+            await EndTold(link, token).ConfigureAwait(false);
 
             throw new InvalidOperationException($"the link of {Id} is not up");
         }
@@ -669,7 +670,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         {
             try
             {
-                await answered.WaitAsync(_options.ConnectTimeout, _platform);
+                await answered.WaitAsync(_options.ConnectTimeout, _platform).ConfigureAwait(false);
             }
             catch (TimeoutException reason)
             {
@@ -689,13 +690,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     private async Task SubscribedOf((Link Link, (string Key, Held Held) Filter) asked, (CancellationToken Token, Task<MqttClientSubscribeResult> Call) subscribing)
     {
         var (link, (key, held)) = asked;
-        var subscribed = await Asked((link, subscribing.Token), subscribing.Call);
+        var subscribed = await Asked((link, subscribing.Token), subscribing.Call).ConfigureAwait(false);
         var code = subscribed.Items.Single().ResultCode;
 
         // ! its SUBACK come as its link stops: never held, its stop letting it go
         if (link.IsStopping || link.IsEnded)
         {
-            await EndTold(link, CancellationToken.None);
+            await EndTold(link, CancellationToken.None).ConfigureAwait(false);
 
             throw new IOException(link.Ended?.Message ?? $"the link of {Id} went down");
         }
@@ -860,9 +861,26 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// Its filter stays its link's until such an UNSUBACK came, a late one among them, so that a
     /// stop meanwhile lets it go too.
     /// </summary>
-    public async Task Unsubscribe(IReadOnlyList<string> topic)
+    public Task Unsubscribe(IReadOnlyList<string> topic)
     {
-        var link = await LinkUp(CancellationToken.None);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _ = Settle(answer, Unsubscribing(topic, answer.Task));
+
+        return answer.Task;
+    }
+
+    private async Task Unsubscribing(IReadOnlyList<string> topic, Task answer)
+    {
+        var link = await LinkUp(CancellationToken.None).ConfigureAwait(false);
+
+        if (!Track(link, answer))
+        {
+            await EndTold(link, CancellationToken.None).ConfigureAwait(false);
+
+            throw new InvalidOperationException($"the link of {Id} is not up");
+        }
+
         var key = MqttPackets.TopicOf(topic);
         Held? held;
 
@@ -879,7 +897,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         try
         {
-            await leaving.WaitAsync(_options.ConnectTimeout, _platform);
+            await leaving.WaitAsync(_options.ConnectTimeout, _platform).ConfigureAwait(false);
         }
         catch (TimeoutException reason)
         {
@@ -894,14 +912,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     private async Task LeftOf((Link Link, (string Key, Held? Held) Filter) asked, Task<MqttClientUnsubscribeResult> unsubscribing)
     {
         var (link, (key, held)) = asked;
-        var left = await unsubscribing;
+        var left = await unsubscribing.ConfigureAwait(false);
 
         // ! MQTTnet hands a PUBLISH on from a queue of its own, and an UNSUBACK at once: its word
         // waits for each PUBLISH its broker sent before it, so that an OPEN matched before the name
-        // went reaches its participant first (spec 15.21, 15.31). It resumes off its caller's
-        // scheduler: one that resumed it late, after those PUBLISH packets posted to it, would
-        // otherwise go on inline, ahead of what they posted
-        await CaughtUp(link).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        // went reaches its participant first (spec 15.21, 15.31). A caller that awaits it as it asks it
+        // hears it behind what those PUBLISH packets posted, and one that awaits it later may not
+        await CaughtUp(link).ConfigureAwait(false);
 
         var code = left.Items.Single().ResultCode;
 
@@ -929,7 +946,22 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// <see cref="InvalidOperationException"/>. Given up while it waits for the quota, it leaves
     /// unsent, its link kept; given up once it may have gone, at either QoS, its link is retired.
     /// </summary>
-    public async Task<BrokerPublished> Publish(BrokerPublication publication)
+    public Task<BrokerPublished> Publish(BrokerPublication publication)
+    {
+        var answer = new TaskCompletionSource<BrokerPublished>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _ = Settle(answer, Publishing(publication, answer.Task));
+
+        return answer.Task;
+    }
+
+    private static async Task Settle(TaskCompletionSource<BrokerPublished> answer, Task<BrokerPublished> asking)
+    {
+        await ((Task)asking).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        answer.TrySetFromTask(asking);
+    }
+
+    private async Task<BrokerPublished> Publishing(BrokerPublication publication, Task answer)
     {
         ArgumentNullException.ThrowIfNull(publication);
 
@@ -941,7 +973,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         }
 
         var token = publication.CancellationToken;
-        var link = await LinkUp(token);
+        var link = await LinkUp(token).ConfigureAwait(false);
 
         token.ThrowIfCancellationRequested();
 
@@ -970,6 +1002,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         var message = builder.Build();
 
+        if (!Track(link, answer))
+        {
+            await EndTold(link, token).ConfigureAwait(false);
+
+            throw new InvalidOperationException($"the link of {Id} is not up");
+        }
+
         if (qos == 0)
         {
             var going = Sent(() =>
@@ -984,7 +1023,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 Retire(link);
             }))
             {
-                await Asked((link, token), going);
+                await Asked((link, token), going).ConfigureAwait(false);
             }
 
             return BrokerPublished.Taken;
@@ -998,7 +1037,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                     return link.Client.PublishAsync(message, link.Life.Token);
                 });
             },
-            token));
+            token)).ConfigureAwait(false);
 
         MqttClientPublishResult published;
 
@@ -1009,7 +1048,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 Retire(link);
             }))
             {
-                published = await Asked((link, token), sending);
+                published = await Asked((link, token), sending).ConfigureAwait(false);
             }
         }
         finally
@@ -1039,13 +1078,19 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// what is queued before its FIN (spec 15.24, RFC 9293 §3.6); then an UNSUBSCRIBE of each
     /// filter its link asked or holds, one filter each, all at once, their UNSUBACKs of 0x00 or
     /// 0x11 awaited together, then the settle of each message it handed on, its PUBACK before its
-    /// DISCONNECT; what it was handed, those UNSUBACKs and those settles within one
+    /// DISCONNECT, those settled behind one still unsettled at that bound among them; what it was
+    /// handed, those UNSUBACKs and those settles within one
     /// <see cref="MqttBrokerAdapterOptions.ConnectTimeout"/> of its call, what has not gone by then
     /// failed; its DISCONNECT within a bound of its own, an UNSUBACK of a code of 0x80 or more that
     /// refuses, or none by then, ending it all the same. It settles within two
-    /// <see cref="MqttBrokerAdapterOptions.ConnectTimeout"/>s of its call. Its link lost before its
-    /// DISCONNECT is written ends it at once, no DISCONNECT, no down told, its broker publishing its
-    /// will, and what it awaited fails with that loss. A packet its client cannot read before its
+    /// <see cref="MqttBrokerAdapterOptions.ConnectTimeout"/>s of its call, though a listener of its
+    /// down does not return; one of its messages that does not return holds it. Its link lost before its
+    /// DISCONNECT is written ends it at once, no DISCONNECT, its broker publishing its will. Where it
+    /// awaits a SUBACK or a PUBACK and its DISCONNECT is not asked yet, its down is told first, what it
+    /// awaits then fails with that loss, and it settles last; otherwise no down is told, what is
+    /// left fails as stopped, and it settles last too. It waits for no unsubscription its application
+    /// asked: one is let go or refused by an UNSUBACK read before that DISCONNECT is asked, and fails at
+    /// its own bound or as its link ends otherwise. A packet its client cannot read before its
     /// DISCONNECT is written ends it at once in the same way (spec 15.29); one read after is dropped
     /// and ends nothing. It settles once its broker let go of each subscription of its
     /// link, as its unsubscription lets one go, so that its broker hands it nothing more. Nothing
@@ -1059,6 +1104,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// </summary>
     public async Task Stop()
     {
+        // ! no await below, nor of what a link is asked, resumes on its caller's context: a caller that
+        // blocks on its stop, or that pumps no more, would hold that stop for good
         Link? link;
         Link? lost;
         Task? asked;
@@ -1091,7 +1138,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             // stop, would take that down for its next link's
             if (lost is not null)
             {
-                await Quietly(lost.Told.Task.WaitAsync(_options.ConnectTimeout, _platform));
+                await Quietly(lost.Told.Task.WaitAsync(_options.ConnectTimeout, _platform)).ConfigureAwait(false);
             }
 
             return;
@@ -1101,7 +1148,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         // DISCONNECT would then never go
         if (asked is not null)
         {
-            await asked;
+            await asked.ConfigureAwait(false);
 
             return;
         }
@@ -1121,14 +1168,14 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             // connect returned, so that its broker publishes no will ([MQTT-3.1.2-8])
             if (link.IsUp)
             {
-                await Quietly(link.Connected.Task.WaitAsync(letting.Token));
+                await Quietly(link.Connected.Task.WaitAsync(letting.Token)).ConfigureAwait(false);
             }
 
             // * what it was handed goes first, no new publication taken meanwhile: its quota drained,
             // each PUBACK come
             if (link.IsUp && link.Client.IsConnected)
             {
-                await Quietly(link.Quota.Drained().WaitAsync(letting.Token));
+                await Quietly(link.Quota.Drained().WaitAsync(letting.Token)).ConfigureAwait(false);
             }
 
             // ! after the drain, so that no UNSUBSCRIBE overtakes a CLOSE waiting on the quota, its
@@ -1156,7 +1203,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                         {
                             return link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(filter).Build(), letting.Token);
                         });
-                    })).WaitAsync(letting.Token);
+                    })).WaitAsync(letting.Token).ConfigureAwait(false);
                 }
                 // ! MQTTnet fails what awaits a link whose reads it cannot go on with before it says
                 // that link disconnected, a packet it cannot decode among them (spec 15.29): an
@@ -1173,8 +1220,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             // before its DISCONNECT ([MQTT-4.3.2-4])
             if (!isLost && IsReading(link))
             {
-                await Quietly(CaughtUp(link).WaitAsync(letting.Token));
-                await Quietly(Settled(link).WaitAsync(letting.Token));
+                await Quietly(CaughtUp(link).WaitAsync(letting.Token)).ConfigureAwait(false);
+                await Quietly(Settled(link).WaitAsync(letting.Token)).ConfigureAwait(false);
             }
 
             // ! a bound of its own: a drain that spent its time leaves its DISCONNECT one, or the
@@ -1192,26 +1239,84 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 // BeforeDisconnect; its link's end before that packet is written ends the wait
                 var disconnecting = Quietly(link.Client.DisconnectAsync(new MqttClientDisconnectOptionsBuilder().WithReason(MqttClientDisconnectOptionsReason.NormalDisconnection).Build(), timeout.Token));
 
-                await Quietly(disconnecting.WaitAsync(life));
+                await Quietly(disconnecting.WaitAsync(life)).ConfigureAwait(false);
 
                 // ! under its bound, before that bound's source is disposed, which would never end it
                 if (stream is not null)
                 {
-                    await Quietly(stream.Closed.WaitAsync(timeout.Token));
+                    await Quietly(stream.Closed.WaitAsync(timeout.Token)).ConfigureAwait(false);
                 }
             }
         }
         finally
         {
-            Exception ended;
+            IOException? loss;
 
             lock (_gate)
             {
-                ended = link.Loss is { } loss ? loss : stopped;
+                loss = link.Loss;
             }
 
-            End((link, null), ended);
+            loss ??= isLost ? new IOException($"the link of {Id} went down") : null;
+
+            // ! one bound for both waits below: a listener of its down may not return, and what its link
+            // awaited fails once each listener heard it. That loss is told within the first of its two
+            // connectTimeouts, so both end within the second
+            using var telling = new CancellationTokenSource(_options.ConnectTimeout, _platform);
+
+            if (loss is null)
+            {
+                End((link, null), stopped);
+            }
+            else
+            {
+                // ! on a thread of its own, since the call that ends its link tells its down; one of the
+                // pool's could start past that bound where the pool is busy
+                var ending = Task.Factory.StartNew(() =>
+                {
+                    End((link, new BrokerDown()), loss);
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+                await Quietly(ending.WaitAsync(telling.Token)).ConfigureAwait(false);
+            }
+
+            Task[] pending;
+
+            lock (_gate)
+            {
+                pending = [.. link.Pending];
+            }
+
+            await Task.WhenAll(pending).WaitAsync(telling.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             stopping.TrySetResult();
+        }
+    }
+
+    // * what a stop settles behind: each operation's public task, which its link's end fails
+    private bool Track(Link link, Task answer)
+    {
+        lock (_gate)
+        {
+            if (link.IsStopping || link.IsEnded)
+            {
+                return false;
+            }
+
+            link.Pending.Add(answer);
+        }
+
+        _ = ForgetWhenAnswered(link, answer);
+
+        return true;
+    }
+
+    private async Task ForgetWhenAnswered(Link link, Task answer)
+    {
+        await answer.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        lock (_gate)
+        {
+            link.Pending.Remove(answer);
         }
     }
 
@@ -1223,6 +1328,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // waiting its whole bound for a DISCONNECT no one writes
     private bool IsMarked(Link link, CancellationToken bound)
     {
+        CancellationToken? life;
+
         lock (_gate)
         {
             if (!IsReading(link))
@@ -1232,9 +1339,15 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             link.IsDisconnecting = true;
             link.Bound = bound;
-
-            return true;
+            life = Acknowledges(link);
         }
+
+        if (life is { } token)
+        {
+            _ = AcknowledgeInOrder(link, token);
+        }
+
+        return true;
     }
 
     // awaited before a DISCONNECT is written: the acknowledgements under way, whose PUBACKs go first
@@ -1329,7 +1442,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     {
         try
         {
-            await task;
+            await task.ConfigureAwait(false);
         }
         catch (Exception reason) when (reason is not OutOfMemoryException)
         {
@@ -1351,7 +1464,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         if (link is { IsUp: true })
         {
-            await link.Connected.Task.WaitAsync(token);
+            await link.Connected.Task.WaitAsync(token).ConfigureAwait(false);
 
             lock (_gate)
             {
@@ -1361,7 +1474,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 }
             }
 
-            await EndTold(link, token);
+            await EndTold(link, token).ConfigureAwait(false);
         }
 
         throw new InvalidOperationException($"the link of {Id} is not up");
@@ -1370,12 +1483,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // ! a link MQTTnet knows down, or whose end is under way, fails what it is asked once its down was
     // told, as what waits on it is failed, so that its participant judges that failure on a lost link
     // (spec 15.24); where MQTTnet tells no end within a connectTimeout, its link is lost all the same.
-    // One that stops tells none, and a caller that gives up waits no more
+    // A caller that gives up waits no more
     private async Task EndTold(Link link, CancellationToken token)
     {
         if (!IsStopping(link))
         {
-            await Quietly(link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform, token));
+            await Quietly(link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform, token)).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
         }
 
@@ -1390,7 +1503,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     {
         try
         {
-            return await call;
+            return await call.ConfigureAwait(false);
         }
         catch (Exception reason) when (asked.Token.IsCancellationRequested)
         {
@@ -1405,10 +1518,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         {
             if (IsFailedWrite(reason))
             {
-                await Unwritten(asked.Link);
+                await Unwritten(asked.Link).ConfigureAwait(false);
             }
 
-            await asked.Link.Told.Task;
+            await asked.Link.Told.Task.ConfigureAwait(false);
 
             throw new IOException(asked.Link.Ended?.Message ?? $"the link of {Id} went down", reason);
         }
@@ -1419,7 +1532,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // stop, whose own bounds end it
     private async Task Unwritten(Link link)
     {
-        await Quietly(link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform));
+        await Quietly(link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform)).ConfigureAwait(false);
 
         if (!IsStopping(link))
         {
@@ -1432,11 +1545,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     {
         try
         {
-            await completing;
+            await completing.ConfigureAwait(false);
         }
         catch (Exception reason) when (IsFailedWrite(reason))
         {
-            await Unwritten(link);
+            await Unwritten(link).ConfigureAwait(false);
         }
         catch (Exception reason) when (reason is not OutOfMemoryException)
         {
@@ -1692,7 +1805,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
     // a packet its client cannot read (spec 15.29), on MQTTnet's receive loop, in every phase: its
     // link lost where it was up, its start failed where its CONNACK had not come, its stop ended
-    // where it stopped, no down told; never a DISCONNECT
+    // where it stopped, its down told where it awaits a SUBACK or a PUBACK; never a DISCONNECT
     private void Lost((Link Link, IOException Reason) lost)
     {
         var (link, reason) = lost;
@@ -1732,7 +1845,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         // it waits its whole bound
         if (loss is not null)
         {
-            End((link, null), loss);
+            End((link, new BrokerDown()), loss);
         }
     }
 
@@ -1779,6 +1892,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             return;
         }
 
+        DeliveryAcknowledgement? acknowledgement = null;
+
         // ! handed on under its link's hand-on, which its end awaits before it tells its down
         lock (link.Handing)
         {
@@ -1794,10 +1909,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 {
                     Interlocked.Increment(ref _unsettled);
                     link.Unsettled += 1;
+                    acknowledgement = new DeliveryAcknowledgement(received);
+                    link.Acknowledgements.Enqueue(acknowledgement);
                 }
             }
 
-            HandOn((link, received), isAcknowledged);
+            HandOn((link, received), acknowledgement);
         }
     }
 
@@ -1919,26 +2036,37 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         }
     }
 
-    // a message's PUBACK, asked of MQTTnet, and the waits of its link's stop that it completes
     private async Task Acknowledge((Link Link, MqttApplicationMessageReceivedEventArgs Received) acknowledged, CancellationToken life)
     {
+        await WriteAcknowledgement(acknowledged, life).ConfigureAwait(false);
+        FinishAcknowledging(acknowledged.Link);
+    }
+
+    private async Task<bool> WriteAcknowledgement((Link Link, MqttApplicationMessageReceivedEventArgs Received) acknowledged, CancellationToken life)
+    {
         var (link, received) = acknowledged;
-        var isFailed = false;
 
         try
         {
             // ! off its caller's context, which a stop never waits on
             await received.AcknowledgeAsync(life).ConfigureAwait(false);
+
+            return true;
         }
         catch (Exception reason) when (IsFailedWrite(reason))
         {
-            isFailed = true;
+            await Unwritten(link).ConfigureAwait(false);
         }
         catch (Exception reason) when (reason is not OutOfMemoryException)
         {
             // its link's end tells what failed
         }
 
+        return false;
+    }
+
+    private void FinishAcknowledging(Link link)
+    {
         TaskCompletionSource? done;
         TaskCompletionSource? settled;
 
@@ -1951,16 +2079,85 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         done?.TrySetResult();
         settled?.TrySetResult();
+    }
 
-        // * a write of it that fails ends its link, as a PUBCOMP's does
-        if (isFailed)
+    // * one drain per link writes the settled prefix in receive order (MQTT 5.0 §4.6)
+    private async Task AcknowledgeInOrder(Link link, CancellationToken life)
+    {
+        while (true)
         {
-            await Unwritten(link).ConfigureAwait(false);
+            DeliveryAcknowledgement next;
+
+            lock (_gate)
+            {
+                // * nothing is settled once its DISCONNECT is asked: a message unsettled by then never has
+                // its PUBACK, and those settled behind it go
+                while (link.IsDisconnecting && link.Acknowledgements.TryPeek(out var left) && !left.IsSettled)
+                {
+                    link.Acknowledgements.Dequeue();
+                }
+
+                if (link.IsEnded || !link.Acknowledgements.TryPeek(out var first) || !first.IsSettled)
+                {
+                    link.IsAcknowledgingInOrder = false;
+                    FinishAcknowledging(link);
+
+                    return;
+                }
+
+                next = link.Acknowledgements.Dequeue();
+            }
+
+            if (!await WriteAcknowledgement((link, next.Received), life).ConfigureAwait(false))
+            {
+                // ! a later PUBACK cannot pass a write whose outcome is unknown
+                FinishAcknowledging(link);
+
+                return;
+            }
+        }
+    }
+
+    // under its gate: the token its drain starts under, or none where one runs or nothing is to go
+    private static CancellationToken? Acknowledges(Link link)
+    {
+        if (link.IsAcknowledgingInOrder || !link.Acknowledgements.TryPeek(out var first) || (!first.IsSettled && !link.IsDisconnecting))
+        {
+            return null;
+        }
+
+        link.IsAcknowledgingInOrder = true;
+        link.Acknowledging += 1;
+
+        return link.Life.Token;
+    }
+
+    private void Settle(Link link, DeliveryAcknowledgement acknowledgement)
+    {
+        CancellationToken? life;
+
+        lock (_gate)
+        {
+            // ! the delivery belongs to this link, up to its DISCONNECT
+            if (link.IsEnded || link.IsDisconnecting)
+            {
+                return;
+            }
+
+            acknowledgement.IsSettled = true;
+            Interlocked.Decrement(ref _unsettled);
+            link.Unsettled -= 1;
+            life = Acknowledges(link);
+        }
+
+        if (life is { } token)
+        {
+            _ = AcknowledgeInOrder(link, token);
         }
     }
 
     // a message taken, to its participant
-    private void HandOn((Link Link, MqttApplicationMessageReceivedEventArgs Received) taken, bool isAcknowledged)
+    private void HandOn((Link Link, MqttApplicationMessageReceivedEventArgs Received) taken, DeliveryAcknowledgement? acknowledgement)
     {
         var (link, received) = taken;
         var message = received.ApplicationMessage;
@@ -1972,31 +2169,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 IsRetained = message.Retain,
                 Settle = () =>
                 {
-                    if (!isAcknowledged)
+                    if (acknowledgement is not null)
                     {
-                        return;
+                        Settle(link, acknowledgement);
                     }
-
-                    CancellationToken life;
-
-                    lock (_gate)
-                    {
-                        // ! a message of a lost link is never acknowledged on the next, nor one once its
-                        // stop asked for its DISCONNECT
-                        if (link.IsEnded || link.IsDisconnecting)
-                        {
-                            return;
-                        }
-
-                        Interlocked.Decrement(ref _unsettled);
-                        link.Unsettled -= 1;
-                        link.Acknowledging += 1;
-
-                        // ! read under its gate while it has not ended: its end disposes its source
-                        life = link.Life.Token;
-                    }
-
-                    _ = Acknowledge((link, received), life);
                 },
             }));
     }
@@ -2126,7 +2302,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     private void End((Link Link, BrokerDown? Down) ending, Exception reason)
     {
         var (link, down) = ending;
-        bool wasUp;
+        bool tellLoss;
         List<TaskCompletionSource> behind;
 
         lock (_gate)
@@ -2137,9 +2313,19 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             }
 
             link.IsEnded = true;
-            link.Ended = reason;
             link.Quiet.TrySetResult();
-            wasUp = link.IsUp;
+            var isAwaitingAcknowledgement = link.Publishing.Count > 0 || link.Unanswered.Values.Any((asked) =>
+            {
+                return !asked.Held.Answer.Task.IsCompleted;
+            });
+
+            tellLoss = link.IsUp && down is not null && IsUnwritten(link)
+                && (!link.IsStopping || (!link.IsDisconnecting && isAwaitingAcknowledgement));
+
+            // * a loss its stop does not tell fails nothing in its own words: what is left fails as that
+            // stop does, the reason it set as it was asked (spec 15.24)
+            reason = link is { IsStopping: true, Ended: { } stopped } && !tellLoss ? stopped : reason;
+            link.Ended = reason;
 
             // * what MQTTnet has not dispatched by its end it never will
             behind = [.. link.Behind.Select((waiting) =>
@@ -2150,6 +2336,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             // * nor does its stop wait for a settle or an acknowledgement any more
             behind.AddRange(new[] { link.Settling, link.Acknowledged }.OfType<TaskCompletionSource>());
+            link.Acknowledgements.Clear();
 
             Interlocked.Exchange(ref _unsettled, 0);
         }
@@ -2171,7 +2358,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         // fails of the link after it on a lost link (spec 15.24)
         try
         {
-            if (wasUp && down is not null && !link.IsStopping)
+            if (tellLoss && down is not null)
             {
                 ListenerGuard.Dropping.Tell(Down, down);
             }
@@ -2240,6 +2427,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         // its SUBSCRIBE's place among its link's requests, once sent
         public long Place { get; set; }
+    }
+
+    private sealed class DeliveryAcknowledgement(MqttApplicationMessageReceivedEventArgs received)
+    {
+        public MqttApplicationMessageReceivedEventArgs Received { get; } = received;
+
+        public bool IsSettled { get; set; }
     }
 
     // one incarnation: its client, what ends with it, its quota and bounds, and the filters it
@@ -2311,6 +2505,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         public bool IsEnded { get; set; }
 
+        public HashSet<Task> Pending { get; } = [];
+
         // whether its start failed on a Session Present of 1, which its end tells its broker
         public bool IsRefusing { get; set; }
 
@@ -2328,13 +2524,17 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         public bool IsDisconnectWritten { get; set; }
 
         // what its reads ended on before its stop's DISCONNECT was written, which that stop ends it
-        // with, so that what it awaited fails with its loss and never as stopped
+        // with, so that what it awaited fails with that loss where its down is told
         public IOException? Loss { get; set; }
 
         // the messages it handed on that are unsettled, and the acknowledgements under way
         public int Unsettled { get; set; }
 
         public int Acknowledging { get; set; }
+
+        public Queue<DeliveryAcknowledgement> Acknowledgements { get; } = new();
+
+        public bool IsAcknowledgingInOrder { get; set; }
 
         // its stop's wait for both to come to 0, and that for the acknowledgements alone
         public TaskCompletionSource? Settling { get; set; }

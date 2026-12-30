@@ -20,12 +20,14 @@
 //! UNSUBACK whose count of codes is not one, is a packet its client cannot read, awaited or not, in
 //! every phase (spec 15.29). Its Keep Alive, the shorter of its own and its CONNACK's Server Keep
 //! Alive, a PINGREQ unanswered for half of it losing its link, counts from the last packet written.
-//! Each message is handed on before its PUBACK, which goes once it is
-//! settled. One of `QoS` 2 is acknowledged and handed on to nobody, its link kept. A
+//! Each message is handed on before its PUBACK, which goes once it and each that came before it are
+//! settled (`MQTT-4.6.0-2`), or, once it is settled, at its stop's bound. One of `QoS` 2 is
+//! acknowledged and handed on to nobody, its link kept. A
 //! packet of a first byte its client does not read, one past its own Maximum Packet Size, read at
 //! its Remaining Length, or one its client cannot read, and over a WebSocket a text message, closes its network connection, no DISCONNECT, its link lost, its start
-//! failed before its CONNACK, its stop ended where it stopped, no down told, its will going, while
-//! its DISCONNECT is unwritten; read once that is written, the packet is dropped and ends nothing. A
+//! failed before its CONNACK, its stop ended where it stopped, its down told where it awaits a
+//! SUBACK or a PUBACK, its will going, while its DISCONNECT is unwritten; read once that is written,
+//! the packet is dropped and ends nothing. A
 //! DISCONNECT ends its link as it is read, by its Reason Code alone, its connection open or not:
 //! one of 0x8E tells its link taken over; any other end, lost.
 //!
@@ -538,10 +540,11 @@ impl MqttBrokerAdapter {
         self.shared.linked.load(Ordering::SeqCst) & 1 == 1
     }
 
-    /// The messages it handed its participant at least once that are not acknowledged yet. It falls
-    /// in its owner's next turn after a settle before its stop's DISCONNECT is asked, which writes
-    /// its PUBACK, or at its link's end. A message settled once its stop asked its DISCONNECT is
-    /// never acknowledged, and counts until its link ends.
+    /// The messages it handed its participant at least once that are not settled yet. It falls in its
+    /// owner's next turn after a settle before its stop's DISCONNECT is asked, whose PUBACK goes once
+    /// each message that came before it is settled (`MQTT-4.6.0-2`), or at its link's end. A message
+    /// settled once its stop asked its DISCONNECT is never acknowledged, and counts until its link
+    /// ends.
     #[must_use]
     pub fn unsettled(&self) -> u64 {
         self.shared.unsettled.load(Ordering::SeqCst)
@@ -1115,6 +1118,59 @@ impl fmt::Display for RefusingEnd {
 
 impl Error for RefusingEnd {}
 
+// the QoS 1 deliveries of one link, in PUBLISH receive order
+#[derive(Default)]
+struct AcknowledgementOrder {
+    first: usize,
+    pending: VecDeque<DeliveryAcknowledgement>,
+}
+
+struct DeliveryAcknowledgement {
+    identifier: u16,
+    is_settled: bool,
+}
+
+impl AcknowledgementOrder {
+    fn push(&mut self, identifier: u16) -> usize {
+        let sequence = self.first.wrapping_add(self.pending.len());
+        self.pending.push_back(DeliveryAcknowledgement {
+            identifier,
+            is_settled: false,
+        });
+
+        sequence
+    }
+
+    fn settle(&mut self, sequence: usize) -> bool {
+        let Some(delivery) = self.pending.get_mut(sequence.wrapping_sub(self.first)) else {
+            return false;
+        };
+
+        delivery.is_settled = true;
+
+        true
+    }
+
+    // * what is left settled, in receive order, once nothing more can be: those unsettled left out
+    fn settled(&mut self) -> Vec<u16> {
+        self.pending
+            .drain(..)
+            .filter(|delivery| delivery.is_settled)
+            .map(|delivery| delivery.identifier)
+            .collect()
+    }
+
+    fn next(&mut self) -> Option<u16> {
+        if !self.pending.front()?.is_settled {
+            return None;
+        }
+
+        self.first = self.first.wrapping_add(1);
+
+        self.pending.pop_front().map(|delivery| delivery.identifier)
+    }
+}
+
 // one network connection, from its CONNECT to its end
 struct Link {
     serial: u64,
@@ -1161,6 +1217,7 @@ struct Link {
     keep_alive_timer: Option<Arc<dyn Timer>>,
     // its messages handed on and unsettled
     unsettled: u64,
+    acknowledgements: AcknowledgementOrder,
 }
 
 impl Drop for Link {
@@ -1209,6 +1266,11 @@ impl Link {
     // answers a SUBSCRIBE before it ends the link for what is behind it. It names none: of several, any
     // may be the one
     fn refused_by_its_end(&mut self, id: &str) {
+        // * a subscription its stop lets go is neither held nor refused: it fails with its link
+        if self.is_stopping() {
+            return;
+        }
+
         let Some(first) = self.subscribing.values().map(|asked| asked.place).min() else {
             return;
         };
@@ -1764,6 +1826,7 @@ impl State {
             is_pinged: false,
             keep_alive_timer: None,
             unsettled: 0,
+            acknowledgements: AcknowledgementOrder::default(),
         };
 
         link.send(written);
@@ -2202,28 +2265,31 @@ impl State {
         }
     }
 
-    // * handed on before its PUBACK, which goes once it is settled, and once; one of QoS 0 with
-    // nothing to acknowledge (spec 15.29)
+    // * handed on before its PUBACK, which goes once it and the deliveries before it are settled
+    // (MQTT 5.0 §4.6); one of QoS 0 has nothing to acknowledge (spec 15.29)
     fn hand_on(&mut self, (serial, publish): (u64, MqttPublish)) {
         let owner = self.owner.clone();
         let Some(link) = self.link_of(serial) else {
             return;
         };
 
-        if publish.packet_identifier.is_some() {
-            link.unsettled = link.unsettled.saturating_add(1);
-            self.shared.unsettled.fetch_add(1, Ordering::SeqCst);
-        }
-
         let settle = publish.packet_identifier.map(|identifier| {
+            let sequence = link.acknowledgements.push(identifier);
+            link.unsettled = link.unsettled.saturating_add(1);
+
             let settle: Settle = Arc::new(move || {
                 owner.offer(Box::new(move |state: &mut Self| {
-                    state.settled((serial, identifier));
+                    state.settled((serial, sequence));
                 }));
             });
 
             settle
         });
+
+        if settle.is_some() {
+            self.shared.unsettled.fetch_add(1, Ordering::SeqCst);
+        }
+
         let topic: Vec<String> = publish.topic.split('/').map(str::to_owned).collect();
         let options = BrokerMessageOptions {
             is_retained: Some(publish.retain),
@@ -2240,13 +2306,13 @@ impl State {
 
     // * a message of a lost link is never acknowledged on the next one, nor one settled once its
     // stop's DISCONNECT is asked, which counts until its link ends (spec 15.26)
-    fn settled(&mut self, (serial, identifier): (u64, u16)) {
+    fn settled(&mut self, (serial, sequence): (u64, usize)) {
         let shared = Arc::clone(&self.shared);
         let Some(link) = self.link_of(serial) else {
             return;
         };
 
-        if link.is_disconnecting() {
+        if link.is_disconnecting() || !link.acknowledgements.settle(sequence) {
             return;
         }
 
@@ -2267,7 +2333,9 @@ impl State {
                 Some(held.saturating_sub(1))
             })
             .ok();
-        link.send(write_puback(identifier));
+        while let Some(identifier) = link.acknowledgements.next() {
+            link.send(write_puback(identifier));
+        }
 
         if is_settled {
             self.disconnect(serial);
@@ -2716,6 +2784,13 @@ impl State {
         else {
             return;
         };
+
+        if link.is_stopping() {
+            subscribing.settle(Err(self.shared.stopped()));
+
+            return;
+        }
+
         let code = acknowledgement.reason_code();
 
         // * a late SUBACK, its bound passed, is read all the same: a grant changes nothing, its
@@ -2899,9 +2974,9 @@ impl State {
 
     // ── Its stop ─────────────────────────────────────────────────────────────────────────────
 
-    // * its stop, once: no down told, a stop is no loss, and no publication taken from it; what it
-    // was handed sent first, what is left failed, each filter let go, what it handed on settled,
-    // then its DISCONNECT of 0x00
+    // * its stop, once: no publication taken from it, and no down told but where a SUBACK or a PUBACK
+    // it awaits is lost with its link; what it was handed sent first, what is left failed, each filter
+    // let go, what it handed on settled, then its DISCONNECT of 0x00
     fn stop(&mut self, done: oneshot::Sender<()>) {
         let shared = Arc::clone(&self.shared);
 
@@ -3023,16 +3098,6 @@ impl State {
             publication.reply.send(Err(stopped.clone())).ok();
         }
 
-        for (_, mut subscribing) in link.subscribing.drain() {
-            subscribing.settle(Err(stopped.clone()));
-        }
-
-        for unsubscribing in link.unsubscribing.values_mut() {
-            if let Some(reply) = unsubscribing.reply.take() {
-                reply.send(Err(stopped.clone())).ok();
-            }
-        }
-
         // ! one filter a packet: one UNSUBSCRIBE of them all may pass its CONNACK's Maximum Packet
         // Size, which its broker ends the link for, its will published
         let mut filters: Vec<String> = Vec::new();
@@ -3106,6 +3171,7 @@ impl State {
     // own: past it, its network connection ended at once
     fn disconnect(&mut self, serial: u64) {
         let timeout = self.shared.connect_timeout;
+        let stopped = self.shared.stopped();
         let Some(link) = self.link_of(serial) else {
             return;
         };
@@ -3120,6 +3186,16 @@ impl State {
             if let Some(timer) = timer.take() {
                 timer.cancel();
             }
+        }
+
+        for (_, mut subscribing) in link.subscribing.drain() {
+            subscribing.settle(Err(stopped.clone()));
+        }
+
+        // * nothing is settled once its DISCONNECT is asked: a message unsettled by now never has its
+        // PUBACK, and those settled behind it go
+        for identifier in link.acknowledgements.settled() {
+            link.send(write_puback(identifier));
         }
 
         // * over a WebSocket, its close of 1000 behind its DISCONNECT, then its broker's close
@@ -3350,8 +3426,19 @@ impl State {
             return;
         };
         let shared = Arc::clone(&self.shared);
-        let was_linked = link.is_up();
+        let tell_loss = link.is_up()
+            || (link.is_stopping()
+                && !link.is_disconnecting()
+                && (!link.in_flight.is_empty()
+                    || link.subscribing.values().any(|held| held.reply.is_some())));
         let End { reason, ending } = end;
+        // * a loss its stop does not tell fails nothing in its own words: what is left fails as that
+        // stop does (spec 15.24)
+        let reason = if link.is_stopping() && !tell_loss {
+            shared.stopped()
+        } else {
+            reason
+        };
 
         self.identifiers = link.next_identifier;
 
@@ -3366,7 +3453,7 @@ impl State {
 
         // ! told before what it awaits fails with it: a listener hears the loss first, so that a
         // publication failed by it is never taken for its broker's refusal (spec 15.21)
-        if was_linked {
+        if tell_loss {
             let down = BrokerDown::new(link.is_taken_over);
 
             shared.listeners.each((
@@ -3375,7 +3462,7 @@ impl State {
             ));
         }
 
-        match core::mem::replace(&mut link.phase, Phase::Linked) {
+        let stops = match core::mem::replace(&mut link.phase, Phase::Linked) {
             Phase::Connecting {
                 reply,
                 timer,
@@ -3387,18 +3474,18 @@ impl State {
 
                 drop(watch);
                 reply.settle(Err(reason.clone()));
+
+                Vec::new()
             }
             Phase::Stopping { replies, timer, .. } => {
                 if let Some(timer) = timer {
                     timer.cancel();
                 }
 
-                for reply in replies {
-                    reply.send(()).ok();
-                }
+                replies
             }
-            Phase::Linked => {}
-        }
+            Phase::Linked => Vec::new(),
+        };
 
         for publication in link.quota.end() {
             publication.reply.send(Err(reason.clone())).ok();
@@ -3429,6 +3516,10 @@ impl State {
         self.end_connection((serial, &mut link), ending);
         link.ended.cancel();
         self.release(serial);
+
+        for reply in stops {
+            reply.send(()).ok();
+        }
     }
 
     // its owner, held while its link stops

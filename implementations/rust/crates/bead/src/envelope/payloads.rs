@@ -1,6 +1,7 @@
 //! The codecs of spec section 17: `raw`, `text` and `json`, the same bytes from every side, and a
 //! codec of a type's own through `serde`: what a procedure's descriptor reads and writes by.
 
+use core::any::TypeId;
 use core::fmt;
 use core::marker::PhantomData;
 use std::error::Error;
@@ -105,6 +106,12 @@ impl From<JsonRefusal> for CodecRefusal {
 /// detail (spec 17.2). A codec that panics is
 /// no refusal but the side's own error: a request is answered `PROCEDURE_FAILED` and the panic
 /// reported (spec 9.0, 17.2).
+///
+/// A client that asks again for a notification with a codec of its application's has that codec write
+/// and read for that ask, beside the ones before it. A clone of a codec is another codec, and each
+/// client side of a descriptor has a clone. One held in an [`Arc`] is the same wherever the `Arc` is
+/// cloned, and one of no size is the same as any other of its type. Two asks read a notification
+/// once when their three codecs are the same, the request's and its answer's among them.
 pub trait PayloadCodec: Send + Sync + fmt::Debug + 'static {
     /// What it reads a payload to, and writes.
     type Value: Send + 'static;
@@ -129,20 +136,58 @@ pub trait PayloadCodec: Send + Sync + fmt::Debug + 'static {
 
     // the full name of the protobuf message it reads and writes, which Bead's own codecs give: two
     // copies generated of one message are one payload, though two types. An application's own codec
-    // names none, and is told apart by its type
+    // names none, and its payload is told apart by its value's type
     #[doc(hidden)]
     fn message(&self) -> Option<&str> {
         None
     }
 
-    // whether `other`, a codec of its type, reads and writes the same schema: one type may serve
-    // several, each value of its own
+    // its type, where Bead makes it and it names no message: that type tells its payload apart, text and
+    // JSON of one string being two
     #[doc(hidden)]
-    fn is_same_schema(&self, _other: &Self) -> bool
+    fn made_by_bead(&self) -> Option<TypeId> {
+        None
+    }
+
+    // whether `other`, of its type, is the same codec, so that one reads for both. ! An application's
+    // may hold what sets two apart, which nothing here can compare: only one that holds nothing is
+    // known the same
+    #[doc(hidden)]
+    fn is_same_codec(&self, _other: &Self) -> bool
     where
         Self: Sized,
     {
-        true
+        size_of::<Self>() == 0
+    }
+}
+
+/// A codec many hold: the same one wherever its `Arc` is cloned. Each `Arc` made anew is another
+/// codec, also where its type holds nothing.
+impl<C: PayloadCodec + ?Sized> PayloadCodec for Arc<C> {
+    type Value = C::Value;
+
+    fn decode(&self, bytes: &Bytes) -> Result<Self::Value, CodecRefusal> {
+        (**self).decode(bytes)
+    }
+
+    fn encode(&self, value: &Self::Value) -> Result<Bytes, CodecRefusal> {
+        (**self).encode(value)
+    }
+
+    fn encoding(&self) -> &'static str {
+        (**self).encoding()
+    }
+
+    fn message(&self) -> Option<&str> {
+        (**self).message()
+    }
+
+    fn made_by_bead(&self) -> Option<TypeId> {
+        (**self).made_by_bead()
+    }
+
+    fn is_same_codec(&self, other: &Self) -> bool {
+        Self::ptr_eq(self, other)
     }
 }
 
@@ -187,6 +232,10 @@ impl PayloadCodec for RawCodec {
     fn encoding(&self) -> &'static str {
         "raw"
     }
+
+    fn made_by_bead(&self) -> Option<TypeId> {
+        Some(TypeId::of::<Self>())
+    }
 }
 
 /// `text`: a string in UTF-8, read strictly, a leading U+FEFF kept (spec 17.4).
@@ -208,6 +257,10 @@ impl PayloadCodec for TextCodec {
 
     fn encoding(&self) -> &'static str {
         "text"
+    }
+
+    fn made_by_bead(&self) -> Option<TypeId> {
+        Some(TypeId::of::<Self>())
     }
 }
 
@@ -231,6 +284,10 @@ impl PayloadCodec for JsonCodec {
 
     fn encoding(&self) -> &'static str {
         "json"
+    }
+
+    fn made_by_bead(&self) -> Option<TypeId> {
+        Some(TypeId::of::<Self>())
     }
 }
 
@@ -313,5 +370,9 @@ impl<T: Serialize + DeserializeOwned + Send + 'static> PayloadCodec for JsonOf<T
 
     fn encoding(&self) -> &'static str {
         "json"
+    }
+
+    fn made_by_bead(&self) -> Option<TypeId> {
+        Some(TypeId::of::<Self>())
     }
 }

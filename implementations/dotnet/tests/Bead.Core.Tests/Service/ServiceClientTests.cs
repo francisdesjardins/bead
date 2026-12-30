@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Bead.Codecs.V1;
 using Bead.Protobuf;
 using Google.Protobuf;
@@ -544,6 +545,46 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
+    public async Task Two_client_sides_of_one_descriptor_written_by_hand_read_a_notification_once()
+    {
+        await using var link = await ServiceLink.Open();
+        var codec = new CountedText();
+        var news = new RequestProcedure<CheckedProcedures, string, string, string, NoFailure>(
+            CheckedProcedures.News.Procedure,
+            new ProcedureBindings<string, string, string> { Admission = AdmissionRule.None, Notification = codec, Request = codec, Result = codec });
+        var server = new ServiceServer<CheckedProcedures>([news]);
+        var heard = Channel.CreateUnbounded<string>();
+
+        server.On(news, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        server.Offer(link.Server);
+
+        await using var first = await Hearing("first");
+        await using var second = await Hearing("second");
+
+        var before = codec.Read;
+
+        await server.NotifierOf(news)("flash").WaitAsync(Patience, Cancelled);
+        Assert.Equal(["first flash", "second flash"], new[]
+        {
+            await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled),
+            await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled),
+        });
+        Assert.Equal(1, codec.Read - before);
+
+        // a client side of its own each time
+        Task<INotificationRegistration> Hearing(string name)
+        {
+            return new ServiceClient<CheckedProcedures>([news], link.Client).NotificationOf(news).Register("news", async (value) =>
+            {
+                await heard.Writer.WriteAsync($"{name} {value}", Cancelled);
+            }).WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
     public async Task Answers_PAYLOAD_INVALID_to_a_command_its_rules_refuse_before_its_resolver()
     {
         await using var link = await ServiceLink.Open();
@@ -636,5 +677,31 @@ public sealed class ServiceClientTests
         Assert.Null(steps[0].Error);
         Assert.Equal((DebugDirection.Rx, (uint?)null), (steps[1].Step.Direction, steps[1].Step.CallId));
         Assert.Equal((ushort)ProtocolCode.PayloadInvalid, Assert.IsType<FailureException>(steps[1].Error).Code);
+    }
+
+    // a text codec as an application writes one, which counts what it reads
+    private sealed class CountedText : IPayloadCodec<string>
+    {
+        private int _read;
+
+        public int Read
+        {
+            get
+            {
+                return Volatile.Read(ref _read);
+            }
+        }
+
+        public string Decode(ReadOnlyMemory<byte> payload)
+        {
+            Interlocked.Increment(ref _read);
+
+            return PayloadCodecs.Text.Decode(payload);
+        }
+
+        public ReadOnlyMemory<byte> Encode(string value)
+        {
+            return PayloadCodecs.Text.Encode(value);
+        }
     }
 }

@@ -32,6 +32,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   side built first did, and the later ones went nowhere, with no error. On the C# side, `GetNotification` gives another
   object for other rules or another `Unsubscribe`, where it gave one for each set of types. Keep an `Unsubscribe`
   outside of what asks if your code compares what it is given.
+- **Breaking:** on the C# and Rust sides, as on the TypeScript side, a codec or a serializer that you write yourself
+  works for the ask that gave it. When one client asked twice for a notification with the same types, the first
+  codec wrote and read for both, and the second never ran, with no error. The codec of the ask that subscribes now
+  writes the request, and each ask reads the notifications by its own. A server can notify in the form it was asked
+  in, so an ask that joins gets the other's form until the subscription ends, also once the ask that opened it has
+  left. What its codec refuses, its callback does not get, and the router reports a `PAYLOAD_UNDECODABLE` on `Error`
+  or `on_error`. What its codec misreads, degrees of another unit, say, its callback gets as a wrong value, with no
+  error. Both callbacks got the first codec's value before. Have each codec refuse the other's form or read both, or
+  give each a client. On the C# side, `GetNotification` gives another object for another serializer, and each one
+  that a callback listens by reads every notification: keep yours outside of what asks, and make it a class, since a
+  struct is another object each time you give it. On the Rust side, a clone is another codec, and each client side of a
+  descriptor that you write has a clone. To have one read for every ask, hold each of yours, the codecs of the request
+  and of its answer too, in an `Arc`, now a `PayloadCodec`, and clone that. The Rust side also takes two types of
+  codec for one type of value, one of them yours, where it refused the second. The codecs that beadc writes, and
+  Bead's own, work as before.
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build
   it, and its `.gitignore` leaves that folder out, where 0.22.0 had you download and commit them. Commit
   `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
@@ -83,6 +98,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   nothing called, which the project's build refuses.
 - Whole beadc outputs include protobuf extensions of their messages when the extension is declared
   in a file nothing imports.
+- C# and Rust send MQTT 5 PUBACKs in PUBLISH receive order. When you stop with one message still
+  unsettled, the PUBACKs of those settled behind it go before the DISCONNECT.
+- MQTT 5 reports a link lost during stop before failing requests awaiting SUBACK or PUBACK, on a
+  DISCONNECT of 0x87 too. Where no loss is reported, what is left fails as stopped.
+- On the TypeScript and Rust sides, as on the C# side, an MQTT 5 unsubscription under way when you stop its adapter
+  can still succeed or be refused by its broker's answer. It failed as stopped once what the stop was handed had
+  gone. With no answer it fails at its own connect timeout, or as its link ends. The stop does not wait for it.
+- On the TypeScript side, an MQTT 5 unsubscription hears its broker's answer behind a message you have not settled
+  yet. It timed out, and a refusal was lost. An answer behind a second such message still goes unheard.
+- On the TypeScript side, an MQTT 5 publication at most once that its adapter's stop leaves unwritten fails with
+  `the link of <id> stopped` where no loss is reported. It said that the link went down.
+- On the C# side, an MQTT 5 stop settles after the subscriptions and unsubscriptions its broker left unanswered. It
+  could settle just before them.
+- A C# MQTT 5 stop settles in its bounds when it, or a call before it, was made under a
+  `SynchronizationContext` that runs nothing.
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
   or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
   names both services and the type. Rename one service or change what the output selects.

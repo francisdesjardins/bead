@@ -7,6 +7,7 @@ use core::any::{Any, TypeId};
 use core::fmt;
 use core::pin::Pin;
 use core::task::Poll;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -145,6 +146,12 @@ trait NotificationReader: Any + Send + Sync {
 
 // a copy, held by what it reads for
 type Reader = Arc<dyn NotificationReader>;
+
+// what finds a copy among many. ! By key: a codec written in place is a copy for each callback, and a
+// list searched for each grows with their square
+fn address_of(copy: &Reader) -> usize {
+    Arc::as_ptr(copy).addr()
+}
 
 // what a copy read, its type set aside
 type Read = Box<dyn Any + Send>;
@@ -501,12 +508,10 @@ impl State {
             .or(self.subscriber.as_ref())
             .or_else(|| self.copies.first())?;
         let mut rest: Vec<Reader> = Vec::new();
+        let mut listed = HashSet::new();
 
         for Listening { copy, .. } in self.hearing().iter().map(AsRef::as_ref) {
-            if !core::iter::once(first)
-                .chain(&rest)
-                .any(|held| Arc::ptr_eq(held, copy))
-            {
+            if !Arc::ptr_eq(first, copy) && listed.insert(address_of(copy)) {
                 rest.push(Arc::clone(copy));
             }
         }
@@ -621,16 +626,21 @@ impl NotificationLike for NotificationShared {
         // ! once it is read and traced, never before: one taken away meanwhile, or dropped with its
         // connection, hears nothing more. One registered meanwhile hears it when its copy read it
         let listening = locked(&self.state).hearing().to_vec();
+        let by_copy: HashMap<_, _> = others
+            .iter()
+            .map(|reading| (address_of(&reading.copy), reading))
+            .collect();
         // in the order they registered, whichever copy reads for each. One that panics before it
         // gives its future has settled: reported in this turn, the ones after it called
         let settling = listening
             .iter()
             .filter_map(|held| {
-                let read = readings()
-                    .find(|reading| Arc::ptr_eq(&reading.copy, &held.copy))?
-                    .read
-                    .as_ref()
-                    .ok()?;
+                let reading = if Arc::ptr_eq(&first.copy, &held.copy) {
+                    &first
+                } else {
+                    by_copy.get(&address_of(&held.copy))?
+                };
+                let read = reading.read.as_ref().ok()?;
 
                 caught(("a callback", || (held.call)(read)))
                     .map_err(|panicked| self.router.report(&panicked.into(), None))
@@ -642,33 +652,13 @@ impl NotificationLike for NotificationShared {
     }
 }
 
-// one copy of a notification, typed by the codecs it was asked for with, the first ask's: by them its
-// handles write their request and read its answer, and it reads the notifications
+// one copy of a notification, by the codecs it was asked for with: by them its handles write their
+// request and read its answer, and it reads the notifications, since a server writes both in the form
+// it was asked in
 struct NotificationCopy<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> {
     request: Arc<Req>,
     result: Arc<Res>,
     codec: Not,
-}
-
-// a codec of a copy, as the requester of each of its handles holds it. ! One codec for a request, its
-// answer and the notifications: a server writes them in the form it was asked in
-#[derive(Debug)]
-struct OfCopy<C>(Arc<C>);
-
-impl<C: PayloadCodec> PayloadCodec for OfCopy<C> {
-    type Value = C::Value;
-
-    fn decode(&self, bytes: &Bytes) -> Result<Self::Value, CodecRefusal> {
-        self.0.decode(bytes)
-    }
-
-    fn encode(&self, value: &Self::Value) -> Result<Bytes, CodecRefusal> {
-        self.0.encode(value)
-    }
-
-    fn encoding(&self) -> &'static str {
-        self.0.encoding()
-    }
 }
 
 impl<Req, Res, Not> NotificationReader for NotificationCopy<Req, Res, Not>
@@ -811,7 +801,7 @@ impl NotificationRegistration {
 pub struct Notification<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> {
     shared: Arc<NotificationShared>,
     copy: Arc<NotificationCopy<Req, Res, Not>>,
-    requester: Request<OfCopy<Req>, OfCopy<Res>>,
+    requester: Request<Arc<Req>, Arc<Res>>,
     unsubscribe: Option<Unsubscribe<Res::Value>>,
 }
 
@@ -932,55 +922,67 @@ enum Way {
     },
 }
 
-// what a payload is told apart by: its message's full name where its codec names one, two copies
-// generated of it being two types, else its codec's type
+// what names a payload whatever its value: its message, two copies generated of it being two types, or
+// the codec Bead makes that reads it
+#[derive(PartialEq, Eq)]
+enum PayloadName {
+    Message(String),
+    Codec(TypeId),
+}
+
+// what a payload is told apart by: its name where both have one, else its value's type
+#[derive(PartialEq, Eq)]
 struct PayloadIdentity {
-    codec: TypeId,
-    message: Option<String>,
+    value: TypeId,
+    name: Option<PayloadName>,
 }
 
 impl PayloadIdentity {
     fn of<C: PayloadCodec>(codec: &C) -> Self {
+        let message = codec.message().map(str::to_owned);
+
         Self {
-            codec: TypeId::of::<C>(),
-            message: codec.message().map(str::to_owned),
+            value: TypeId::of::<C::Value>(),
+            name: message
+                .map(PayloadName::Message)
+                .or_else(|| codec.made_by_bead().map(PayloadName::Codec)),
         }
+    }
+
+    fn is_named_otherwise(&self, other: &Self) -> bool {
+        self.name.is_some() && other.name.is_some() && self.name != other.name
     }
 
     fn is_same_as(&self, other: &Self) -> bool {
-        match (&self.message, &other.message) {
-            (Some(message), Some(asked)) => message == asked,
-            _ => self.codec == other.codec,
+        if self.name.is_some() && other.name.is_some() {
+            return self.name == other.name;
         }
+
+        self.value == other.value
     }
 }
 
-// what a notification is asked for with beside its procedure: its window, and its three payloads,
-// its request's, its result's and its own
-struct Asked {
-    window: Option<u64>,
-    payloads: [PayloadIdentity; 3],
-}
+// a notification's three payloads: its request's, its result's and its own
+type Payloads = [PayloadIdentity; 3];
 
 /// A notification a manager made, kept for its life: asked for again, the same is given, or its
 /// copy of the codecs asked for.
 pub(super) struct Known {
-    asked: Asked,
+    // each set of payloads it was asked for with
+    payloads: Vec<Payloads>,
     shared: Arc<NotificationShared>,
 }
 
 impl Known {
     // why another asked for is not this one
-    fn refusal_of(&self, procedure: &Procedure, asked: &Asked) -> Option<ProgrammerError> {
-        let held = &self.asked;
+    fn refusal_of(
+        &self,
+        procedure: &Procedure,
+        (window, payloads): (Option<u64>, &Payloads),
+    ) -> Option<ProgrammerError> {
+        let held = self.shared.window;
         let difference = difference_of(&self.shared.procedure, procedure).or_else(|| {
-            (held.window != asked.window).then(|| {
-                format!(
-                    "{}, not {}",
-                    window_of(held.window),
-                    window_of(asked.window)
-                )
-            })
+            (held != window).then(|| format!("{}, not {}", window_of(held), window_of(window)))
         });
 
         if let Some(difference) = difference {
@@ -990,13 +992,18 @@ impl Known {
             )));
         }
 
-        let are_same = held
+        let each = |held| Iterator::zip(<[PayloadIdentity]>::iter(held), payloads);
+        let are_same = self
             .payloads
             .iter()
-            .zip(&asked.payloads)
-            .all(|(held, asked)| held.is_same_as(asked));
+            .any(|held| each(held).all(|(held, asked)| held.is_same_as(asked)));
+        // ! a codec that names nothing is the same as two of other names, and never makes them one
+        let is_another = self
+            .payloads
+            .iter()
+            .any(|held| each(held).any(|(held, asked)| held.is_named_otherwise(asked)));
 
-        (!are_same).then(|| {
+        (is_another || !are_same).then(|| {
             ProgrammerError::new(format!(
                 "{}/{} is already a notification of other payloads",
                 procedure.service_id, procedure.procedure_id
@@ -1064,21 +1071,19 @@ where
 
     let key = (procedure.service_id, procedure.procedure_id);
     let window = dependencies.window;
-    let asked = Asked {
-        window,
-        payloads: [
-            PayloadIdentity::of(&dependencies.request),
-            PayloadIdentity::of(&dependencies.result),
-            PayloadIdentity::of(&dependencies.notification),
-        ],
-    };
+    let payloads = [
+        PayloadIdentity::of(&dependencies.request),
+        PayloadIdentity::of(&dependencies.result),
+        PayloadIdentity::of(&dependencies.notification),
+    ];
     // ! one lock from the look to the insertion, so two first asks at once are given one
     // notification. No codec is cloned nor dropped under it: what is not taken goes with the
     // arguments, after it, since a codec is the application's code
     let mut notifications = locked(&manager.notifications);
     let known = notifications.get(&key);
 
-    if let Some(refusal) = known.and_then(|known| known.refusal_of(procedure, &asked)) {
+    if let Some(refusal) = known.and_then(|known| known.refusal_of(procedure, (window, &payloads)))
+    {
         return Err(refusal);
     }
 
@@ -1109,8 +1114,8 @@ where
             manager: Arc::clone(&manager.inner),
             procedure: procedure.clone(),
             dependencies: RequestDependencies {
-                request: OfCopy(Arc::clone(&copy.request)),
-                result: OfCopy(Arc::clone(&copy.result)),
+                request: Arc::clone(&copy.request),
+                result: Arc::clone(&copy.result),
                 validate: dependencies.validate,
                 fail_fast: dependencies.fail_fast,
             },
@@ -1162,10 +1167,15 @@ where
         spent
     };
 
-    notifications.entry(key).or_insert_with(|| Known {
-        asked,
+    let known = notifications.entry(key).or_insert_with(|| Known {
+        payloads: Vec::new(),
         shared: Arc::clone(&shared),
     });
+
+    if !known.payloads.contains(&payloads) {
+        known.payloads.push(payloads);
+    }
+
     drop(notifications);
     drop(spent);
 
@@ -1178,8 +1188,7 @@ where
 }
 
 // the copy of a notification made for the codecs asked for, when one was. ! Of their types is not
-// enough: one codec of a message by its descriptor serves every schema, and writes a message of its
-// own alone
+// enough: one type serves every schema of a message, or every form an application's codec holds
 fn copy_of<Req, Res, Not>(
     shared: &Arc<NotificationShared>,
     asked: &NotificationDependencies<Req, Res, Not>,
@@ -1195,9 +1204,9 @@ where
         Arc::downcast::<NotificationCopy<Req, Res, Not>>(copy)
             .ok()
             .filter(|copy| {
-                copy.request.is_same_schema(&asked.request)
-                    && copy.result.is_same_schema(&asked.result)
-                    && copy.codec.is_same_schema(&asked.notification)
+                asked.request.is_same_codec(&copy.request)
+                    && asked.result.is_same_codec(&copy.result)
+                    && asked.notification.is_same_codec(&copy.codec)
             })
     })
 }

@@ -81,17 +81,37 @@ public static class PayloadCodecs
         return new FunctionCodec<T>(decode, encode);
     }
 
+    /// <summary>
+    /// Whether two codecs are one: a message's by its type, one of two functions by those functions, and
+    /// any other the same object.
+    /// </summary>
+    // ! never by `Equals`, which a codec may define: this runs under a manager's lock
+    internal static bool AreSame<T>(IPayloadCodec<T> known, IPayloadCodec<T> asked)
+    {
+        return ReferenceEquals(known, asked)
+            || (known is IMessageCodec && known.GetType() == asked.GetType())
+            || (known is FunctionCodec<T> functions && asked is FunctionCodec<T> others && functions.IsOf(others));
+    }
+
     // a codec of two functions, which it calls as they are
     private sealed class FunctionCodec<T>(Func<ReadOnlyMemory<byte>, T> decode, Func<T, ReadOnlyMemory<byte>> encode) : IPayloadCodec<T>
     {
+        private readonly Func<ReadOnlyMemory<byte>, T> _decode = decode;
+        private readonly Func<T, ReadOnlyMemory<byte>> _encode = encode;
+
         public T Decode(ReadOnlyMemory<byte> payload)
         {
-            return decode(payload);
+            return _decode(payload);
         }
 
         public ReadOnlyMemory<byte> Encode(T value)
         {
-            return encode(value);
+            return _encode(value);
+        }
+
+        public bool IsOf(FunctionCodec<T> other)
+        {
+            return _decode == other._decode && _encode == other._encode;
         }
     }
 }

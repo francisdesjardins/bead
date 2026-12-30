@@ -303,8 +303,9 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
     // that its DISCONNECT is read
     private async Task Closing(CancellationToken bound)
     {
-        // on its own, never under what disposed it
-        await Task.Yield();
+        // ! on its own, never under what disposed it nor on its caller's context: a stop whose caller
+        // blocks would wait its whole bound for it, its connection left open
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
         try
         {
@@ -789,8 +790,9 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
     // to its end; within the close bound and, once its DISCONNECT went, its stop's bound
     private async Task Closing(WebSocketWire wire, CancellationToken stop)
     {
-        // ! on its own, never under the gate of what handed it its socket
-        await Task.Yield();
+        // ! on its own, never under the gate of what handed it its socket, nor on that caller's
+        // context: a stop whose caller blocks would never settle
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
         var socket = Connected;
         var drained = new byte[DrainBytes];

@@ -222,6 +222,9 @@ interface IIncarnation {
   ending: Promise<void> | undefined;
   /** What its awaited operations are failed with as it ends. */
   readonly failures: Set<(error: Error) => void>;
+  readonly subscriptions: Set<(error: Error) => void>;
+  /** What each unsubscription without its UNSUBACK is failed with as its link ends, never before. */
+  readonly unsubscriptions: Set<(error: Error) => void>;
   /**
    * The filter each topic's SUBSCRIBE named, by its topic, from its SUBSCRIBE until its UNSUBACK:
    * what its UNSUBSCRIBE names, and what its stop lets go. Each SUBSCRIBE's its own record, so that
@@ -295,6 +298,8 @@ interface IIncarnation {
   requests: number;
   /** What judges each SUBSCRIBE's answer as it is read, and its place, by its Packet Identifier. */
   readonly subscribing: Map<number, { judge: Judge; place: number }>;
+  /** What judges each unsubscription by its UNSUBACK's code, by its Packet Identifier. */
+  readonly unsubscribing: Map<number, (code: number) => void>;
   /** Its messages handed on at least once and not settled. */
   unsettled: number;
   /** What each publication at most once not yet written is failed with as its link ends. */
@@ -990,7 +995,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   };
 
   const live = (): IIncarnation | undefined => {
-    return current?.isLinked === true && !current.isRetired && current.client.connected
+    return current?.isLinked === true && current.ending === undefined && current.client.connected
       ? current
       : undefined;
   };
@@ -1001,8 +1006,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     incarnation.unsettled = 0;
   };
 
-  // * an incarnation ended: what it awaits failed, what it holds let go, its client discarded with
-  // no packet of its own; `down` told once, where it was up
+  // * an incarnation ended: `down` told once, then the pending operations failed and its client
+  // discarded with no packet of its own
   const retire = (
     incarnation: IIncarnation,
     error: Error,
@@ -1012,24 +1017,56 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       return;
     }
 
-    const wasLinked = incarnation.isLinked;
+    const tellLoss =
+      incarnation.isLinked &&
+      (incarnation.ending === undefined ||
+        incarnation.inFlight > 0 ||
+        incarnation.subscriptions.size > 0);
 
     incarnation.isRetired = true;
     incarnation.isLinked = false;
+    forget(incarnation);
 
-    for (const fail of [...incarnation.failures, ...incarnation.unwritten]) {
-      fail(error);
+    if (current === incarnation && incarnation.ending === undefined) {
+      current = undefined;
+    }
+
+    if (tellLoss) {
+      // ! each within a guard: its participant hears its loss though a listener ahead of it throws
+      emitter.emitEach('down', {
+        onError: noop,
+        params: [{ isTakenOver: incarnation.isTakenOver }],
+      });
+    }
+
+    // * a loss its stop does not tell fails nothing in its own words: what is left fails as that stop
+    // does (spec 15.24)
+    const reason =
+      incarnation.ending !== undefined && !tellLoss
+        ? new GenericError(`the link of ${id} stopped`)
+        : error;
+
+    for (const fail of [
+      ...incarnation.failures,
+      ...incarnation.subscriptions,
+      ...incarnation.unsubscriptions,
+      ...incarnation.unwritten,
+    ]) {
+      fail(reason);
     }
 
     for (const { fail } of incarnation.waiting.splice(0)) {
-      fail(error);
+      fail(reason);
     }
 
     incarnation.failures.clear();
+    incarnation.subscriptions.clear();
+    incarnation.unsubscriptions.clear();
     incarnation.reasons.clear();
     incarnation.refusals.clear();
     incarnation.filters.clear();
     incarnation.subscribing.clear();
+    incarnation.unsubscribing.clear();
     incarnation.publishing.clear();
     incarnation.drained?.();
     incarnation.settled?.();
@@ -1054,20 +1091,6 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       queueMicrotask(end);
     } else {
       end();
-    }
-
-    if (current === incarnation) {
-      current = undefined;
-    }
-
-    forget(incarnation);
-
-    if (wasLinked) {
-      // ! each within a guard: its participant hears its loss though a listener ahead of it throws
-      emitter.emitEach('down', {
-        onError: noop,
-        params: [{ isTakenOver: incarnation.isTakenOver }],
-      });
     }
   };
 
@@ -1191,10 +1214,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       const timer = afterConnectTimeout(done);
 
       incarnation.drained = () => {
-        if (
-          incarnation.isRetired ||
-          (incarnation.waiting.length === 0 && incarnation.inFlight === 0)
-        ) {
+        if (incarnation.waiting.length === 0 && incarnation.inFlight === 0) {
           done();
         }
       };
@@ -1252,15 +1272,12 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     });
   };
 
-  // * its stop, once: no down told, a stop is no loss, and no publication taken from it; what it
-  // was handed sent, what is left failed, one at most once last (spec 15.24), each filter let go,
+  // * its stop, once: what it was handed sent, what is left failed, each filter let go,
   // each message it handed on settled, then its DISCONNECT of 0x00 sent
   const endOf = async (incarnation: IIncarnation): Promise<void> => {
     // * one connectTimeout from its stop's call: what it was handed, then its UNSUBACKs, then the
     // settles
     const deadline = platform.performance.now() + connectTimeout;
-
-    incarnation.isLinked = false;
 
     // ! before any packet awaiting its answer is let go below, whose PUBACK it waits on: what it
     // was handed goes first, so that its broker reads it before the DISCONNECT
@@ -1302,8 +1319,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     }
 
     incarnation.isRetired = true;
+    incarnation.isLinked = false;
     incarnation.isStopping = true;
     incarnation.filters.clear();
+
+    for (const fail of incarnation.subscriptions) {
+      fail(stopped);
+    }
 
     // * MQTT.js reads on past each message it holds, to its broker's end, and writes no PUBACK of it
     for (const drop of incarnation.held) {
@@ -1355,16 +1377,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       incarnation.client.end(true);
     }
 
-    for (const fail of incarnation.unwritten) {
+    for (const fail of [...incarnation.unwritten, ...incarnation.unsubscriptions]) {
       fail(stopped);
     }
 
     forget(incarnation);
-
-    // ! only now, so that a stop asked again settles with this one and a start is refused until then
-    if (current === incarnation) {
-      current = undefined;
-    }
   };
 
   // * MQTT.js reads on past each message it holds, and writes no PUBACK of it
@@ -1734,6 +1751,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       drained: undefined,
       ending: undefined,
       failures: new Set(),
+      subscriptions: new Set(),
+      unsubscriptions: new Set(),
       filters: new Map(),
       held: new Set(),
       guard: undefined,
@@ -1760,6 +1779,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       requests: 0,
       settled: undefined,
       subscribing: new Map(),
+      unsubscribing: new Map(),
       unlinked: undefined,
       unsettled: 0,
       unwritten: new Set(),
@@ -2074,7 +2094,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             failWith(new GenericError(`the link of ${id} ended before its CONNACK: ${what}`));
           },
           // * in every phase: its start failed where no CONNACK put its link up, its link lost once
-          // one did, its stop ended once it began, while its DISCONNECT is unwritten, no down told
+          // one did, its stop ended once it began, while its DISCONNECT is unwritten, its down told
+          // where it awaits a SUBACK or a PUBACK
           lost: (what) => {
             held.isRefused = true;
             endAfterRead(held, () => {
@@ -2125,6 +2146,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
             if (
               code === REASON.NOT_AUTHORIZED &&
+              // * at its stop each fails with its link, its down told first (spec 15.27)
+              held.ending === undefined &&
               !held.isRefusalTold &&
               [held.firstUnanswerable, ...held.publishing.values()].every((place) => {
                 return place > first;
@@ -2155,6 +2178,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
               held.subscribing.delete(identifier);
               asked?.judge({ code });
+            } else {
+              const judge = held.unsubscribing.get(identifier);
+
+              held.unsubscribing.delete(identifier);
+
+              // ! where each packet before it was handled, so that a message its broker sent first is
+              // heard first (spec 15.21); MQTT.js judges any other as it reads it
+              if (!held.isRetired && held.received >= (held.guard?.handed ?? 0)) {
+                judge?.(code);
+              }
             }
           },
           onRefusal: ({ code, identifier, type }) => {
@@ -2183,7 +2216,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     const filter = record?.filter ?? key;
     let timer: TimeoutId | undefined;
 
-    return awaited<void>(incarnation, {
+    const left = awaited<void>(incarnation, {
+      among: incarnation.unsubscriptions,
       begin: ({ reject, resolve }) => {
         // ! one free, or MQTT.js would queue it unsaid: its filter kept for its stop (spec 15.27)
         if (incarnation.identifiers.isFull) {
@@ -2201,15 +2235,44 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             )
           );
         });
-        // ! its request never given up: MQTT.js reads a late UNSUBACK, which drops its record
-        incarnation.client.unsubscribe(filter, (error, unsuback) => {
-          if (isLostBy(incarnation, { answer: unsuback, error })) {
+        // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing it
+        // (spec 15.27): its guard trips on any other, so none reaches here
+        const judge = (code: number): void => {
+          if (code !== REASON.SUCCESS && code !== REASON.NO_SUBSCRIPTION_EXISTED) {
+            reject(
+              new GenericError(
+                `the broker of ${id} refused to let the subscription to ${filter} go: ${reasonOf(code)}`
+              )
+            );
+
             return;
           }
 
-          // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing
-          // it (spec 15.27): its guard trips on any other, so none reaches here; read before
-          // MQTT.js's own failure, which it gives beside a code of 0x80 or more and names no code
+          // ! the record it let go alone: a SUBSCRIBE asked again meanwhile keeps its own
+          if (record !== undefined && incarnation.filters.get(key) === record) {
+            incarnation.filters.delete(key);
+          }
+
+          resolve();
+        };
+        // ! MQTT.js writes it within this call, or not at all
+        const identified = (packet: Packet): void => {
+          if (packet.cmd === 'unsubscribe' && packet.messageId !== undefined) {
+            incarnation.unsubscribing.set(packet.messageId, judge);
+          }
+        };
+
+        incarnation.client.on('packetsend', identified);
+        // ! its request never given up: MQTT.js reads a late UNSUBACK, which drops its record
+        incarnation.client.unsubscribe(filter, (error, unsuback) => {
+          // ! once its stop's DISCONNECT is asked, the purge before it gives MQTT.js's own error, no
+          // word of its broker's
+          if (incarnation.isStopping || isLostBy(incarnation, { answer: unsuback, error })) {
+            return;
+          }
+
+          // ! read before MQTT.js's own failure, which it gives beside a code of 0x80 or more and
+          // names no code
           const code = (unsuback as { granted?: number[] } | undefined)?.granted?.[0];
 
           if (code === undefined) {
@@ -2218,25 +2281,19 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             return;
           }
 
-          if (code !== REASON.SUCCESS && code !== REASON.NO_SUBSCRIPTION_EXISTED) {
-            reject(
-              new GenericError(
-                `the broker of ${id} refused to let the subscription to ${filter} go: ${reasonOf(code)}`
-              )
-            );
-          } else {
-            // ! the record it let go alone: a SUBSCRIBE asked again meanwhile keeps its own
-            if (record !== undefined && incarnation.filters.get(key) === record) {
-              incarnation.filters.delete(key);
-            }
-
-            resolve();
-          }
+          judge(code);
         });
+        incarnation.client.off('packetsend', identified);
       },
-    }).finally(() => {
-      platform.clearTimeout(timer);
     });
+    const settled = (): void => {
+      platform.clearTimeout(timer);
+    };
+
+    left.then(settled, settled);
+
+    // ! handed back as it is, never through a `finally`, which would tell its failure behind its stop
+    return left;
   };
 
   const adapter: IMqttBrokerAdapter = {
@@ -2322,6 +2379,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
       return new Promise<BrokerPublished>((resolve, reject) => {
         let isSent = false;
+        const sent = (): void => {
+          incarnation.inFlight -= 1;
+          release(incarnation);
+        };
         const entry = {
           fail: (error: Error) => {
             signal?.removeEventListener('abort', leave);
@@ -2381,12 +2442,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                 );
               },
               signal,
-            })
-              .finally(() => {
-                incarnation.inFlight -= 1;
-                release(incarnation);
-              })
-              .then(resolve, reject);
+            }).then(
+              (published) => {
+                resolve(published);
+                sent();
+              },
+              (error: unknown) => {
+                reject(toError(error));
+                sent();
+              }
+            );
           },
         };
         // * a publication that waits on the quota leaves it unsent as its signal aborts, its link kept
@@ -2432,7 +2497,14 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       }
 
       incarnation.ending ??= endOf(incarnation);
-      await incarnation.ending;
+
+      try {
+        await incarnation.ending;
+      } finally {
+        if (current === incarnation) {
+          current = undefined;
+        }
+      }
     },
     subscribe: (topic, subscription?: IBrokerSubscription) => {
       const group = subscription?.group;
@@ -2462,6 +2534,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       let timer: TimeoutId | undefined;
 
       const subscribed = awaited<void>(incarnation, {
+        among: incarnation.subscriptions,
         begin: ({ reject, resolve }) => {
           // ! one free, or MQTT.js would queue it unsaid (spec 15.27)
           if (incarnation.identifiers.isFull) {
@@ -2476,6 +2549,12 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
           // * the SUBACK's one code, its broker's own, its guard tripping on a count other than one
           const judge: Judge = ({ code, end }) => {
+            if (incarnation.ending !== undefined) {
+              reject(new GenericError(`the link of ${id} stopped`));
+
+              return;
+            }
+
             if (code === 1) {
               resolve();
 
@@ -2543,7 +2622,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
             // ! its own record alone, on its link up: one asked again meanwhile keeps its own, and
             // a stop under way lets it go itself
-            if (incarnation.isLinked && incarnation.filters.get(key) === record) {
+            if (
+              incarnation.isLinked &&
+              incarnation.ending === undefined &&
+              incarnation.filters.get(key) === record
+            ) {
               letGoOf(incarnation, { key, record }).catch(noop);
             }
           });

@@ -85,6 +85,608 @@ async fn tells_its_mqtt_link_lost_before_it_fails_a_pending_subscription_and_pub
     patience(PATIENCE, adapter.stop()).await.unwrap();
 }
 
+struct StopLossOrder(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+impl BrokerListener for StopLossOrder {
+    fn on_down(&self, _loss: BrokerDown) {
+        self.0.send("down").ok();
+    }
+}
+
+struct LossWitness {
+    order: tokio::sync::mpsc::UnboundedSender<&'static str>,
+    event: &'static str,
+}
+
+impl std::task::Wake for LossWitness {
+    fn wake(self: Arc<Self>) {
+        self.order.send(self.event).ok();
+    }
+}
+
+fn watch_pending<T>(pending: &mut BoxFuture<T>, witness: LossWitness) {
+    let waker = core::task::Waker::from(Arc::new(witness));
+    let mut context = core::task::Context::from_waker(&waker);
+
+    assert!(pending.as_mut().poll(&mut context).is_pending());
+}
+
+// spec 15.24
+#[tokio::test]
+async fn tells_its_mqtt_link_lost_while_stopping_before_pending_operations_fail_and_the_stop_settles()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    let mut subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+    link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+    let mut publishing = adapter.publish(publication(inbox(), &[1]));
+    link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+
+    let (order, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    adapter.listen(Arc::new(StopLossOrder(order.clone())));
+    let mut stopping = adapter.stop();
+
+    // The one-shot wakers record completion before the test polls the results again.
+    watch_pending(
+        &mut subscribing,
+        LossWitness {
+            order: order.clone(),
+            event: "subscribe",
+        },
+    );
+    watch_pending(
+        &mut publishing,
+        LossWitness {
+            order: order.clone(),
+            event: "publish",
+        },
+    );
+    watch_pending(
+        &mut stopping,
+        LossWitness {
+            order,
+            event: "stop",
+        },
+    );
+
+    link.cut();
+    assert_eq!(
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+        Some("down")
+    );
+    let mut failures = [
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+    ];
+    failures.sort_unstable();
+    assert_eq!(failures, [Some("publish"), Some("subscribe")]);
+    assert_eq!(
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+        Some("stop")
+    );
+
+    let subscribed = patience(PATIENCE, subscribing).await.unwrap().unwrap_err();
+    let published = patience(PATIENCE, publishing).await.unwrap().unwrap_err();
+    for failure in [subscribed, published] {
+        assert!(message_of(&failure).contains("went down"), "{failure}");
+    }
+    patience(PATIENCE, stopping).await.unwrap();
+}
+
+// spec 15.24, 15.27
+#[tokio::test]
+async fn tells_its_down_before_a_subscription_without_its_suback_fails_with_its_link_as_that_link_ends_at_its_stop_refused_by_no_disconnect_of_0x87()
+ {
+    for (end, said) in [
+        (
+            Some(0x87),
+            "the link of ada was lost: DISCONNECT 0x87, Not authorized",
+        ),
+        (Some(0x8E), "the link of ada was taken over"),
+        (None, "the link of ada went down"),
+    ] {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let mut subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+
+        link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+        let (order, mut observed) = tokio::sync::mpsc::unbounded_channel();
+
+        adapter.listen(Arc::new(StopLossOrder(order.clone())));
+        watch_pending(
+            &mut subscribing,
+            LossWitness {
+                order,
+                event: "subscribe",
+            },
+        );
+
+        let stopping = spawn(adapter.stop());
+
+        // * its UNSUBACK withheld, whose coming would have its stop ask its DISCONNECT
+        link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+        if let Some(code) = end {
+            link.send(disconnect(code));
+        } else {
+            link.end();
+        }
+
+        for event in ["down", "subscribe"] {
+            assert_eq!(
+                patience(PATIENCE, observed.recv()).await.unwrap(),
+                Some(event),
+                "{said}"
+            );
+        }
+
+        patience(PATIENCE, stopping).await.unwrap().unwrap();
+
+        let failure = patience(PATIENCE, subscribing).await.unwrap().unwrap_err();
+
+        assert!(
+            matches!(failure, BrokerError::Failed { .. }),
+            "not refused: {failure:?}"
+        );
+        assert!(message_of(&failure).starts_with(said), "{failure}");
+        assert_eq!(heard.downs(), [down(end == Some(0x8E))], "{said}");
+    }
+}
+
+// docs/support.md, Differences, "What is asked of an MQTT 5 adapter between its CONNACK and its
+// start's end"; spec 15.24
+#[tokio::test]
+async fn sends_in_the_order_asked_what_it_is_asked_to_publish_as_soon_as_its_mqtt_link_says_it_is_up()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let starting = spawn(adapter.start(BrokerStart::default()));
+    let link = script.link(PATIENCE).await.unwrap();
+
+    link.send(connack(&Connack::default()));
+    until(|| adapter.is_linked()).await;
+
+    let publishing: Vec<_> = (0..8_u8)
+        .map(|index| adapter.publish(publication(inbox(), &[index])))
+        .collect();
+
+    until(|| link.of(Kind::Publish).len() == 8).await;
+    assert_eq!(
+        payloads_of(&link.of(Kind::Publish)),
+        [0, 1, 2, 3, 4, 5, 6, 7]
+    );
+    patience(PATIENCE, starting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    drop(publishing);
+}
+
+// spec 15.26
+#[tokio::test]
+async fn fails_by_its_mqtt_link_s_loss_behind_its_down_an_unsubscription_without_its_unsuback_at_its_stop_beside_a_subscription_awaited_or_lets_it_go_at_an_unsuback_that_comes_by_then()
+ {
+    for is_answered in [false, true] {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let subscribing = spawn(adapter.subscribe(&name(), BrokerSubscription::default()));
+
+        link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+        let mut leaving = adapter.unsubscribe(&inbox());
+        let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+        let (order, mut observed) = tokio::sync::mpsc::unbounded_channel();
+
+        adapter.listen(Arc::new(StopLossOrder(order.clone())));
+
+        let mut stopping = adapter.stop();
+
+        // * its stop's own, that of the subscription
+        link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+        rest(QUIET).await;
+        watch_pending(
+            &mut leaving,
+            LossWitness {
+                order: order.clone(),
+                event: "unsubscribe",
+            },
+        );
+        watch_pending(
+            &mut stopping,
+            LossWitness {
+                order,
+                event: "stop",
+            },
+        );
+
+        if is_answered {
+            link.send(unsuback(unsubscribe.identifier(), 0));
+            assert_eq!(
+                patience(PATIENCE, observed.recv()).await.unwrap(),
+                Some("unsubscribe")
+            );
+        }
+
+        link.cut();
+
+        let expected: &[&str] = if is_answered {
+            &["down", "stop"]
+        } else {
+            &["down", "unsubscribe", "stop"]
+        };
+
+        for event in expected {
+            assert_eq!(
+                patience(PATIENCE, observed.recv()).await.unwrap(),
+                Some(*event)
+            );
+        }
+
+        patience(PATIENCE, stopping).await.unwrap();
+
+        match patience(PATIENCE, leaving).await.unwrap() {
+            Ok(()) => assert!(is_answered, "its UNSUBACK never came"),
+            Err(failure) => {
+                assert!(!is_answered, "{failure}");
+                assert!(
+                    message_of(&failure).starts_with("the link of ada went down"),
+                    "{failure}"
+                );
+            }
+        }
+
+        let failure = patience(PATIENCE, subscribing)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+
+        assert!(
+            message_of(&failure).starts_with("the link of ada went down"),
+            "{failure}"
+        );
+    }
+}
+
+// spec 15.26
+#[tokio::test]
+async fn settles_its_mqtt_stop_behind_a_subscription_without_its_suback_and_an_unsubscription_without_its_unsuback_failed_as_stopped_as_its_broker_ends_its_side_on_the_disconnect()
+ {
+    for round in 0..20 {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+
+        link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+        let leaving = adapter.unsubscribe(&inbox());
+
+        link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+        let stopping = adapter.stop();
+
+        // * its stop's own, that of the subscription
+        let stops = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+        link.send(unsuback(stops.identifier(), 0));
+        patience(PATIENCE, stopping).await.unwrap();
+
+        for asked in [subscribing, leaving] {
+            let Some(outcome) = futures_util::FutureExt::now_or_never(asked) else {
+                panic!("settled behind its stop, round {round}");
+            };
+
+            assert_eq!(message_of(&outcome.unwrap_err()), "the link of ada stopped");
+        }
+
+        assert_eq!(heard.downs(), Vec::new());
+    }
+}
+
+// spec 15.26, 15.27
+#[tokio::test]
+async fn sends_its_mqtt_stop_s_disconnect_ahead_of_an_unsuback_its_application_awaits_whose_unsubscription_fails_at_its_own_connect_timeout_or_as_stopped_where_its_link_ends_first()
+ {
+    // * its broker's UNSUBACK behind that DISCONNECT, no word of it taken: its connect timeout from
+    // its UNSUBSCRIBE, or its link's end 5 seconds after its DISCONNECT
+    for (connect_timeout, left, said) in [
+        (
+            2,
+            1_500,
+            "the subscription of ada to bead/s/interop had no UNSUBACK within 2000 ms, its connectTimeout",
+        ),
+        (30, 5_000, "the link of ada stopped"),
+    ] {
+        let script = half_open_script().await;
+        let clock = SteppingClock::new(std::time::UNIX_EPOCH);
+        let mut options = options_of(&script);
+
+        options.connect_timeout = Some(Duration::from_secs(connect_timeout));
+        options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+
+        let adapter = adapter_of(&options);
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let leaving = spawn(adapter.unsubscribe(&name()));
+
+        let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+        clock.advance(Duration::from_millis(500)).await;
+
+        let stopping = spawn(adapter.stop());
+
+        // * its clock standing: no wait of its stop's ended
+        link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap();
+        link.send(unsuback(unsubscribe.identifier(), 0));
+        until(|| clock.dues().contains(&Duration::from_secs(5))).await;
+        clock.advance(Duration::from_millis(left - 1)).await;
+        rest(QUIET).await;
+        assert!(!leaving.is_finished(), "{said}");
+        clock.advance(Duration::from_millis(1)).await;
+
+        let failure = patience(PATIENCE, leaving)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+
+        assert_eq!(message_of(&failure), said);
+        link.end();
+        patience(LATE, stopping).await.unwrap().unwrap();
+        assert_eq!(heard.downs(), Vec::new());
+    }
+}
+
+// spec 15.26, 15.27
+#[tokio::test]
+async fn takes_at_its_mqtt_stop_the_word_of_an_unsuback_behind_a_message_its_application_has_not_settled_0x00_or_0x87()
+ {
+    for code in [0x00, 0x87] {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let leaving = spawn(adapter.unsubscribe(&name()));
+        let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+        link.send(message_to_its_inbox(9));
+        until(|| heard.messages().len() == 1).await;
+
+        let stopping = spawn(adapter.stop());
+
+        link.send(unsuback(unsubscribe.identifier(), code));
+
+        match patience(PATIENCE, leaving).await.unwrap().unwrap() {
+            Ok(()) => assert_eq!(code, 0x00),
+            Err(failure) => {
+                assert_eq!(code, 0x87);
+                assert!(
+                    message_of(&failure).starts_with(
+                        "the broker of ada refused to let the subscription to bead/s/interop go: 0x87"
+                    ),
+                    "{failure}"
+                );
+            }
+        }
+
+        assert!(
+            !stopping.is_finished(),
+            "held by the message left unsettled"
+        );
+        heard.messages()[0].settle();
+        patience(PATIENCE, stopping).await.unwrap().unwrap();
+        assert_eq!(
+            link.kinds(),
+            [
+                Kind::Connect,
+                Kind::Unsubscribe,
+                Kind::Puback,
+                Kind::Disconnect
+            ]
+        );
+    }
+}
+
+// spec 15.27
+#[tokio::test]
+async fn lets_a_subscription_go_over_mqtt_on_an_unsuback_behind_a_message_its_application_has_not_settled_and_holds_the_one_asked_again_behind_it()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+
+    suback_of(&link, 1).await;
+    subscribing.await.unwrap();
+
+    let leaving = adapter.unsubscribe(&name());
+    let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+    link.send(message_to_its_inbox(9));
+    until(|| heard.messages().len() == 1).await;
+    link.send(unsuback(unsubscribe.identifier(), 0));
+    patience(PATIENCE, leaving).await.unwrap().unwrap();
+
+    let again = adapter.subscribe(&name(), BrokerSubscription::default());
+
+    suback_of(&link, 1).await;
+    patience(PATIENCE, again).await.unwrap().unwrap();
+    heard.messages()[0].settle();
+    link.next(Some(Kind::Puback), PATIENCE).await.unwrap();
+
+    // * the one asked again let go at its stop: that UNSUBACK took the first alone
+    assert_eq!(
+        unsubacked_of(&link, adapter.stop()).await,
+        ["bead/s/interop"]
+    );
+}
+
+// docs/support.md, Differences, "An UNSUBACK behind an MQTT 5 message not handed on yet"
+#[tokio::test]
+async fn lets_a_subscription_go_over_mqtt_on_an_unsuback_behind_two_messages_its_application_has_not_settled()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let leaving = adapter.unsubscribe(&name());
+    let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+    link.send(
+        [
+            message_to_its_inbox(9),
+            message_to_its_inbox(10),
+            unsuback(unsubscribe.identifier(), 0),
+        ]
+        .concat(),
+    );
+    patience(PATIENCE, leaving).await.unwrap().unwrap();
+    assert_eq!(heard.messages().len(), 2);
+    assert!(link.of(Kind::Puback).is_empty(), "neither settled");
+
+    for message in heard.messages() {
+        message.settle();
+    }
+
+    adapter.stop().await;
+}
+
+// spec 15.24, 15.26
+#[tokio::test]
+async fn fails_as_stopped_no_down_told_what_is_left_as_its_mqtt_link_is_lost_at_its_stop_with_no_suback_nor_puback_awaited_or_once_its_disconnect_is_asked()
+ {
+    // * an unsubscription without its UNSUBACK, its stop held by a message left unsettled
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let leaving = spawn(adapter.unsubscribe(&name()));
+
+    link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+    link.send(message_to_its_inbox(9));
+    until(|| heard.messages().len() == 1).await;
+
+    let stopping = spawn(adapter.stop());
+
+    rest(QUIET).await;
+    assert!(!stopping.is_finished(), "its settle awaited");
+    link.cut();
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+
+    let failure = patience(PATIENCE, leaving)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(message_of(&failure), "the link of ada stopped");
+    assert_eq!(heard.downs(), Vec::new(), "its stop settled behind any");
+
+    // * publications without their PUBACK, its DISCONNECT asked behind what its broker does not read
+    let stalled = Stalled::new().await;
+    let mut options = stalled.options();
+
+    options.delivery = Some(BrokerDelivery::AtLeastOnce);
+    options.connect_timeout = Some(Duration::from_secs(2));
+
+    let adapter = adapter_of(&options);
+    let heard = heard_of(&adapter);
+
+    adapter.start(BrokerStart::default()).await.unwrap();
+
+    let mut publishing = mebibytes_of((&adapter, 64));
+
+    until(|| adapter.is_linked()).await;
+
+    let stopping = spawn(adapter.stop());
+
+    // * past its first bound, within its DISCONNECT's
+    rest(Duration::from_millis(2_500)).await;
+    assert!(!stopping.is_finished(), "its DISCONNECT unwritten");
+    stalled.peer.abort();
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+    assert_eq!(
+        failure_of(publishing.pop().unwrap()).await,
+        "the link of ada stopped"
+    );
+    assert_eq!(heard.downs(), Vec::new(), "its stop settled behind any");
+
+    // * a publication at most once left unwritten, its stop held by a message left unsettled
+    let mut link = RawLink::up(false, AT_MOST_ONCE).await;
+
+    link.peer.write(&message_to_its_inbox(9)).await;
+    until(|| link.heard.messages().len() == 1).await;
+
+    let (_, unwritten) = link.stall().await;
+    let stopping = spawn(link.adapter.stop());
+
+    rest(QUIET).await;
+    assert!(!stopping.is_finished(), "its settle awaited");
+    link.peer.reset();
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+    assert_eq!(failure_of(unwritten).await, "the link of ada stopped");
+    assert_eq!(
+        link.heard.downs(),
+        Vec::new(),
+        "its stop settled behind any"
+    );
+}
+
+// spec 15.26, MQTT 5.0 §4.6
+#[tokio::test]
+async fn acknowledges_before_its_stop_s_disconnect_the_messages_settled_behind_one_left_unsettled_in_the_order_they_came()
+ {
+    let script = script().await;
+    let mut options = options_of(&script);
+
+    options.connect_timeout = Some(Duration::from_secs(1));
+
+    let adapter = adapter_of(&options);
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    link.send([9, 10, 11, 12].map(message_to_its_inbox).concat());
+    until(|| heard.messages().len() == 4).await;
+
+    let messages = heard.messages();
+
+    messages[3].settle();
+    messages[1].settle();
+    until(|| adapter.unsettled() == 2).await;
+    rest(QUIET).await;
+    assert!(link.of(Kind::Puback).is_empty(), "held behind the first");
+
+    let stopping = spawn(adapter.stop());
+
+    link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap();
+
+    // * settled once its DISCONNECT went, never acknowledged
+    messages[0].settle();
+    link.end();
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+    assert_eq!(
+        link.kinds(),
+        [Kind::Connect, Kind::Puback, Kind::Puback, Kind::Disconnect]
+    );
+    assert_eq!(
+        link.of(Kind::Puback)
+            .iter()
+            .map(Scripted::identifier)
+            .collect::<Vec<_>>(),
+        [10, 12]
+    );
+}
+
 // a CONNACK of 0x00, its Session Present 1
 const SESSION_PRESENT: [u8; 5] = [0x20, 0x03, 0x01, 0x00, 0x00];
 

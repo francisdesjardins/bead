@@ -4086,30 +4086,32 @@ async fn tells_its_link_up_once_its_connack_came_and_bounds_what_it_publishes_by
 
 // ── What it is handed ────────────────────────────────────────────────────────────────────────
 
-// docs/support.md, Differences, "The order of an MQTT 5 link's PUBACKs"
+// spec 15.29, MQTT 5.0 §4.6
 #[tokio::test]
-async fn acknowledges_each_message_as_it_is_settled_whatever_order_they_came_in() {
+async fn acknowledges_its_messages_in_the_order_they_came_whatever_order_they_are_settled_in() {
     let script = script().await;
     let adapter = adapter_of(&options_of(&script));
     let heard = heard_of(&adapter);
     let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
 
-    link.send([9, 10].map(message_to_its_inbox).concat());
-    until(|| heard.messages().len() == 2).await;
+    link.send([9, 10, 11].map(message_to_its_inbox).concat());
+    until(|| heard.messages().len() == 3).await;
 
-    for (acknowledged, index) in [(1, 1), (2, 0)] {
-        heard.messages()[index].settle();
-        until(|| link.of(Kind::Puback).len() == acknowledged).await;
-    }
+    let messages = heard.messages();
 
+    messages[2].settle();
+    messages[1].settle();
+    messages[0].settle();
+    until(|| link.of(Kind::Puback).len() == 3).await;
     assert_eq!(
         link.of(Kind::Puback)
             .iter()
             .map(Scripted::identifier)
             .collect::<Vec<_>>(),
-        [10, 9],
-        "as each is settled"
+        [9, 10, 11],
+        "in the order they came"
     );
+    assert_eq!(adapter.unsettled(), 0, "each acknowledged");
     adapter.stop().await;
 }
 
@@ -4750,9 +4752,21 @@ enum AtStop {
     SubscribingSuback,
 }
 
+impl AtStop {
+    fn unreadable(self, identifier: u16, unsubscribe: u16) -> Vec<u8> {
+        match self {
+            Self::LettingGoPublish => unreadable_publish(),
+            Self::LettingGoUnsuback => unsuback(unsubscribe, 0x01),
+            Self::LettingGoNoCode => acknowledgement_bytes(0xB0, (unsubscribe, &[])),
+            Self::DrainingPuback => puback_bytes(0x40, (identifier, 0x01)),
+            Self::SubscribingSuback => acknowledgement_bytes(0x90, (identifier, &[0x01, 0x01])),
+        }
+    }
+}
+
 // spec 15.26, 15.29
 #[tokio::test]
-async fn ends_its_stop_at_once_no_disconnect_and_no_down_on_a_packet_its_client_cannot_read_an_acknowledgement_under_0x80_its_table_does_not_name_or_of_a_count_other_than_one_among_it()
+async fn ends_its_stop_at_once_without_disconnect_on_an_unreadable_packet_and_tells_its_loss_while_an_acknowledgement_is_pending()
  {
     let script = script().await;
     let mut options = options_of(&script);
@@ -4804,27 +4818,20 @@ async fn ends_its_stop_at_once_no_disconnect_and_no_down_on_a_packet_its_client_
                 .identifier(),
             AtStop::LettingGoPublish | AtStop::LettingGoUnsuback | AtStop::LettingGoNoCode => 0,
         };
+        let before = heard.downs().len();
         let started = Instant::now();
         let stopping = spawn(adapter.stop());
-        let unsubscribe = if is_letting_go {
+        let unsubscribe = if is_letting_go || subscribing.is_some() {
             let first = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
-
-            // * the other's UNSUBACK withheld
-            link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+            if is_letting_go {
+                link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+            }
 
             first.identifier()
         } else {
             0
         };
-        let unreadable = match case {
-            AtStop::LettingGoPublish => unreadable_publish(),
-            AtStop::LettingGoUnsuback => unsuback(unsubscribe, 0x01),
-            AtStop::LettingGoNoCode => acknowledgement_bytes(0xB0, (unsubscribe, &[])),
-            AtStop::DrainingPuback => puback_bytes(0x40, (identifier, 0x01)),
-            AtStop::SubscribingSuback => acknowledgement_bytes(0x90, (identifier, &[0x01, 0x01])),
-        };
-
-        link.send(unreadable);
+        link.send(case.unreadable(identifier, unsubscribe));
         crate::testing::patience(PATIENCE, stopping)
             .await
             .unwrap()
@@ -4855,14 +4862,20 @@ async fn ends_its_stop_at_once_no_disconnect_and_no_down_on_a_packet_its_client_
         }
 
         if let Some(subscribing) = subscribing {
-            subscribing.await.unwrap().unwrap_err();
+            let lost = message_of(&subscribing.await.unwrap().unwrap_err());
+
+            assert!(lost.contains(LOST), "{case:?}: {lost}");
         }
 
+        let losses = usize::from(!is_letting_go);
+        assert_eq!(
+            heard.downs().len() - before,
+            losses,
+            "{case:?}: down events"
+        );
         assert!(!adapter.is_linked(), "{case:?}: down");
     }
 
-    rest(Duration::from_millis(50)).await;
-    assert_eq!(heard.downs(), Vec::new(), "no down");
     script.dispose();
 }
 
@@ -7142,16 +7155,8 @@ async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its
 
             settled(stopping).await;
 
-            let told = if loss.as_ref().is_some_and(|loss| loss[0] == 0xE0) {
-                "was taken over"
-            } else {
-                "went down"
-            };
-
-            assert!(
-                failure_of(unwritten).await.contains(told),
-                "failed with its link"
-            );
+            // * no down told, so what is left fails by its stop, never by a loss
+            assert_eq!(failure_of(unwritten).await, "the link of ada stopped");
             assert_taken_read(&mut link.peer, (taken, unclean(is_tls))).await;
 
             if !is_ended {
@@ -7344,8 +7349,7 @@ async fn ends_its_mqtt_stop_at_once_where_its_link_is_lost_while_it_waits_for_a_
         let failed = failure_of(publishing).await;
 
         assert!(failed.starts_with(said), "{loss:?}: {failed}");
-        rest(LATE).await;
-        assert!(heard.downs().is_empty(), "{loss:?}: no down for its stop");
+        assert_eq!(heard.downs(), [down(loss == Loss::TakenOver)], "{loss:?}");
     }
 }
 
