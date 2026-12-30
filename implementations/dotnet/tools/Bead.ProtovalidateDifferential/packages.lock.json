@@ -20,7 +20,7 @@
       "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.22.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.22.1, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       }
