@@ -56,6 +56,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the TypeScript side, as on the C# side, an AMQP 1.0 unsubscription under way when you stop its adapter still
+  succeeds on its broker's answer. It failed as stopped while the stop still waited for other names. With no
+  answer it fails as the link ends.
+- On the C# side, an AMQP 1.0 stop settles after the unsubscriptions its broker left unanswered. It could settle
+  just before them.
 - The C# AMQP adapter drains delivery callbacks within its connect timeout before telling Down.
   A callback that runs past the bound cannot hand the delivery to later listeners.
   A server stop reports the name release timeout that caused its link to end once.

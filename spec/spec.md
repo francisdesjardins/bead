@@ -3737,7 +3737,10 @@ let go then, nothing held where that session ended, its receiver given no
 credit, so that its broker sends it nothing
 before its DETACH. If the link is lost or stopped before that ATTACH is answered, its let-go fails
 with the link. A held name's let-go fails with the link if it ends before its broker's DETACH of
-the receiver or END of its session. An inbox is let go once its broker's management deleted it, answered within
+the receiver or END of its session.
+A stop waits for no let-go its application asked. The broker's answer read before the link ends still
+lets the name go. Without one, the let-go fails at its own bound or as the link ends, whichever comes
+first, and the stop settles after it. An inbox is let go once its broker's management deleted it, answered within
 `connectTimeout`, what comes to it meanwhile handed on and credited.
 
 15.35. A participant publishes each parcel as one message of format 0, unsettled where its adapter
