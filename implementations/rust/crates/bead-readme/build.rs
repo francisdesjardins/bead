@@ -106,6 +106,7 @@ fn context_for(
             (format!("{roles}\n{NOTIFY}"), "}")
         }
         ROLES => (String::new(), ""),
+        "let sources = DebugSources::new();" => (DEBUGGED.to_owned(), "Ok(())\n}"),
         "// src/resolvers/hello/say_hello/tests.rs" => {
             let root = Path::new(HELLO).canonicalize()?;
             let dependencies = root.join("dependencies.rs");
@@ -196,6 +197,13 @@ use hello::office::services::office::v1::OfficeFailures;
 pub struct Given {
     dependencies: Arc<Dependencies>,
 }
+";
+
+const DEBUGGED: &str = "
+use std::sync::Arc;
+use bead::{DebugSourceOptions, DebugSources, DebuggingPointOptions, MetricsRegistry, TransportServerStartOptions, WebSocketServer, create_debugging_point, server_debug_source_of};
+fn main() {}
+async fn debugged(server: WebSocketServer, metrics: MetricsRegistry, token: String) -> Result<(), Box<dyn std::error::Error>> {
 ";
 
 const NOTIFY: &str = "

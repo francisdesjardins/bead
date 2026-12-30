@@ -52,6 +52,7 @@ Client	IClient [record], createClient [function]	Client [record]	Client [record]
 ClientActivityListener	-	-	ClientActivityListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientConnect	-	ClientExtensions.Connect [function]	-	own: a class cannot constrain its own type parameter, so its connect is an extension (0007)
 ClientContract	-	IClient [record], IClient<> [record]	-	own: the interface each C# client implements, over WebSocket, over HTTP and over any transport, which a service client takes, as the TypeScript side's clients are each an IClient (0007)
+clientDebugSourceOf	clientDebugSourceOf [function]	ClientDebugSource.Of [function]	client_debug_source_of [function]	rendered: of (0007, 0044)
 ClientEnvelopeListener	-	-	ClientEnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientErrorListener	-	-	ClientErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientListener	-	-	ClientListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
@@ -71,6 +72,7 @@ CONNECTION_INACTIVITY_TIMEOUT	CONNECTION_INACTIVITY_TIMEOUT [constant]	-	CONNECT
 ConnectError	ConnectError [record]	ConnectException [record]	ConnectError [record]	rendered: error (0007, 0044)
 ConnectionHandle	ConnectionHandle [scalar]	-	ConnectionHandle [scalar]	same
 ConnectionTarget	IConnectionTarget [record]	ConnectionTarget [record]	-	same
+createDebuggingPoint	createDebuggingPoint [function]	DebuggingPoint.Create [function]	create_debugging_point [function]	rendered: verb (0007, 0044)
 Credential	Credential [choice]	Credential [record]	Credential [choice]	same
 Credentials	ICredentials [record]	Credentials [record]	Credentials [record]	same
 CredentialProvider	-	-	CredentialProvider [function type]	own: the function's type a `CredentialSource` and a broker adapter's password take, which the other sides write in place, TypeScript's ({ signal }) => string | Promise<string> and C#'s Func<CancellationToken, ValueTask<string>> (0044, 0050)
@@ -80,9 +82,14 @@ CredentialSource	CredentialSource [choice]	CredentialSource [record]	CredentialS
 CreditHeader	ICreditHeader [record]	CreditHeader [record]	CreditHeader [record]	same
 DebugDirection	DebugDirection [choice]	DebugDirection [choice]	DebugDirection [choice]	same
 DebugEvent	IDebugEvent [record]	DebugEvent [record]	DebugEvent [record]	same
+DebugExposition	-	-	DebugExposition [function type]	own: the function's type a debug source's options take, which the other sides write in place (0044)
 DebugFilter	IDebugFilter [record]	DebugFilter [record]	DebugFilter [record]	same
 DebugFilterSource	DebugFilterSource [choice]	-	DebugFilterSource [choice]	same
+DebuggingPointOptions	IDebuggingPointOptions [record]	DebuggingPointOptions [record]	DebuggingPointOptions [record]	same
 DebugListener	-	-	DebugListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+DebugSource	IDebugSource [record]	DebugSource [record]	DebugSource [record]	same
+DebugSourceOptions	IDebugSourceOptions [record]	DebugSourceOptions [record]	DebugSourceOptions [record]	same
+DebugSources	IDebugSources [record], createDebugSources [function]	DebugSources [record]	DebugSources [record]	same
 DebugType	DebugType [choice]	DebugType [choice]	DebugType [choice]	same
 definersOf	definersOf [function]	-	-	own: infers a resolver's types from its procedure, where the C# and Rust sides state them in its signature (0018)
 DeprecatedListener	-	-	DeprecatedListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
@@ -91,6 +98,7 @@ Destination	IDestination [record]	Destination [record]	Destination [record]	same
 DestinationOptions	IDestinationOptions [record]	DestinationOptions [record]	DestinationOptions [record]	same
 DestinationRegistration	IDestinationRegistration [record]	DestinationRegistration [record]	DestinationRegistration [record]	same
 detailBoundOf	detailBoundOf [function]	-	detail_bound_of [function]	same
+DEVTOOLS_EXTENSION_ORIGIN	DEVTOOLS_EXTENSION_ORIGIN [constant]	DebuggingPoint.DevToolsExtensionOrigin [constant]	DEVTOOLS_EXTENSION_ORIGIN [constant]	rendered: constant (0007)
 DisconnectError	DisconnectError [record]	DisconnectException [record]	CallError::Disconnected [variant]	rendered: error (0007, 0044)
 DroppedListener	-	-	DroppedListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 DurationRefusal	-	-	DurationRefusal [choice]	own: a Result's error, where the other sides throw (0044)
@@ -232,6 +240,7 @@ ParcelVerdict	ParcelVerdict [choice]	ParcelVerdict [choice]	ParcelVerdict [choic
 parseDebugFilter	parseDebugFilter [function]	-	parse_debug_filter [function]	same
 ParticipantDebugEvent	IParticipantDebugEvent [record]	ParticipantDebugEvent [record]	ParticipantDebugEvent [record]	same
 ParticipantDebugListener	-	-	ParticipantDebugListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+participantDebugSourceOf	participantDebugSourceOf [function]	ParticipantDebugSource.Of [function]	participant_debug_source_of [function]	rendered: of (0007, 0044)
 ParticipantErrorListener	-	-	ParticipantErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 PartReport	IPartReport [record]	PartReport [record]	PartReport [record]	same
 PatternTable	IPatternTable [record]	PatternTable [record]	PatternTable [record]	same
@@ -302,6 +311,7 @@ Schedule	-	-	Schedule [choice]	own: the platform's clock and its timers, which t
 SEND_GRACE_PERIOD	SEND_GRACE_PERIOD [constant]	-	SEND_GRACE_PERIOD [constant]	same
 Server	IServer [record], createServer [function]	Server [record]	Server [record]	same
 SERVER_CONNECTION_HANDLE	SERVER_CONNECTION_HANDLE [constant]	RouterClient.ServerConnectionHandle [constant]	SERVER_CONNECTION_HANDLE [constant]	rendered: constant (0007)
+serverDebugSourceOf	serverDebugSourceOf [function]	ServerDebugSource.Of [function]	server_debug_source_of [function]	rendered: of (0007, 0044)
 ServerGauges	ServerGauges [record]	ServerGauges [record]	ServerGauges [record]	same
 ServerLayers	IServerLayers [record]	-	-	own: what the TypeScript server is built on, its transport and the function that builds its sessions (0047)
 ServerListener	-	-	ServerListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)

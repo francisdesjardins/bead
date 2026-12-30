@@ -765,6 +765,7 @@ export const PARTS = Object.freeze([
       'Health and gauges',
       'The trace of calls and of envelopes',
       'The trace of parcels',
+      'The debugging point: a server an application starts, which shows its process to DevTools',
       "Nothing traced, filtered or counted on the wire; a listener's error, reported and never changing a call; what a listener of an `error` event throws, dropped, the listeners after it told",
       'The debug filter',
       'The metrics registry: its declarations, its ceiling and its exposition',

@@ -1,7 +1,10 @@
 <header class="hero">
   <p class="eyebrow">Bead DevTools · privacy policy</p>
   <h1>Bead DevTools and your data</h1>
-  <p class="lede">The extension shows what a page's Bead clients do. It sends nothing anywhere.</p>
+  <p class="lede">
+    The extension shows what a page's Bead clients do, or what a server of yours does. It sends that
+    nowhere.
+  </p>
 </header>
 
 <section id="short" data-toc="In short">
@@ -12,10 +15,13 @@
     the broker participants it builds.
   </p>
   <ul>
-    <li>It reads only what a page's Bead clients tell its hook, and Bead's own HTTP exchanges.</li>
+    <li>
+      It reads only what a page's Bead clients tell its hook, Bead's own HTTP exchanges, and the
+      debugging point you connect it to on your machine.
+    </li>
     <li>It keeps what it reads in the panel's memory, until the panel closes or you clear it.</li>
     <li>
-      It sends nothing out of your browser. It has no server, no analytics, no ads, and it runs no
+      It sends nothing out of your machine. It has no server, no analytics, no ads, and it runs no
       code that is not in its package.
     </li>
     <li>It asks Chrome for no permission. It does not sell or share any data.</li>
@@ -47,6 +53,12 @@
     </li>
   </ul>
   <p>
+    When you give the panel's Server form a port and a token, the panel reads the debugging point
+    that listens there on your machine, until you go back to the page: the calls, envelopes,
+    connections, parcels and metrics of the process that started the point, without the calls'
+    payloads.
+  </p>
+  <p>
     The hook records a call's credential by its scheme alone, never its token. The body of an HTTP
     exchange can hold a token. The panel keeps that body in its memory with the rest, and never
     shows the token. A page or an application can keep its clients from the panel by giving them
@@ -58,8 +70,9 @@
   <h2>What it keeps</h2>
   <p>
     What the panel reads stays in its memory. It is gone when the panel closes, when DevTools
-    closes, or when you clear it. With Preserve log on, it stays across a reload of the page, while
-    DevTools stays open. The extension writes none of it to your disk.
+    closes, or when you clear it. The token of a debugging point is held in the panel's memory too,
+    and written nowhere. With Preserve log on, it stays across a reload of the page, while DevTools
+    stays open. The extension writes none of it to your disk.
   </p>
   <p>
     The panel keeps three choices of yours in the extension's own storage, on your device: where it
@@ -83,12 +96,13 @@
 <section id="sends" data-toc="What it sends">
   <h2>What it sends</h2>
   <p>
-    Nothing leaves your browser. The extension makes no network request of its own. It has no
-    analytics, no telemetry, no crash report and no account. Its code is all in the package the
-    Chrome Web Store distributes, and it loads no remote code.
+    Nothing leaves your machine. The extension opens one connection of its own, and only when you
+    ask: to the port of your machine you give the Server form, where it presents the token you give.
+    It has no analytics, no telemetry, no crash report and no account. Its code is all in the
+    package the Chrome Web Store distributes, and it loads no remote code.
   </p>
   <p>
-    The records travel inside the browser alone: from the hook, in the page, to the extension's
+    A page's records travel inside the browser alone: from the hook, in the page, to the extension's
     bridge, then to its service worker, then to the panel on the same tab, by Chrome's own
     messaging.
   </p>

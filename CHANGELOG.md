@@ -15,9 +15,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its samples to `exposition(readings)`, `Exposition(readings)` or `exposition_with(&readings)`. A name
   the format cannot carry is refused as it is declared. A sample at fault is left out alone and counted in
   `bead_exposition_samples_left_out` (debugging 7.8, 12.8, 12.9).
+- DevTools shows a process that serves Bead, on every side: its servers, its clients and its broker
+  participants. The application starts a debugging point, a Bead server of its own, at an address and with a
+  token of its choosing: `createDebuggingPoint` from `@francisdesjardins/bead/debugging-point`,
+  `DebuggingPoint.Create` in C#, `create_debugging_point` in Rust, under the feature `websocket`. The
+  panel's Server form takes the port and the token. A record holds no payload. The
+  [cookbook](docs/guides/cookbook-realtime.md#inspect-a-server-in-chromes-devtools) goes through it, containers
+  included.
+- The debugging companion states what a debugging point tells, in section 14, and
+  `spec/debug-records.json` holds its records.
 
 ### Changed
 
+- The debugging companion, `spec/debugging.md`, moves to 0.17.0.
+- A TypeScript `debug` listener is given a call's own payloads, as a C# one is. Until now it was given a
+  copy, made at each step. A listener that changes a payload, to hide a password it logs say, now changes
+  the call: its resolver and its caller read what the listener wrote. One that keeps a payload the
+  application goes on to change now sees the change. Copy the payload in the listener for either.
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build
   it, and its `.gitignore` leaves that folder out, where 0.22.0 had you download and commit them. Commit
   `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
@@ -37,6 +51,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
   every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
   at the former path and names any files it leaves because they differ.
+- A Rust resolver's answer is no longer cloned when nobody listens to `debug`. A listener's step takes what
+  a call sends without a copy too, and clones only what comes in.
 
 ## [0.22.1] - 2026-12-29
 

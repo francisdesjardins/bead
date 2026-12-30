@@ -2,7 +2,8 @@
   <p class="eyebrow">Bead DevTools · politique de confidentialité</p>
   <h1>Bead DevTools et vos données</h1>
   <p class="lede">
-    L'extension montre ce que font les clients Bead d'une page. Elle n'envoie rien nulle part.
+    L'extension montre ce que font les clients Bead d'une page, ou ce que fait un de vos serveurs.
+    Elle ne l'envoie nulle part.
   </p>
 </header>
 
@@ -15,15 +16,15 @@
   </p>
   <ul>
     <li>
-      Elle ne lit que ce que les clients Bead d'une page disent à son crochet, et les échanges HTTP
-      propres à Bead.
+      Elle ne lit que ce que les clients Bead d'une page disent à son crochet, les échanges HTTP
+      propres à Bead et le point de débogage auquel vous la connectez sur votre machine.
     </li>
     <li>
       Elle garde ce qu'elle lit dans la mémoire du panneau, jusqu'à ce qu'il se ferme ou que vous le
       vidiez.
     </li>
     <li>
-      Elle n'envoie rien hors de votre navigateur. Elle n'a ni serveur, ni mesure d'audience, ni
+      Elle n'envoie rien hors de votre machine. Elle n'a ni serveur, ni mesure d'audience, ni
       publicité, et n'exécute aucun code qui ne soit dans son paquet.
     </li>
     <li>Elle ne demande aucune permission à Chrome. Elle ne vend ni ne partage aucune donnée.</li>
@@ -59,6 +60,12 @@
     </li>
   </ul>
   <p>
+    Quand vous donnez un port et un jeton au formulaire Server du panneau, il lit le point de
+    débogage qui écoute là sur votre machine, jusqu'à ce que vous reveniez à la page : les appels,
+    les enveloppes, les connexions, les parcelles et les métriques du processus qui a démarré ce
+    point, sans les charges des appels.
+  </p>
+  <p>
     Le crochet ne note le justificatif d'un appel que par son schéma, jamais par son jeton. Le corps
     d'un échange HTTP peut contenir un jeton. Le panneau garde ce corps en mémoire avec le reste, et
     ne montre jamais le jeton. Une page ou une application peut tenir ses clients à l'écart du
@@ -70,9 +77,10 @@
   <h2>Ce qu'elle garde</h2>
   <p>
     Ce que lit le panneau reste dans sa mémoire. Il disparaît quand le panneau se ferme, quand les
-    DevTools se ferment, ou quand vous le videz. Avec Preserve log, il reste d'un rechargement de la
-    page à l'autre, tant que les DevTools restent ouverts. L'extension n'en écrit rien sur votre
-    disque.
+    DevTools se ferment, ou quand vous le videz. Le jeton d'un point de débogage reste lui aussi
+    dans la mémoire du panneau, et n'est écrit nulle part. Avec Preserve log, il reste d'un
+    rechargement de la page à l'autre, tant que les DevTools restent ouverts. L'extension n'en écrit
+    rien sur votre disque.
   </p>
   <p>
     Le panneau garde trois de vos choix dans le stockage propre à l'extension, sur votre appareil :
@@ -103,14 +111,16 @@
 <section id="sends" data-toc="Ce qu'elle envoie">
   <h2>Ce qu'elle envoie</h2>
   <p>
-    Rien ne quitte votre navigateur. L'extension ne fait aucune requête réseau à elle. Elle n'a ni
-    mesure d'audience, ni télémétrie, ni rapport de plantage, ni compte. Tout son code est dans le
-    paquet que distribue le Chrome Web Store, et elle ne charge aucun code distant.
+    Rien ne quitte votre machine. L'extension n'ouvre qu'une connexion à elle, et seulement à votre
+    demande : vers le port de votre machine que vous donnez au formulaire Server, où elle présente
+    le jeton que vous donnez. Elle n'a ni mesure d'audience, ni télémétrie, ni rapport de plantage,
+    ni compte. Tout son code est dans le paquet que distribue le Chrome Web Store, et elle ne charge
+    aucun code distant.
   </p>
   <p>
-    Les enregistrements ne voyagent que dans le navigateur : du crochet, dans la page, au pont de
-    l'extension, puis à son service worker, puis au panneau du même onglet, par la messagerie de
-    Chrome.
+    Les enregistrements d'une page ne voyagent que dans le navigateur : du crochet, dans la page, au
+    pont de l'extension, puis à son service worker, puis au panneau du même onglet, par la
+    messagerie de Chrome.
   </p>
   <p>
     L'extension ne change rien à la page que le crochet qu'elle définit. Elle ne recharge la page

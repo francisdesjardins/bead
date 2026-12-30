@@ -1683,8 +1683,8 @@ What to know:
   metrics. If the Chrome Web Store has an older version, build the panel from Bead's sources, as above.
 - A page opened before the extension was installed shows nothing until it reloads, which the
   panel offers. A page whose hook is older than the panel shows a notice to reload the extension.
-- The panel reads a TypeScript client in the page; the C# server shows through the calls that
-  client makes and answers. A server in a Web Worker of the page shows through its client.
+- On a page, the panel reads the TypeScript clients. A server shows through the calls they make and
+  answer, or by a debugging point of its own, below.
 - The extension is Chrome's; Firefox's is ahead.
 
 For traces outside the panel, a client's `client.services.on('debug', …)` and its router's
@@ -1692,3 +1692,164 @@ For traces outside the panel, a client's `client.services.on('debug', …)` and 
 `filterEnvelopeDebug`. On the C# side, `server.Services.Debug` takes a listener kept by
 `DebugFilters.FilterDebug`, and `server.Router.Debug` one kept by `DebugFilters.FilterEnvelopeDebug`
 ([Debugging and metrics](../../implementations/typescript/README.md#debugging-and-metrics)).
+
+## Inspect a server in Chrome's DevTools
+
+The same panel shows a process that serves Bead: its calls and envelopes, the connections it holds and
+what its metrics registry counts. The application starts a debugging point, a Bead server of its own,
+and registers what the point shows. Start it where you debug, behind a setting of yours. The token is 32
+characters at least, and the application reads it from its environment or from a file:
+
+```ts
+import {
+  createDebuggingPoint,
+  createDebugSources,
+  serverDebugSourceOf,
+} from '@francisdesjardins/bead/debugging-point';
+
+const sources = createDebugSources();
+
+sources.register(
+  serverDebugSourceOf(server, {
+    exposition: () => {
+      return metrics.exposition().text;
+    },
+    name: 'greeter',
+  })
+);
+
+const point = createDebuggingPoint(sources, { token });
+
+await point.transport.start({ port: 9230 });
+```
+
+```csharp
+var sources = new DebugSources();
+
+sources.Register(ServerDebugSource.Of(server, new DebugSourceOptions
+{
+    Exposition = () =>
+    {
+        return metrics.Exposition().Text;
+    },
+    Name = "greeter",
+}));
+
+await using var point = DebuggingPoint.Create(sources, new DebuggingPointOptions { Token = token });
+
+await point.Transport.Start(new TransportServerStartOptions { Port = 9230 });
+```
+
+```rust
+let sources = DebugSources::new();
+let mut shown = DebugSourceOptions::new("greeter");
+shown.exposition = Some(Arc::new(move || Some(metrics.exposition().text)));
+
+sources.register(server_debug_source_of(server.server(), &shown));
+
+let point = create_debugging_point(&sources, &DebuggingPointOptions::new(&token))?;
+let mut start = TransportServerStartOptions::default();
+start.port = Some(9230);
+
+point.transport().start(&start).await?;
+```
+
+In DevTools, on any page, open **Server** in the panel's status bar, give the port and the token, and
+connect. **Back to the page** returns to the page's own clients.
+
+What to know:
+
+- One point shows a whole process. Register each server, each client and each broker participant under a
+  name, as `clientDebugSourceOf` and `participantDebugSourceOf` do in TypeScript.
+- `exposition` gives the text your metrics endpoint gives. Where the endpoint hands samples of your own
+  families, hand the same ones here, by the function the endpoint calls: `metrics.exposition(readings()).text`.
+  Without `exposition`, the Metrics view has nothing to show for that source.
+- The point listens to nothing until a panel reads it, and stops 10 seconds after the last read.
+- A record holds no payload. It holds an error's message and a connection's handle, which can hold its
+  peer's address: whoever has the token reads both.
+- An extension loaded unpacked has an id of its own. Give its origin, `chrome-extension://` and the id, in
+  the point's `origins`.
+
+### From a container
+
+A container publishes a port of the address its process listens on, so the point listens on `0.0.0.0`
+there, and Compose publishes it on the host's loopback alone. Keep the lines in an override file, which
+only a developer's machine loads:
+
+```yaml
+# compose.debug.yaml: docker compose -f compose.yaml -f compose.debug.yaml up
+services:
+  greeter:
+    environment:
+      DEBUGGING_TOKEN_FILE: /run/secrets/debugging-token
+    ports: ['127.0.0.1:9230:9230']
+    secrets: [debugging-token]
+
+secrets:
+  debugging-token:
+    file: ./debugging-token
+```
+
+The other containers of its networks reach the point too, and the token is what stops them. A container
+that is only on an `internal: true` network publishes no port. The override can add a second network that
+is not internal, which gives that container a way out as well, or a small relay container on both
+networks, which publishes the port and forwards it.
+
+### A server you cannot reach
+
+A server can send its calls out instead. A `debug` listener makes each finished call an OpenTelemetry
+span and posts it to a collector as OTLP over HTTP, in JSON. The collector sits on the server's network and
+the server opens no port:
+
+```ts
+const spans: object[] = [];
+const attribute = (key: string, value: string) => {
+  return { key, value: { stringValue: value } };
+};
+
+server.services.on('debug', (error, step) => {
+  // the step that ends a call holds its start and its duration
+  if (step.duration === undefined) {
+    return;
+  }
+
+  const start = BigInt(step.startedAt) * 1_000_000n;
+
+  spans.push({
+    attributes: [attribute('rpc.method', `${step.serviceId}/${step.procedureName}`)],
+    endTimeUnixNano: String(start + BigInt(step.duration) * 1_000_000n),
+    kind: 2,
+    name: `${step.serviceId}/${step.procedureName}`,
+    spanId: randomBytes(8).toString('hex'),
+    startTimeUnixNano: String(start),
+    status: error === null ? {} : { code: 2, message: errorLineOf(error) },
+    traceId: randomBytes(16).toString('hex'),
+  });
+});
+
+setInterval(() => {
+  if (spans.length === 0) {
+    return;
+  }
+
+  const body = JSON.stringify({
+    resourceSpans: [
+      {
+        resource: { attributes: [attribute('service.name', 'greeter')] },
+        scopeSpans: [{ scope: { name: 'bead' }, spans: spans.splice(0) }],
+      },
+    ],
+  });
+
+  fetch(`${collector}/v1/traces`, {
+    body,
+    headers: { 'content-type': 'application/json' },
+    method: 'POST',
+  }).catch((lost: unknown) => {
+    console.error('spans lost', lost);
+  });
+}, 1_000);
+```
+
+A span comes once its call has ended. It shows no envelope and no subscription's credit, and a call that
+crosses two servers gives two traces, since Bead's wire carries no trace context.

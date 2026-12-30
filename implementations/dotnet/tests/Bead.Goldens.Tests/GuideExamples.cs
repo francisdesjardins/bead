@@ -234,6 +234,8 @@ public sealed partial class ReadmeTests
                 ("WebApplication application = default!;\nvar metrics = new MetricsRegistry();\nWebSocketServer<string> server = default!;", ""),
             "// the transport's gauges, beside the metrics: messageBytes is what messages partway hold, under" =>
                 ("WebSocketServer<string> server = default!;", ""),
+            "var sources = new DebugSources();" =>
+                ("WebSocketServer<string> server = default!;\nvar metrics = new MetricsRegistry();\nconst string token = \"\";", ""),
             _ => ("", ""),
         };
     }

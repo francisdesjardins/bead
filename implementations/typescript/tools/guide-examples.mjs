@@ -79,6 +79,20 @@ declare function say(line: string): void;
 import { errorLineOf, escapedOf } from '${BEAD}/client';
 `;
 
+const DEBUGGED = `
+import { createMetricsRegistry, type IServer } from '${BEAD}/server';
+declare const server: IServer;
+declare const token: string;
+const metrics = createMetricsRegistry();
+`;
+
+const OUTWARDS = `
+import { randomBytes } from 'node:crypto';
+import { errorLineOf, type IServer } from '${BEAD}/server';
+declare const collector: string;
+declare const server: IServer;
+`;
+
 function context(code) {
   const start = code.trimStart();
   if (start.startsWith('const server = createServer(')) {
@@ -169,6 +183,12 @@ const resolvers: {
   }
   if (start.startsWith('try {')) {
     return [`${GREETER}\nconst callGreeter = async () => {`, ''];
+  }
+  if (start.includes(`from '${BEAD}/debugging-point'`)) {
+    return [DEBUGGED, ''];
+  }
+  if (start.startsWith('const spans: object[] = [];')) {
+    return [OUTWARDS, ''];
   }
   return ['', ''];
 }

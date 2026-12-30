@@ -314,6 +314,10 @@ built file its list does not know. `--trial` packages the tree as it is, for a z
 With `BEAD_MQTT_URL` and `BEAD_MQTT_WS_URL` set, the tests also follow the demo's client over MQTT 5.
 Without them that test skips and says so.
 
+The panel's Server form reads a debugging point
+([0065](decisions/0065-an-application-shows-a-process-to-devtools-on-a-bead-server-it-starts.md)).
+Its test starts one and opens the extension's page on it, in Chromium.
+
 ## The page
 
 [`site/`](../site) holds what beadproto.dev serves: the page in English and French, the privacy policy,
