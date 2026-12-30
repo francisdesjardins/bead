@@ -3314,12 +3314,18 @@ SUBACK yet among them, all at once, and awaits their UNSUBACKs together, then th
 message it handed on, what it was handed, those UNSUBACKs and those settles within one
 `connectTimeout` of its call. The PUBACK of each of those settles goes before its DISCONNECT
 ([MQTT-4.3.2-4], [MQTT-4.5.0-2]), as its broker completes what it began to deliver
-([MQTT-3.10.4-3]). What it hands on meanwhile it waits for too, so a broker that keeps sending holds
+([MQTT-3.10.4-3]). A link's PUBACKs go in the order its messages came ([MQTT-4.6.0-2]): one its
+application has not settled holds back those of the messages behind it. One still unsettled at that
+bound never has its PUBACK, and those of the messages settled behind it go before that DISCONNECT, in
+that order. What it hands on meanwhile it waits for too, so a broker that keeps sending holds
 its stop to that bound. It then ends its link with a DISCONNECT of Reason Code 0x00, within a
 `connectTimeout` of its own, so that no will goes, an UNSUBACK that refuses, or none within that
 time, ending it all the same. Its stop settles within two `connectTimeout`s of its call. A link lost
-before that DISCONNECT is written ends its stop at once, no down told, and a DISCONNECT not begun by
-then never goes ([`docs/support.md`](../docs/support.md), "Differences"). A stop asked again while
+before that DISCONNECT is written ends its stop at once. Where its stop still awaits a SUBACK or a
+PUBACK and has not asked that DISCONNECT, its down is told first, what the link awaits then fails
+with that loss, and its stop settles last (section 15.24). Anywhere else no down is told, and what
+the link still awaits fails as stopped. A DISCONNECT not begun by then never goes
+([`docs/support.md`](../docs/support.md), "Differences"). A stop asked again while
 it is under way settles with it. The stop of a link that is down sends nothing. A DISCONNECT its
 broker sends of Reason Code 0x8E is its link taken over (section 15.21); any other end of its
 network connection, over a WebSocket its broker's close among them, is its link lost. A DISCONNECT
@@ -3327,10 +3333,10 @@ its broker sends ends its link once it came whole, by its Reason Code alone, 0x0
 none, whatever else it carries, whether or not its broker closes behind it ([MQTT 5.0
 §3.14.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A message its
 application has not settled holds none of that back, and nothing after that DISCONNECT is handed on
-or acknowledged. Read before its stop's own DISCONNECT is written, it ends that stop at once, no
-down told. Nothing of a link reaches another: no library reconnects it, subscribes again for it,
-holds what it publishes while it is down, or keeps its aliases, and what is asked of a link that is
-down is refused at once.
+or acknowledged. Read before its stop's own DISCONNECT is written, it ends that stop at once, as
+any other loss does. Nothing of a link reaches another: no library reconnects it, subscribes again
+for it, holds what it publishes while it is down, or keeps its aliases, and what is asked of a link
+that is down is refused at once.
 
 Nothing it reads once its DISCONNECT is asked is handed on or acknowledged, and a message its
 participant settles after then is not acknowledged. Its acknowledgements already under way go first,
@@ -3383,7 +3389,8 @@ connection the same way behind its DISCONNECT, at most 5 seconds from its failur
 asked meanwhile neither awaits nor shortens. Every other end closes its connection at once, asking
 for no reset, so that its broker can still read what was written, and
 writes nothing it had not begun to write, no `close_notify` among it: a lost link's down is told as
-it is lost, but at its stop, and a start's failure as it fails. A link whose TLS sends no
+it is lost, at its stop only where that stop awaits a SUBACK or a PUBACK as said above, and a
+start's failure as it fails. A link whose TLS sends no
 `close_notify` at its end of writing ends it without one ([`docs/support.md`](../docs/support.md),
 "Differences").
 
@@ -3437,7 +3444,9 @@ the link for a packet sent behind it, which MQTT 5.0 does not state. An acknowle
 code answers its request and leaves no such doubt either; a PUBACK that leaves its Reason Code out
 says 0x00
 ([MQTT 5.0 §3.4.2.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). Where it may
-refuse something else, that DISCONNECT is a loss as any other, and refuses no subscription.
+refuse something else, that DISCONNECT is a loss as any other, and refuses no subscription. Read at
+its participant's stop, it refuses none either: each such subscription fails with its link
+(section 15.26).
 A SUBACK says a subscription is installed. Of a filter that matches a name's topic it also says
 that its subscriber may read every name whose topic it matches; of any other it says nothing of what
 its broker's access control delivers (section 15.31). An UNSUBSCRIBE names one filter,
@@ -3521,10 +3530,10 @@ platform that hands one on only so (section 15.25), before the packet's body com
 where it was established, its participant's stop letting its names go among it (section 15.21), what
 that link awaits failed with it, the acknowledged request among it, never refused nor taken; its
 start failed where no CONNACK had established it (section 15.26); its stop ended where it stopped,
-no down told, while its DISCONNECT is unwritten; read once that is written, the packet is dropped
-and ends nothing (section 15.26). It sends no DISCONNECT before it closes, at its stop no more than
-at any other time ([`docs/support.md`](../docs/support.md), "Leveled down"), and its broker
-publishes its will.
+its down told as section 15.26 says, while its DISCONNECT is unwritten; read once that is written,
+the packet is dropped and ends nothing (section 15.26). It sends no DISCONNECT before it closes, at
+its stop no more than at any other time ([`docs/support.md`](../docs/support.md), "Leveled down"),
+and its broker publishes its will.
 
 15.30. A PUBLISH of N bytes of payload to a topic of T bytes in UTF-8 counts S = 1 + v(R) + R bytes,
 where R = 2 + T + Q + v(P) + P + N, Q is 2 at QoS 1 and 0 at QoS 0, P is 5 with a Message Expiry

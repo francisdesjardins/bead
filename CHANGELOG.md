@@ -17,8 +17,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- C# and Rust send MQTT 5 PUBACKs in PUBLISH receive order.
-- MQTT 5 reports a link lost during stop before failing requests awaiting SUBACK or PUBACK.
+- C# and Rust send MQTT 5 PUBACKs in PUBLISH receive order. When you stop with one message still
+  unsettled, the PUBACKs of those settled behind it go before the DISCONNECT.
+- MQTT 5 reports a link lost during stop before failing requests awaiting SUBACK or PUBACK, on a
+  DISCONNECT of 0x87 too. Where no loss is reported, what is left fails as stopped.
+- A C# MQTT 5 stop settles in its bounds when it, or a call before it, was made under a
+  `SynchronizationContext` that runs nothing.
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
   or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
   names both services and the type. Rename one service or change what the output selects.
