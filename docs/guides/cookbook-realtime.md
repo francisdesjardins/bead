@@ -1469,6 +1469,12 @@ groups:
         annotations:
           summary: '{{ $labels.rpc_method }} has {{ $value | humanizePercentage }} of its calls given up or refused for want of room'
 
+      # a sample of the application's own families that the text could not carry, in the last ten minutes
+      - alert: BeadSamplesLeftOut
+        expr: max_over_time(bead_exposition_samples_left_out[10m]) > 0
+        annotations:
+          summary: '{{ $labels.family }} had up to {{ $value }} samples left out of a scrape'
+
   # for a relay alone: put its job in place of `relay`. A server that relays nothing counts a call that
   # names a destination under the same labels
   - name: bead-relay
@@ -1518,6 +1524,10 @@ groups:
   page that cancels its requests as its user types and one left in the middle of a call: set the share by what a
   procedure's callers do. On a side open to callers it does not know, a stranger can raise it, since a call past the
   connection's bound is refused before its credential is read and a cancel needs none.
+- `BeadSamplesLeftOut` reads the families you declare, below. The gauge says how many samples each lost, not which. One
+  or a few are a counter under 0, or one series handed twice. A label misspelt costs a family every sample: its series
+  end, the alerts that read them end with them, and `up` stays 1. The gauge is 0 for a family that lost none, so a
+  family with no series there is one your endpoint does not hand.
 - The last two are for a server that relays, whose relayed calls all count under `_OTHER`. Put the relay's job in place of
   `relay`, and leave the group out where nothing relays: a server that relays nothing answers a call that names a
   destination `DESTINATION_UNKNOWN`, before it reads any credential, and counts it under the same labels, so one stray
@@ -1534,14 +1544,15 @@ groups:
   registered, a result too large for a leg, and a destination's own `PROCEDURE_FAILED`. A stranger can raise it with a
   made-up token, or hide a fault under calls to no service.
 - Both read the relay as a whole, since no label names a destination: one gone among forty is 2.5 % of the calls and
-  raises neither. The relay's gauges count it. An application writes `gauges.Router.Counts["closedDestinations"]` as it
-  writes its connections, below. That count is of the destinations on the relay's own connections. One registered
-  through a client is never in it.
+  raises neither. The relay's gauges count it. An application declares a gauge for
+  `gauges.Router.Counts["closedDestinations"]` as it does for its connections, below. That count is
+  of the destinations on the relay's own connections. One registered through a client is never in it.
 - A client's own ratio does not see a result its caller could not decode: the call failed for its caller, and counts
   `OK`. A client on an old contract is the usual cause, and the trace tells the failure.
 - If you set a `sample_limit`, add up 419 for each procedure answered, 661 for each one made, 28 for each one
   that notifies, 27 for each notification registered, and 1,300. That is the most a side writes. Past the limit,
-  Prometheus drops the whole scrape.
+  Prometheus drops the whole scrape. The series of the families you declare come on top, and the registry
+  bounds none of them.
 - `maximumProcedures` bounds the procedures a side declares, and never what its callers do. On a side that takes
   `JWT` and is open to callers it does not know, one with no valid credential can bring each procedure from 4.5 KB of
   text to about 19 KB. On Node, nothing else runs while that text is written.
@@ -1560,6 +1571,7 @@ What a dashboard reads:
 | durations, the calls given up on included                       | the same over `rpc_system_name="bead", rpc_status_code=~"OK\|cancelled\|closed"`; it takes in quick cancels too                                                                                      |
 | calls under way                                                 | the difference above                                                                                                                                                                                 |
 | notifications, subscriptions lost                               | `bead_notifications_*_total`, `bead_*_subscriptions_dropped_total`                                                                                                                                   |
+| samples of your own families left out                           | `bead_exposition_samples_left_out`, by `family`                                                                                                                                                      |
 | whether the server is up                                        | Prometheus's own `up`                                                                                                                                                                                |
 | its connections and its sessions, a relay's destinations closed | no family: its gauges, below                                                                                                                                                                         |
 | its open subscriptions                                          | nothing: a client's cancel counts nowhere                                                                                                                                                            |
@@ -1568,24 +1580,32 @@ The two rows of durations select Bead's series by `rpc_system_name`. A library t
 families in 41 other bounds, and a quantile over the sum of the two systems' buckets is neither's: with Bead at 45 ms and
 gRPC at 70 ms, it reads 90.
 
-The connections and the sessions are in `await server.Gauges()`. An application writes them after Bead's text, under
-names of its own, which no family of Bead's can meet later:
+The connections and the sessions are in `await server.Gauges()`. An application declares a gauge for each on the
+registry, under names of its own, and hands their samples to `Exposition`, which writes them with Bead's families:
 
 ```csharp
+// * declared once, as the application starts, under its own names: bead_ and rpc_ are Bead's
+var connections = metrics.DeclareGauge("hello_connections", new MetricFamilyOptions { Help = "The connections the server holds." });
+var sessions = metrics.DeclareGauge("hello_sessions", new MetricFamilyOptions { Help = "The sessions the server holds." });
+
 application.MapGet("/metrics", async () =>
 {
-    var exposition = metrics.Exposition();
     var gauges = await server.Gauges();
+    var held = gauges.Sessions.Counts["sessions"] + gauges.Router.Counts["authenticatedSessions"];
+    var exposition = metrics.Exposition([
+        new MetricReading { Family = connections, Samples = [new MetricSample { Value = gauges.Transport.Counts["connections"] }] },
+        new MetricReading { Family = sessions, Samples = [new MetricSample { Value = held }] },
+    ]);
 
-    // * the application's own names: Bead's families begin with bead_ and rpc_
-    var connections = $"# HELP hello_connections The connections the server holds.\n# TYPE hello_connections gauge\nhello_connections {gauges.Transport.Counts["connections"]}\n";
-    var sessions = $"# HELP hello_sessions The sessions the server holds.\n# TYPE hello_sessions gauge\nhello_sessions {gauges.Sessions.Counts["sessions"] + gauges.Router.Counts["authenticatedSessions"]}\n";
-
-    return Results.Text(exposition.Text + connections + sessions, exposition.ContentType);
+    return Results.Text(exposition.Text, exposition.ContentType);
 });
 ```
 
 The text passes `promtool check metrics`.
+
+The registry reads what it is handed and keeps none of it. The endpoint can wait for what it reads first, as it does
+here for the gauges, and it answers for an error it meets on the way. A family with labels, such as a sensor's state by
+its name, declares them as `LabelNames`, and each sample gives them their values.
 
 `await server.Health()` gives the verdict on the server's gauges, its `Status`
 `HealthStatus.Pass`, `Warn` or `Fail`, and `await server.Gauges()` the gauges themselves, which
@@ -1613,7 +1633,10 @@ server: gauges messageBytes=0 of 268435456, connections=0
 A TypeScript client or server counts alike: `createMetricsRegistry()`, from
 `@francisdesjardins/bead/client` or `/server`, given as `metricsRegistry`, and `exposition()`
 gives `{ contentType, text }`
-([Debugging and metrics](../../implementations/typescript/README.md#debugging-and-metrics)).
+([Debugging and metrics](../../implementations/typescript/README.md#debugging-and-metrics)). It declares families of
+its own with `declareGauge` and `declareCounter`, and hands their samples to `exposition`. A Rust one does so with
+`declare_gauge`, `declare_counter` and `exposition_with`
+([Debugging and metrics](../../implementations/rust/README.md#debugging-and-metrics)).
 
 ## Inspect a page's client in Chrome's DevTools
 

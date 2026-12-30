@@ -195,6 +195,10 @@ MemoryTransportClientOptions	IMemoryTransportClientOptions [record]	MemoryTransp
 MemoryTransportServer	MemoryTransportServer [record], createMemoryTransportServer [function]	MemoryTransportServer [record]	MemoryTransportServer [record]	same
 MemoryTransportServerOptions	IMemoryTransportServerOptions [record]	MemoryTransportServerOptions [record]	MemoryTransportServerOptions [record]	same
 MESSAGE_BYTES_BUDGET	MESSAGE_BYTES_BUDGET [constant]	-	MESSAGE_BYTES_BUDGET [constant]	same
+MetricFamily	IMetricFamily [record]	MetricFamily [record]	MetricFamily [record]	same
+MetricFamilyOptions	IMetricFamilyOptions [record]	MetricFamilyOptions [record]	MetricFamilyOptions [record]	same
+MetricReading	IMetricReading [record]	MetricReading [record]	MetricReading [record]	same
+MetricSample	IMetricSample [record]	MetricSample [record]	MetricSample [record]	same
 METRICS_CONTENT_TYPE	METRICS_CONTENT_TYPE [constant]	-	METRICS_CONTENT_TYPE [constant]	same
 METRICS_REGISTRY_DEFAULTS	METRICS_REGISTRY_DEFAULTS [constant]	-	METRICS_REGISTRY_DEFAULTS [constant]	same
 MetricsExposition	IMetricsExposition [record]	MetricsExposition [record]	MetricsExposition [record]	same
