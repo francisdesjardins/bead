@@ -1099,6 +1099,116 @@ notifier outside a resolver keeps its own map from connection to what each subsc
 that goes can tell the server at once rather than leave its connection to time out, as Bead's demo
 does on `pagehide` with `client.transport.disconnect()`.
 
+## Follow a station in React or Solid
+
+Create the Bead client and the service client once in the page. Pass the service's
+`notifications.watch` as `subscribe` when it takes a station id and delivers string readings.
+Keep one component in charge of this procedure on the client.
+
+A registration can arrive after the component releases it. Cleanup waits for that result and
+unregisters it. The next subscription waits for the leave to finish because two registrations
+for the same procedure can share one subscription even when their requests name different stations.
+The callback drops readings once cleanup starts.
+
+`feed-props.ts`:
+
+```typescript
+export interface IFeedProps {
+  station: string;
+  subscribe: (
+    station: string,
+    receive: (reading: string) => void
+  ) => Promise<{ unregister(): Promise<void> }>;
+  onReading: (reading: string) => void;
+  onError: (error: unknown) => void;
+}
+```
+
+In React, keep the promise for the previous cleanup in a ref. Pass stable functions for
+`subscribe`, `onReading` and `onError`.
+
+`react-feed.ts`:
+
+```typescript
+import { useEffect, useRef } from 'react';
+import type { IFeedProps } from './feed-props.ts';
+
+export function ReactFeed({ station, subscribe, onReading, onError }: IFeedProps) {
+  const left = useRef(Promise.resolve());
+
+  useEffect(() => {
+    let active = true;
+    const joining = left.current
+      .then(() => {
+        if (active) {
+          return subscribe(station, (reading) => {
+            if (active) {
+              onReading(reading);
+            }
+          });
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          onError(error);
+        }
+      });
+    return () => {
+      active = false;
+      left.current = joining
+        .then(async (registration) => {
+          await registration?.unregister();
+        })
+        .catch(onError);
+    };
+  }, [station, subscribe, onReading, onError]);
+
+  return null;
+}
+```
+
+In Solid, keep the cleanup promise in the component and register cleanup with `onCleanup`.
+
+`solid-feed.ts`:
+
+```typescript
+import { createEffect, onCleanup } from 'solid-js';
+import type { IFeedProps } from './feed-props.ts';
+
+export function SolidFeed(props: IFeedProps) {
+  let left = Promise.resolve();
+
+  createEffect(() => {
+    const station = props.station;
+    let active = true;
+    const joining = left
+      .then(() => {
+        if (active) {
+          return props.subscribe(station, (reading) => {
+            if (active) {
+              props.onReading(reading);
+            }
+          });
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          props.onError(error);
+        }
+      });
+    onCleanup(() => {
+      active = false;
+      left = joining
+        .then(async (registration) => {
+          await registration?.unregister();
+        })
+        .catch(props.onError);
+    });
+  });
+  return null;
+}
+```
+
 ## Test a resolver
 
 A resolver takes its dependencies and what its service sends, so a test gives it fake ones. Offer the

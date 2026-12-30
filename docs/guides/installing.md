@@ -87,8 +87,11 @@ Some features need a package of their own, which you install when you use them:
 | MQTT 5                                                                                      | `mqtt`               |
 | AMQP 1.0                                                                                    | `rhea`               |
 
-If your application is in TypeScript, also install `@types/node`, and `@types/ws` when you use `ws`. Add
-`"node"` to `compilerOptions.types` in your `tsconfig.json`.
+For a TypeScript project that runs in Node, install `@types/node` and add `"node"` to
+`compilerOptions.types` in `tsconfig.json`. When you use `ws`, install `@types/ws`.
+
+For a browser project, include `"DOM"` in `compilerOptions.lib`. Bead's browser entries work
+with `"types": []`, so the browser project can omit `@types/node`.
 
 ## C#
 

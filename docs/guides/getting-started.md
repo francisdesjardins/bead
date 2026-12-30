@@ -815,7 +815,9 @@ npm install --save-exact @bufbuild/protobuf@2.17.0
 npm install --save-dev --save-exact typescript@7.1.2 esbuild@0.28.2 @types/node@24.19.5
 ```
 
-The generated messages need `@bufbuild/protobuf`, and esbuild is only for the page. npm may warn about
+The generated messages need `@bufbuild/protobuf`. The Node program needs `@types/node` for
+`node:timers/promises` and `process`. The page needs esbuild and uses the DOM declarations from
+TypeScript. npm may warn about
 esbuild's install script, or block it. The page builds without it. The client uses Node's own `WebSocket`,
 so it does not need `ws`.
 
@@ -877,10 +879,11 @@ Bead from it, for the server and for the client.
 
 ```jsonc
 {
-  // the page: the DOM's types beside Node's, which the package's declarations name; esbuild bundles it
+  // The page uses the DOM declarations. esbuild bundles it.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2024", "ESNext.Disposable", "ESNext.Iterator", "DOM"],
+    "types": [],
   },
   "include": ["src/page.ts", "generated/**/*"],
   "exclude": [],
