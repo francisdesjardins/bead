@@ -1145,7 +1145,7 @@ jobs:
             exit 1
           fi
           # * the hooks of the interop's procedures 20 and 21, which every interop server of ours gives
-          git archive --format=tar "$tag" | node builder/src/cli.ts breaking --against - --error-format github --fail-on-warning --except SERVICE_SAME_HOOKS@service:1/hook:known --except SERVICE_SAME_HOOKS@service:1/hook:writer
+          git archive --format=tar "$tag" | node builder/src/cli.ts breaking --against - --error-format github --fail-on-warning
           cd examples/hello
           git archive --format=tar "$tag" | node ../../builder/src/cli.ts breaking --against - --error-format github --fail-on-warning
 
