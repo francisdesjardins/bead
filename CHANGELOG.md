@@ -17,7 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- C# sends MQTT 5 PUBACKs in PUBLISH receive order.
+- C# and Rust send MQTT 5 PUBACKs in PUBLISH receive order.
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
   or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
   names both services and the type. Rename one service or change what the output selects.

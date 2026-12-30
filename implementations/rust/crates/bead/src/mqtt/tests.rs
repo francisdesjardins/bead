@@ -4086,30 +4086,32 @@ async fn tells_its_link_up_once_its_connack_came_and_bounds_what_it_publishes_by
 
 // ── What it is handed ────────────────────────────────────────────────────────────────────────
 
-// docs/support.md, Differences, "The order of an MQTT 5 link's PUBACKs"
+// spec 15.29, MQTT 5.0 §4.6
 #[tokio::test]
-async fn acknowledges_each_message_as_it_is_settled_whatever_order_they_came_in() {
+async fn acknowledges_its_messages_in_the_order_they_came_whatever_order_they_are_settled_in() {
     let script = script().await;
     let adapter = adapter_of(&options_of(&script));
     let heard = heard_of(&adapter);
     let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
 
-    link.send([9, 10].map(message_to_its_inbox).concat());
-    until(|| heard.messages().len() == 2).await;
+    link.send([9, 10, 11].map(message_to_its_inbox).concat());
+    until(|| heard.messages().len() == 3).await;
 
-    for (acknowledged, index) in [(1, 1), (2, 0)] {
-        heard.messages()[index].settle();
-        until(|| link.of(Kind::Puback).len() == acknowledged).await;
-    }
+    let messages = heard.messages();
 
+    messages[2].settle();
+    messages[1].settle();
+    messages[0].settle();
+    until(|| link.of(Kind::Puback).len() == 3).await;
     assert_eq!(
         link.of(Kind::Puback)
             .iter()
             .map(Scripted::identifier)
             .collect::<Vec<_>>(),
-        [10, 9],
-        "as each is settled"
+        [9, 10, 11],
+        "in the order they came"
     );
+    assert_eq!(adapter.unsettled(), 0, "each acknowledged");
     adapter.stop().await;
 }
 

@@ -1115,6 +1115,50 @@ impl fmt::Display for RefusingEnd {
 
 impl Error for RefusingEnd {}
 
+// the QoS 1 deliveries of one link, in PUBLISH receive order
+#[derive(Default)]
+struct AcknowledgementOrder {
+    first: usize,
+    pending: VecDeque<DeliveryAcknowledgement>,
+}
+
+struct DeliveryAcknowledgement {
+    identifier: u16,
+    is_settled: bool,
+}
+
+impl AcknowledgementOrder {
+    fn push(&mut self, identifier: u16) -> usize {
+        let sequence = self.first.wrapping_add(self.pending.len());
+        self.pending.push_back(DeliveryAcknowledgement {
+            identifier,
+            is_settled: false,
+        });
+
+        sequence
+    }
+
+    fn settle(&mut self, sequence: usize) -> bool {
+        let Some(delivery) = self.pending.get_mut(sequence.wrapping_sub(self.first)) else {
+            return false;
+        };
+
+        delivery.is_settled = true;
+
+        true
+    }
+
+    fn next(&mut self) -> Option<u16> {
+        if !self.pending.front()?.is_settled {
+            return None;
+        }
+
+        self.first = self.first.wrapping_add(1);
+
+        self.pending.pop_front().map(|delivery| delivery.identifier)
+    }
+}
+
 // one network connection, from its CONNECT to its end
 struct Link {
     serial: u64,
@@ -1161,6 +1205,7 @@ struct Link {
     keep_alive_timer: Option<Arc<dyn Timer>>,
     // its messages handed on and unsettled
     unsettled: u64,
+    acknowledgements: AcknowledgementOrder,
 }
 
 impl Drop for Link {
@@ -1764,6 +1809,7 @@ impl State {
             is_pinged: false,
             keep_alive_timer: None,
             unsettled: 0,
+            acknowledgements: AcknowledgementOrder::default(),
         };
 
         link.send(written);
@@ -2202,28 +2248,31 @@ impl State {
         }
     }
 
-    // * handed on before its PUBACK, which goes once it is settled, and once; one of QoS 0 with
-    // nothing to acknowledge (spec 15.29)
+    // * handed on before its PUBACK, which goes once it and the deliveries before it are settled
+    // (MQTT 5.0 §4.6); one of QoS 0 has nothing to acknowledge (spec 15.29)
     fn hand_on(&mut self, (serial, publish): (u64, MqttPublish)) {
         let owner = self.owner.clone();
         let Some(link) = self.link_of(serial) else {
             return;
         };
 
-        if publish.packet_identifier.is_some() {
-            link.unsettled = link.unsettled.saturating_add(1);
-            self.shared.unsettled.fetch_add(1, Ordering::SeqCst);
-        }
-
         let settle = publish.packet_identifier.map(|identifier| {
+            let sequence = link.acknowledgements.push(identifier);
+            link.unsettled = link.unsettled.saturating_add(1);
+
             let settle: Settle = Arc::new(move || {
                 owner.offer(Box::new(move |state: &mut Self| {
-                    state.settled((serial, identifier));
+                    state.settled((serial, sequence));
                 }));
             });
 
             settle
         });
+
+        if settle.is_some() {
+            self.shared.unsettled.fetch_add(1, Ordering::SeqCst);
+        }
+
         let topic: Vec<String> = publish.topic.split('/').map(str::to_owned).collect();
         let options = BrokerMessageOptions {
             is_retained: Some(publish.retain),
@@ -2240,13 +2289,13 @@ impl State {
 
     // * a message of a lost link is never acknowledged on the next one, nor one settled once its
     // stop's DISCONNECT is asked, which counts until its link ends (spec 15.26)
-    fn settled(&mut self, (serial, identifier): (u64, u16)) {
+    fn settled(&mut self, (serial, sequence): (u64, usize)) {
         let shared = Arc::clone(&self.shared);
         let Some(link) = self.link_of(serial) else {
             return;
         };
 
-        if link.is_disconnecting() {
+        if link.is_disconnecting() || !link.acknowledgements.settle(sequence) {
             return;
         }
 
@@ -2267,7 +2316,9 @@ impl State {
                 Some(held.saturating_sub(1))
             })
             .ok();
-        link.send(write_puback(identifier));
+        while let Some(identifier) = link.acknowledgements.next() {
+            link.send(write_puback(identifier));
+        }
 
         if is_settled {
             self.disconnect(serial);
