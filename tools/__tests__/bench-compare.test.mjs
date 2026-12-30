@@ -326,6 +326,26 @@ test('rejects duplicate, missing and incompatible measurements, and lists an add
   }, /incompatible/);
 });
 
+test('reports a new service client measure with a threshold and no baseline', () => {
+  const baseline = multi();
+  const candidate = multi();
+  const name = 'serviceClient.largeContract.memory';
+  const row = multi(undefined, { name, unit: 'B/client' }).measures[0];
+  row.transport = 'none';
+  row.id = 'local.none.0.' + name;
+  candidate.measures.push(row);
+
+  for (const selector of [name, row.id]) {
+    assert.deepEqual(compare(baseline, candidate, thresholdsOf([selector + '=25%']))[1], {
+      id: row.id,
+      unit: row.unit,
+      after: row.median,
+      added: true,
+      failed: false,
+    });
+  }
+});
+
 test('rejects malformed or duplicate thresholds', () => {
   for (const value of ['', '25', '-1%', '25%%', 'x=NaN%', 'Infinity%']) {
     assert.throws(() => {

@@ -8120,6 +8120,44 @@ test.describe('createMqttBrokerAdapter', () => {
     ]);
   });
 
+  test('tells its MQTT link lost before it fails a pending subscription and publication (spec 15.24)', async () => {
+    await using script = await createMqttScript();
+    const adapter = adapterOf(script);
+    const link = await linkUp({ adapter, script });
+    const order: string[] = [];
+    const down = Promise.withResolvers<void>();
+    adapter.on('down', () => {
+      order.push('down');
+      down.resolve();
+    });
+
+    const subscribing = failureOf(adapter.subscribe(NAME)).then((failure) => {
+      order.push('subscribe');
+      return failure;
+    });
+    await link.next('subscribe');
+    const publishing = failureOf(adapter.publish({ payload: Uint8Array.of(1), topic: INBOX })).then(
+      (failure) => {
+        order.push('publish');
+        return failure;
+      }
+    );
+    await link.next('publish');
+
+    link.cut();
+    const [subscriptionFailure, publicationFailure] = await Promise.all([
+      subscribing,
+      publishing,
+      down.promise,
+    ]);
+    await adapter.stop();
+
+    expect(subscriptionFailure).toMatchObject({ message: expect.stringContaining('went down') });
+    expect(publicationFailure).toMatchObject({ message: expect.stringContaining('went down') });
+    expect(order[0], JSON.stringify(order)).toBe('down');
+    expect(order.slice(1).sort()).toEqual(['publish', 'subscribe']);
+  });
+
   test('ends its MQTT stop at once where its link is lost while it waits for a PUBACK, what it awaited failing with that loss', async () => {
     await Promise.all(
       [

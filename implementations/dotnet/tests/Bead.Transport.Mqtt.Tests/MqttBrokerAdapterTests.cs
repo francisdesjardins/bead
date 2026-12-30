@@ -9697,6 +9697,37 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Tells_its_MQTT_link_lost_before_it_fails_a_pending_subscription_and_publication_spec_15_24()
+    {
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await LinkUp((adapter, _script));
+
+        var subscribing = adapter.Subscribe(Name);
+        await link.Next<MqttSubscribePacket>();
+        var publishing = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = (byte[])[1] });
+        await link.Next<MqttPublishPacket>();
+
+        var down = new TaskCompletionSource<bool[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        adapter.Down += (_) =>
+        {
+            down.TrySetResult([subscribing.IsCompleted, publishing.IsCompleted]);
+        };
+
+        link.Cut();
+        var failures = await Task.WhenAll(
+            FailureOf(() => { return subscribing; }),
+            FailureOf(() => { return publishing; })).WaitAsync(Patience, Cancelled);
+        foreach (var failure in failures)
+        {
+            Assert.Contains("the link of ada was lost", failure.Message, StringComparison.Ordinal);
+        }
+
+        var settledAtDown = await down.Task.WaitAsync(Patience, Cancelled);
+        Assert.DoesNotContain(true, settledAtDown);
+    }
+
+    [Fact]
     public async Task Lets_go_at_its_stop_of_a_filter_whose_SUBSCRIBE_went_with_no_SUBACK_yet_its_subscription_failed_spec_15_27()
     {
         var adapter = AdapterOf();

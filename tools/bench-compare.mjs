@@ -147,7 +147,7 @@ export const RUNTIMES = Object.freeze({
   rust: Object.freeze(['rustc']),
 });
 
-export const validate = (report) => {
+export const validate = (report, { allowEmpty = false } = {}) => {
   if (
     !['bead-bench/1', 'bead-bench/2'].includes(report?.schema) ||
     !Object.hasOwn(RUNTIMES, report.side ?? '')
@@ -196,7 +196,7 @@ export const validate = (report) => {
   ) {
     fail('merged report requires processes and warmup');
   }
-  if (!Array.isArray(report.measures) || report.measures.length === 0) {
+  if (!Array.isArray(report.measures) || (!allowEmpty && report.measures.length === 0)) {
     fail('report requires measurements');
   }
   const rows = new Map();
@@ -217,6 +217,7 @@ export const validate = (report) => {
         'MiB/s',
         'B/call',
         'B/exchange',
+        'B/client',
       ].includes(row.unit) ||
       row.direction !== (row.unit.endsWith('/s') ? 'higher' : 'lower') ||
       row.id !== `${row.scenario}.${row.transport}.${row.sizeBytes}.${row.name}`
@@ -305,8 +306,16 @@ export const thresholdsOf = (values) => {
 };
 
 export const compare = (baseline, candidate, thresholds = new Map()) => {
-  const before = validate(baseline);
   const after = validate(candidate);
+  const filter = candidate.method.filter;
+  const allowEmpty =
+    baseline?.schema === 'bead-bench/2' &&
+    text(filter) &&
+    baseline.method?.filter === filter &&
+    [...after.values()].every((row) => {
+      return row.id === filter || row.name === filter;
+    });
+  const before = validate(baseline, { allowEmpty });
   if (
     thresholds.size > 0 &&
     [baseline, candidate].some((report) => {
@@ -358,6 +367,8 @@ export const compare = (baseline, candidate, thresholds = new Map()) => {
   // a measure the candidate adds has no baseline yet: listed, never judged; one it drops is an error
   for (const [id, next] of after) {
     if (!before.has(id)) {
+      selectors.add(id);
+      selectors.add(next.name);
       rows.push({ id, unit: next.unit, after: next.median, added: true, failed: false });
     }
   }

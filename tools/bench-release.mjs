@@ -13,7 +13,7 @@ const fail = (message) => {
   throw new Error(message);
 };
 
-const processesOf = (reports, warmup) => {
+const processesOf = (reports, warmup, { allowEmpty = false } = {}) => {
   const first = reports[0];
   const identities = new Map(
     first.measures.map((row) => {
@@ -24,7 +24,7 @@ const processesOf = (reports, warmup) => {
     })
   );
   return reports.map((report) => {
-    const measurements = validate(report);
+    const measurements = validate(report, { allowEmpty });
     if (report.schema !== 'bead-bench/1') {
       fail('each fresh process must report bead-bench/1');
     }
@@ -63,7 +63,8 @@ export const merge = (reports, options = {}) => {
     fail('merge requires at least 5 processes and a nonnegative integer warmup');
   }
   const first = reports[0];
-  const rows = processesOf(reports, warmup);
+  const { allowEmpty = false } = options;
+  const rows = processesOf(reports, warmup, { allowEmpty });
   const measures = first.measures.map((row) => {
     const processes = rows.map((measurements) => {
       const next = measurements.get(row.id);
@@ -110,7 +111,7 @@ export const merge = (reports, options = {}) => {
     },
     measures,
   };
-  validate(result);
+  validate(result, { allowEmpty });
   return result;
 };
 
@@ -159,15 +160,23 @@ export const parse = (args) => {
   return options;
 };
 
+class UnmatchedFilter extends Error {}
+
 const execute = (command, args, options) => {
   return new Promise((resolveRun, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: { ...process.env, BEAD_BENCH_INTEROP_BUILT: '1' },
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['ignore', 'pipe', options.filter ? 'pipe' : 'inherit'],
       windowsHide: true,
     });
     let output = '';
+    let diagnostic = '';
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk) => {
+      process.stderr.write(chunk);
+      diagnostic = (diagnostic + chunk).slice(-8_192);
+    });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       if (options.build) {
@@ -179,7 +188,14 @@ const execute = (command, args, options) => {
     child.on('error', reject);
     child.on('close', (code, signal) => {
       if (code !== 0) {
-        reject(new Error(`${command} failed (${signal ?? code})`));
+        if (
+          options.filter &&
+          diagnostic.includes('filter matches no measurement: ' + options.filter)
+        ) {
+          reject(new UnmatchedFilter(options.filter));
+        } else {
+          reject(new Error(`${command} failed (${signal ?? code})`));
+        }
       } else {
         resolveRun(output);
       }
@@ -287,20 +303,21 @@ export const collect = async (trees, options) => {
     });
     for (const treeIndex of order) {
       const tree = trees[treeIndex];
+      const allowEmpty = treeIndex === 0 && trees.length === 2;
       const report = await options.run(tree, processIndex);
       validate(report);
       if (options.filter) {
         report.measures = report.measures.filter((row) => {
           return row.id === options.filter || row.name === options.filter;
         });
-        if (report.measures.length === 0) {
-          fail(`filter matches no measurement: ${options.filter}`);
+        if (report.measures.length === 0 && !allowEmpty) {
+          fail('filter matches no measurement: ' + options.filter);
         }
         report.method = { ...report.method, filter: options.filter };
       }
       reports[treeIndex].push(report);
       // Refuse a mixed process as soon as it arrives, before spending the rest of the run.
-      processesOf(reports[treeIndex], 1);
+      processesOf(reports[treeIndex], 1, { allowEmpty });
       for (const row of report.measures) {
         console.error(
           `${tree.tree ?? tree} process ${processIndex + 1}/${options.processes} ${row.id}: ${medianOf(row.samples.slice(1))} ${row.unit}`
@@ -308,8 +325,8 @@ export const collect = async (trees, options) => {
       }
     }
   }
-  return reports.map((processes) => {
-    return merge(processes);
+  return reports.map((processes, index) => {
+    return merge(processes, { allowEmpty: index === 0 && reports.length === 2 });
   });
 };
 
@@ -328,16 +345,29 @@ export const main = async (args) => {
       }),
       options
     );
-    const trees = [];
-    for (const root of roots) {
-      trees.push(await prepare(root, leveled));
+    const take = async (method) => {
+      const trees = [];
+      for (const root of roots) {
+        trees.push(await prepare(root, method));
+      }
+      return collect(trees, {
+        ...options,
+        run: async (tree) => {
+          const filter = tree === trees[0] && trees.length === 2 ? method.filter : undefined;
+          return JSON.parse(await execute(tree.command, tree.args, { cwd: tree.tree, filter }));
+        },
+      });
+    };
+    let reports;
+    try {
+      reports = await take(leveled);
+    } catch (error) {
+      if (!(error instanceof UnmatchedFilter)) {
+        throw error;
+      }
+      console.error('running both trees without the filter to check the baseline');
+      reports = await take({ ...leveled, filter: undefined });
     }
-    const reports = await collect(trees, {
-      ...options,
-      run: async (tree) => {
-        return JSON.parse(await execute(tree.command, tree.args, { cwd: tree.tree }));
-      },
-    });
     if (options.tree) {
       writeFileSync(options.baselineOutput, `${JSON.stringify(reports[0], null, 2)}\n`);
     }
