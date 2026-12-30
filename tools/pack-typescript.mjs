@@ -1,10 +1,25 @@
 #!/usr/bin/env node
 // The release tarball carries JavaScript and declarations, with relative ESM imports resolved by
-// Node as well as a bundler. The source exports stay the inputs of the surface check.
+// Node as well as a bundler. The source exports stay the inputs of the surface check. A page's
+// project, which has no types of Node's, compiles every entry's declarations but NODE_ENTRIES'.
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+
+// The entries whose declarations name a type of Node's: the server that `ws` upgrades on.
+export const NODE_ENTRIES = Object.freeze(['./websocket-server', './websocket-transport-server']);
+
+// The declarations a project with `types: []` compiles, a new entry's among them.
+export const pageDeclarations = (exports) => {
+  return Object.entries(exports)
+    .filter(([name, { types }]) => {
+      return types !== undefined && !NODE_ENTRIES.includes(name);
+    })
+    .map(([, { types }]) => {
+      return types;
+    });
+};
 
 export const packedExports = (exports) => {
   return Object.fromEntries(
@@ -61,6 +76,26 @@ if (import.meta.main) {
     }
     const path = join(out, entry);
     writeFileSync(path, withJsExtensions(readFileSync(path, 'utf8')));
+  }
+  const page = spawnSync(
+    process.execPath,
+    [
+      'node_modules/typescript-7/bin/tsc',
+      '--ignoreConfig',
+      '--noEmit',
+      '--strict',
+      ...['--types', ''],
+      ...['--module', 'nodenext'],
+      ...['--target', 'es2024'],
+      ...['--lib', 'esnext,dom,dom.iterable'],
+      ...pageDeclarations(manifest.publishConfig.exports),
+    ],
+    { cwd: folder, stdio: 'inherit' }
+  );
+  if (page.status !== 0) {
+    throw new Error(
+      "an entry's declarations need Node's types: name none, or add it to NODE_ENTRIES"
+    );
   }
   copyFileSync(join(root, 'LICENSE'), join(out, 'LICENSE'));
 }

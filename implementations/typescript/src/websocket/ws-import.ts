@@ -6,7 +6,7 @@
 // dependencies
 
 import { ProgrammerError } from '../transport/errors';
-import type { IWebSocketServerConstructor } from '../transport/server-types';
+import type { IWebSocketServerConstructor } from './server-types';
 
 // constants
 

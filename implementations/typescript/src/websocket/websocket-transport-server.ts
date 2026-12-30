@@ -89,11 +89,13 @@ import type {
   ITransportServerClientAware,
   ITransportServerStartOptions,
   IUpgradeSocketLike,
+  WebSocketTransportServer,
+} from '../transport/server-types';
+import type {
   IWebSocketServerConstructor,
   IWebSocketServerLike,
   IWebSocketTransportServerOptions,
-  WebSocketTransportServer,
-} from '../transport/server-types';
+} from './server-types';
 import { importWebSocketServer, WS_IMPORT } from './ws-import';
 import {
   BUSY_HANDSHAKE,
@@ -124,11 +126,13 @@ export type {
   IIncomingMessageLike,
   IServerSocketLike,
   IUpgradeSocketLike,
+  WebSocketTransportServer,
+} from '../transport/server-types';
+export type {
   IWebSocketServerConstructor,
   IWebSocketServerLike,
   IWebSocketTransportServerOptions,
-  WebSocketTransportServer,
-} from '../transport/server-types';
+} from './server-types';
 export { WEBSOCKET_REFUSALS } from '../screening/websocket-handshake';
 
 // constants
