@@ -33,7 +33,7 @@ import {
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
 import { REPORT_LINES } from './reports.ts';
-import { holds, isWritten, leavesOf, sidesOf } from './sides.ts';
+import { holds, isWritten, leavesOf, readsPort, sidesOf } from './sides.ts';
 import { BEAD_GIT, RUST_VERSIONS } from './versions.ts';
 
 // constants
@@ -654,10 +654,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       '    std::env::var_os(name).map_or_else(|| fallback.to_owned(), |given| given.to_string_lossy().into_owned())',
       '}',
       '',
-      ...(sockets.length > 0 ||
-      project.gateway ||
-      holds(client, 'websocket') ||
-      holds(client, 'http')
+      ...(readsPort(project)
         ? [
             '// a port of the environment, or its default',
             'fn port_of(name: &str, fallback: u16) -> Result<u16, String> {',

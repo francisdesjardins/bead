@@ -1244,6 +1244,32 @@ test('writes what C# calls print of an answer in a file of its own, once the pro
   expect(both.get('Program.cs')).toBe(served.get('Program.cs'));
 });
 
+test('writes what reads a port only where the project has one', async () => {
+  for (const [language, main, reader] of [
+    ['typescript', 'src/main.ts', 'portOf'],
+    ['csharp', 'Program.cs', 'PortOf'],
+    ['rust', 'src/main.rs', 'port_of'],
+  ] as const) {
+    for (const [flags, reads] of [
+      [{ server: ['mqtt'], client: ['mqtt'] }, false],
+      [{ server: ['mqtt'], client: ['websocket'] }, true],
+      [{ server: ['mqtt'], gateway: true }, true],
+    ] as const) {
+      const folder = folderOf(`${language}-${Object.values(flags).join('-')}`);
+
+      await initProject('demo', {
+        folder,
+        version: beadcVersion(),
+        flags: { language: [language], ...flags },
+      });
+      expect(
+        filesOf(folder).get(main)?.includes(reader),
+        `${language} ${JSON.stringify(flags)}`
+      ).toBe(reads);
+    }
+  }
+});
+
 test('gives a TypeScript server transport nothing to build a server with', async () => {
   const folder = folderOf();
 
@@ -2547,7 +2573,7 @@ test("gives the wiring the services it holds, none its gateway holds alone, from
       language: 'csharp',
       main: 'Program.cs',
       wiring: 'generated/Stock/V1/BeadWiring.cs',
-      named: 'Orders = new global::Stock.V1.BeadWiringOrdersService<object>',
+      named: 'new global::Stock.V1.BeadWiring<object>(new()',
     },
     {
       language: 'rust',
