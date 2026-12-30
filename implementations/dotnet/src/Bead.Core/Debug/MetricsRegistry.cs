@@ -46,8 +46,9 @@ public sealed class ProcedureSeries
 /// sections 7 to 12): a router given one counts at its gates, and one given to two routers sums
 /// them. It holds the series of what its routers declare, made at 0 as each is declared, and its
 /// routers' <c>_OTHER</c> series, made as it is given to each; a count never makes a series. It
-/// writes them in the Prometheus text format 0.0.4, as <see cref="Exposition"/> gives them, for an
-/// application to serve where it likes: Bead opens no port. Counted from any thread, with no lock.
+/// writes them in the Prometheus text format 0.0.4, as <see cref="Exposition()"/> gives them, for an
+/// application to serve where it likes: Bead opens no port. Counted from any thread, with no lock. An
+/// application's own gauges and counters are declared on it, and written with Bead's.
 /// </summary>
 public sealed class MetricsRegistry
 {
@@ -58,15 +59,13 @@ public sealed class MetricsRegistry
     // the label a value a series does not know is written as, for its service and its procedure
     private const string Other = "_OTHER";
 
-    // what a lone surrogate is written as: U+FFFD, REPLACEMENT CHARACTER
-    private const char Replacement = (char)0xFFFD;
-
     // each group of families, as a declaration past its ceiling names it
     private const string ClientFamilies = "client families";
     private const string NotificationFamilies = "notification families";
     private const string ServerFamilies = "server families";
 
-    // the families, in the order of their names, each with its type and its help (8.1)
+    // the families, in the order of their names, each with its type and its help (8.1); the
+    // exposition's own gauge is MetricReadings'
     private const string ClientDuration = "rpc_client_call_duration_seconds";
     private const string ClientHandled = "bead_client_call_handled_total";
     private const string ClientStarted = "bead_client_call_started_total";
@@ -111,6 +110,10 @@ public sealed class MetricsRegistry
     private readonly Dictionary<ProcedureAddress, HearingSeries> _hearing = [];
     private readonly Dictionary<(ProcedureAddress Address, bool IsServer), DroppedSeries> _dropped = [];
 
+    // the application's own (7.8)
+    private readonly MetricFamilies _families;
+    private readonly MetricReadings _readings;
+
     // what takes back each addition of the declarations under way together, none otherwise
     private List<Action>? _withdrawing;
 
@@ -129,50 +132,11 @@ public sealed class MetricsRegistry
         }
 
         _maximumProcedures = maximumProcedures;
+        _families = new MetricFamilies();
+        _readings = new MetricReadings(_families);
     }
 
     // helpers
-
-    // a label's value as 0.0.4 writes it (12.4): a backslash, a quote and a line feed escaped, and a
-    // lone surrogate written U+FFFD, as spec 7.4 writes a detail
-    private static string Escaped(string value)
-    {
-        var written = new StringBuilder(value.Length);
-
-        for (var index = 0; index < value.Length; index += 1)
-        {
-            var character = value[index];
-
-            if (char.IsHighSurrogate(character) && index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
-            {
-                written.Append(character).Append(value[index + 1]);
-                index += 1;
-
-                continue;
-            }
-
-            if (character is '\\' or '"')
-            {
-                written.Append('\\').Append(character);
-            }
-            else if (character == '\n')
-            {
-                written.Append("\\n");
-            }
-            else
-            {
-                written.Append(char.IsSurrogate(character) ? Replacement : character);
-            }
-        }
-
-        return written.ToString();
-    }
-
-    // a help as 0.0.4 writes it: a backslash and a line feed escaped
-    private static string HelpOf(string help)
-    {
-        return help.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
-    }
 
     // a _sum, from its whole microseconds (12.5): its whole seconds, then, when microseconds remain,
     // a point and their six digits less their trailing zeros; never an exponent
@@ -200,7 +164,7 @@ public sealed class MetricsRegistry
     private string LabelsOf(ProcedureAddress? address)
     {
         return address is { } held
-            ? string.Create(CultureInfo.InvariantCulture, $"rpc_method=\"{held.ServiceId}/{Escaped(_names[held])}\"")
+            ? string.Create(CultureInfo.InvariantCulture, $"rpc_method=\"{held.ServiceId}/{ExpositionWriter.LabelValueOf(_names[held])}\"")
             : $"rpc_method=\"{Other}\"";
     }
 
@@ -288,16 +252,62 @@ public sealed class MetricsRegistry
     // definition
 
     /// <summary>
-    /// Writes every series, in the Prometheus text format 0.0.4 (12.1 to 12.6): the families in the
-    /// order of their names, each one group, its <c># HELP</c> then its <c># TYPE</c>, a family that
+    /// Declares a gauge of the application's own: a value that goes up and down, or a state as 0 or 1.
+    /// A name outside <c>[A-Za-z][A-Za-z0-9_]*</c>, one Bead or Prometheus keeps, one the registry holds,
+    /// a suffix of another type, a blank help and a label no series can carry are each an
+    /// <see cref="ArgumentException"/> (debugging 7.8).
+    /// </summary>
+    public MetricFamily DeclareGauge(string name, MetricFamilyOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(options);
+
+        return DeclareFamily(new FamilyHead { Name = name, Type = MetricFamilies.Gauge, Help = options.Help }, options.LabelNames);
+    }
+
+    /// <summary>
+    /// Declares a counter of the application's own, whose name ends in <c>_total</c>: a count that only
+    /// goes up, or starts again from 0. Refused as <see cref="DeclareGauge"/> refuses.
+    /// </summary>
+    public MetricFamily DeclareCounter(string name, MetricFamilyOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(options);
+
+        return DeclareFamily(new FamilyHead { Name = name, Type = MetricFamilies.Counter, Help = options.Help }, options.LabelNames);
+    }
+
+    // its labels copied: a list the caller changes changes no family
+    private MetricFamily DeclareFamily(FamilyHead head, IReadOnlyList<string> labelNames)
+    {
+        return _families.Declare(new MetricFamily(head, [.. labelNames]));
+    }
+
+    /// <summary>
+    /// Writes every series of Bead's families, as <see cref="Exposition(IReadOnlyList{MetricReading})"/>
+    /// writes them when it is handed no reading.
+    /// </summary>
+    public MetricsExposition Exposition()
+    {
+        return Exposition([]);
+    }
+
+    /// <summary>
+    /// Writes every series, in the Prometheus text format 0.0.4 (12.1 to 12.6), and
+    /// <paramref name="readings"/>, the samples of the families the application declared: the families in
+    /// the order of their names, each one group, its <c># HELP</c> then its <c># TYPE</c>, a family that
     /// holds none left out; its series by service, procedure, type, outcome and code. Each series of
     /// calls is read once, its handled counts before its started count, and each of its lines written
     /// from that one reading (8.5): its <c>_count</c> is the sum of its handled counts (11.2), and what
     /// is under way never reads below 0. Across series, each is read at its own instant, as threads
-    /// go on counting.
+    /// go on counting. Readings made in one pass over what the application knows agree with each other. A
+    /// sample at fault is left out alone, counted in <c>bead_exposition_samples_left_out</c> (12.9). A
+    /// reading of a family another registry declared is an <see cref="ArgumentException"/>.
     /// </summary>
-    public MetricsExposition Exposition()
+    public MetricsExposition Exposition(IReadOnlyList<MetricReading> readings)
     {
+        ArgumentNullException.ThrowIfNull(readings);
+
         List<((CallRole Role, ProcedureAddress? Address) Key, CallSeries Series)> calls;
         List<(ProcedureAddress Address, NotifyingSeries Series)> notifying;
         List<(ProcedureAddress Address, HearingSeries Series)> hearing;
@@ -335,54 +345,46 @@ public sealed class MetricsRegistry
             })];
         }
 
-        var text = new StringBuilder();
+        var writer = new ExpositionWriter();
 
-        // a family's lines, under its HELP and its TYPE, when it holds a series
-        void WriteHead(string family)
+        FamilyHead HeadOf(string family)
         {
             var (type, help) = Families[family];
 
-            text.Append("# HELP ").Append(family).Append(' ').Append(HelpOf(help)).Append('\n');
-            text.Append("# TYPE ").Append(family).Append(' ').Append(type).Append('\n');
+            return new FamilyHead { Name = family, Type = type, Help = help };
         }
 
         void WriteCalls(string family, List<(CallSeries Series, CallReading Reading)> read)
         {
-            if (read.Count == 0)
+            var head = HeadOf(family);
+
+            writer.Write(head, (text) =>
             {
-                return;
-            }
-
-            WriteHead(family);
-
-            foreach (var (series, reading) in read)
-            {
-                var lines = new CallLines { Family = family, Reading = reading, Series = series };
-
-                if (Families[family].Type == "histogram")
+                foreach (var (series, reading) in read)
                 {
-                    WriteDurations(text, lines);
+                    var lines = new CallLines { Family = family, Reading = reading, Series = series };
+
+                    if (head.Type == "histogram")
+                    {
+                        WriteDurations(text, lines);
+                    }
+                    else
+                    {
+                        WriteHandled(text, lines);
+                    }
                 }
-                else
-                {
-                    WriteHandled(text, lines);
-                }
-            }
+            });
         }
 
         void Write(string family, IReadOnlyList<string> lines)
         {
-            if (lines.Count == 0)
+            writer.Write(HeadOf(family), (text) =>
             {
-                return;
-            }
-
-            WriteHead(family);
-
-            foreach (var line in lines)
-            {
-                text.Append(line).Append('\n');
-            }
+                foreach (var line in lines)
+                {
+                    text.Append(line).Append('\n');
+                }
+            });
         }
 
         // * each series read once, before the first line, its readings kept to the end
@@ -444,8 +446,9 @@ public sealed class MetricsRegistry
         WriteDrops(ServerDropped, true);
         WriteCalls(ClientDuration, made);
         WriteCalls(ServerDuration, answered);
+        _readings.Write(readings, writer);
 
-        return new MetricsExposition(MediaType, text.ToString());
+        return new MetricsExposition(MediaType, writer.Text());
     }
 
     // what a family writes of one series of calls

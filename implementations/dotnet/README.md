@@ -618,6 +618,39 @@ or a server in its options, counts calls, notifications and durations, and the
 [cookbook](../../docs/guides/cookbook-realtime.md#expose-prometheus-metrics-from-net) serves its text to
 Prometheus.
 
+The same text can carry gauges and counters of your application's own. Declare each family once on the
+registry, and hand its samples to `Exposition`:
+
+```csharp
+var metrics = new MetricsRegistry();
+var jobs = metrics.DeclareGauge("app_jobs", new MetricFamilyOptions
+{
+    Help = "How many jobs a queue holds, by queue.",
+    LabelNames = ["queue"],
+});
+var queued = new Dictionary<string, int> { ["mail"] = 3, ["print"] = 0 };
+
+var text = metrics.Exposition([
+    new MetricReading
+    {
+        Family = jobs,
+        Samples = [.. queued.Select(queue =>
+        {
+            return new MetricSample
+            {
+                Value = queue.Value,
+                Labels = new Dictionary<string, string> { ["queue"] = queue.Key },
+            };
+        })],
+    },
+]).Text;
+```
+
+A name or a label the format or Bead keeps is refused as it is declared, with the reason. The registry keeps
+no sample, so a value you no longer know is one you leave out. A sample at fault, such as one that misses a
+label, is left out alone, and `bead_exposition_samples_left_out` counts it by family
+([section 12.9](../../spec/debugging.md#12-the-exposition)).
+
 ## Inside the solution
 
 `Bead.slnx` holds every project but the benches and the two conformance testees.

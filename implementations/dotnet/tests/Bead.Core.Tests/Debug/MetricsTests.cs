@@ -88,6 +88,84 @@ public sealed class MetricsTests
             : null;
     }
 
+    // the families the file declares, each refused as it says or held, by its name (debugging 7.8)
+    private static Dictionary<string, MetricFamily> FamiliesOf(MetricsRegistry registry, JsonElement families)
+    {
+        var held = new Dictionary<string, MetricFamily>(StringComparer.Ordinal);
+
+        foreach (var family in families.EnumerateArray())
+        {
+            var name = family.GetProperty("name").GetString()!;
+            var options = new MetricFamilyOptions { Help = family.GetProperty("help").GetString()! };
+
+            if (family.TryGetProperty("labelNames", out var labelNames))
+            {
+                var labels = labelNames.EnumerateArray().Select((label) =>
+                {
+                    return label.GetString()!;
+                });
+
+                options = options with { LabelNames = [.. labels] };
+            }
+
+            MetricFamily Declare()
+            {
+                return family.GetProperty("as").GetString() == "gauge" ? registry.DeclareGauge(name, options) : registry.DeclareCounter(name, options);
+            }
+
+            if (family.TryGetProperty("refused", out var refused))
+            {
+                Assert.EndsWith($": {refused.GetString()}", Assert.Throws<ArgumentException>(Declare).Message, StringComparison.Ordinal);
+
+                continue;
+            }
+
+            held[name] = Declare();
+            Assert.Equal(name, held[name].Name);
+        }
+
+        return held;
+    }
+
+    private static MetricSample SampleOf(JsonElement sample)
+    {
+        var value = sample.GetProperty("value");
+        var read = new MetricSample
+        {
+            // a value JSON writes no number for, by its name
+            Value = value.ValueKind == JsonValueKind.Number ? value.GetDouble() : value.GetString() switch
+            {
+                "+Inf" => double.PositiveInfinity,
+                "-Inf" => double.NegativeInfinity,
+                _ => double.NaN,
+            },
+        };
+
+        return sample.TryGetProperty("labels", out var labels)
+            ? read with { Labels = labels.Deserialize<Dictionary<string, string>>()! }
+            : read;
+    }
+
+    // what an exposition is handed: none for one the file hands nothing, asked with no reading
+    private static MetricsExposition ExpositionOf(MetricsRegistry registry, JsonElement entry)
+    {
+        var families = entry.TryGetProperty("families", out var declared) ? FamiliesOf(registry, declared) : [];
+
+        if (!entry.TryGetProperty("readings", out var readings))
+        {
+            return registry.Exposition();
+        }
+
+        return registry.Exposition([.. readings.EnumerateArray().Select((reading) =>
+        {
+            return new MetricReading
+            {
+                Family = families[reading.GetProperty("family").GetString()!],
+                Samples = [.. reading.GetProperty("samples").EnumerateArray().Select(SampleOf)],
+            };
+        })]);
+    }
+
     // the lines an exposition writes, each ended by a line feed
     internal static string TextOf(JsonElement lines)
     {
@@ -232,7 +310,7 @@ public sealed class MetricsTests
             }
         }
 
-        var exposition = registry.Exposition();
+        var exposition = ExpositionOf(registry, entry);
 
         Assert.Equal(Root.GetProperty("mediaType").GetString(), exposition.ContentType);
         Assert.Equal(TextOf(entry.GetProperty("exposition")), exposition.Text);

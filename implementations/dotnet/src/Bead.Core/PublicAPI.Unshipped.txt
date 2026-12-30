@@ -1,1 +1,45 @@
 #nullable enable
+Bead.MetricFamily
+Bead.MetricFamily.Name.get -> string!
+Bead.MetricFamilyOptions
+Bead.MetricFamilyOptions.<Clone>$() -> Bead.MetricFamilyOptions!
+Bead.MetricFamilyOptions.Equals(Bead.MetricFamilyOptions? other) -> bool
+Bead.MetricFamilyOptions.Help.get -> string!
+Bead.MetricFamilyOptions.Help.init -> void
+Bead.MetricFamilyOptions.LabelNames.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Bead.MetricFamilyOptions.LabelNames.init -> void
+Bead.MetricFamilyOptions.MetricFamilyOptions() -> void
+Bead.MetricReading
+Bead.MetricReading.<Clone>$() -> Bead.MetricReading!
+Bead.MetricReading.Equals(Bead.MetricReading? other) -> bool
+Bead.MetricReading.Family.get -> Bead.MetricFamily!
+Bead.MetricReading.Family.init -> void
+Bead.MetricReading.MetricReading() -> void
+Bead.MetricReading.Samples.get -> System.Collections.Generic.IReadOnlyList<Bead.MetricSample!>!
+Bead.MetricReading.Samples.init -> void
+Bead.MetricSample
+Bead.MetricSample.<Clone>$() -> Bead.MetricSample!
+Bead.MetricSample.Equals(Bead.MetricSample? other) -> bool
+Bead.MetricSample.Labels.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+Bead.MetricSample.Labels.init -> void
+Bead.MetricSample.MetricSample() -> void
+Bead.MetricSample.Value.get -> double
+Bead.MetricSample.Value.init -> void
+Bead.MetricsRegistry.DeclareCounter(string! name, Bead.MetricFamilyOptions! options) -> Bead.MetricFamily!
+Bead.MetricsRegistry.DeclareGauge(string! name, Bead.MetricFamilyOptions! options) -> Bead.MetricFamily!
+Bead.MetricsRegistry.Exposition(System.Collections.Generic.IReadOnlyList<Bead.MetricReading!>! readings) -> Bead.MetricsExposition!
+override Bead.MetricFamilyOptions.Equals(object? obj) -> bool
+override Bead.MetricFamilyOptions.GetHashCode() -> int
+override Bead.MetricFamilyOptions.ToString() -> string!
+override Bead.MetricReading.Equals(object? obj) -> bool
+override Bead.MetricReading.GetHashCode() -> int
+override Bead.MetricReading.ToString() -> string!
+override Bead.MetricSample.Equals(object? obj) -> bool
+override Bead.MetricSample.GetHashCode() -> int
+override Bead.MetricSample.ToString() -> string!
+static Bead.MetricFamilyOptions.operator !=(Bead.MetricFamilyOptions? left, Bead.MetricFamilyOptions? right) -> bool
+static Bead.MetricFamilyOptions.operator ==(Bead.MetricFamilyOptions? left, Bead.MetricFamilyOptions? right) -> bool
+static Bead.MetricReading.operator !=(Bead.MetricReading? left, Bead.MetricReading? right) -> bool
+static Bead.MetricReading.operator ==(Bead.MetricReading? left, Bead.MetricReading? right) -> bool
+static Bead.MetricSample.operator !=(Bead.MetricSample? left, Bead.MetricSample? right) -> bool
+static Bead.MetricSample.operator ==(Bead.MetricSample? left, Bead.MetricSample? right) -> bool

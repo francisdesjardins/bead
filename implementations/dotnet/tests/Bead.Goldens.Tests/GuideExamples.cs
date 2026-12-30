@@ -229,7 +229,8 @@ public sealed partial class ReadmeTests
                 ("HelloServer hello = default!;\nHello.Dependencies dependencies = default!;", ""),
             "// * Bead opens no port for its metrics: the application serves the registry's text where it likes" =>
                 ("var metrics = new MetricsRegistry();", ""),
-            "application.MapGet(\"/metrics\", async () =>" =>
+            "application.MapGet(\"/metrics\", async () =>" or
+            "// * declared once, as the application starts, under its own names: bead_ and rpc_ are Bead's" =>
                 ("WebApplication application = default!;\nvar metrics = new MetricsRegistry();\nWebSocketServer<string> server = default!;", ""),
             "// the transport's gauges, beside the metrics: messageBytes is what messages partway hold, under" =>
                 ("WebSocketServer<string> server = default!;", ""),
