@@ -829,6 +829,7 @@ export const GENERATORS = Object.freeze([
   'limits',
   'debug_filters',
   'metrics',
+  'debug_records',
   'codecs',
   'identities',
   'validations',

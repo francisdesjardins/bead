@@ -115,6 +115,7 @@ jobs:
       - run: python spec/generators/make_limits.py
       - run: python spec/generators/make_debug_filters.py
       - run: python spec/generators/make_metrics.py
+      - run: python spec/generators/make_debug_records.py
       - run: python spec/generators/make_codecs.py
       - run: python spec/generators/make_identities.py
       - run: python spec/generators/make_validations.py

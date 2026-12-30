@@ -319,6 +319,9 @@ that meets the Tenth Man:
 - [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md#ahead)
   - A whole message output that includes extensions declared in files nothing imports.
   - A selection that reaches `Any` through the fields of the procedures it reaches.
+- [0065](0065-an-application-shows-a-process-to-devtools-on-a-bead-server-it-starts.md#ahead)
+  - A record's payloads, taken when the application asks for them, as text in each side's own words.
+  - A participant's levels over a point, by a procedure of the debugging service.
 
 A part that lands leaves this list and its record's Ahead section, and brings its gates to
 [0006](0006-a-rule-has-its-gate.md)'s
@@ -413,10 +416,11 @@ table.
 
 ### Beside the wire
 
-| #                                                                  | Decision                                                                                                                               | Status   |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)    | Every language traces, filters and counts its calls, and traces its participants' parcels, alike, beside the wire, at no cost when off | accepted |
-| [0015](0015-a-pages-client-announces-itself-to-a-devtools-hook.md) | A page's client and its broker participant each announce themselves to a DevTools hook, which watches them only while a panel is open  | accepted |
+| #                                                                                     | Decision                                                                                                                               | Status   |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)                       | Every language traces, filters and counts its calls, and traces its participants' parcels, alike, beside the wire, at no cost when off | accepted |
+| [0015](0015-a-pages-client-announces-itself-to-a-devtools-hook.md)                    | A page's client and its broker participant each announce themselves to a DevTools hook, which watches them only while a panel is open  | accepted |
+| [0065](0065-an-application-shows-a-process-to-devtools-on-a-bead-server-it-starts.md) | An application shows a process to DevTools on a Bead server it starts, which a panel pulls                                             | accepted |
 
 ### One behaviour in every language
 

@@ -1,0 +1,1139 @@
+{
+  "$schema": "schemas/debug-records.schema.json",
+  "$comment": [
+    "The records a debugging point writes: an event a source told, and the JSON of its record, byte for byte (spec/debugging.md, section 14; decision 0065).",
+    "event is what the source told, by its kind, with the number of its source. A call's is a step (4.1): options are its options, their timeout in milliseconds or never; rx and tx are its payloads, texts, which no record holds; failure is the failure it ended by, its scope by its number, message what any other error says, and outcome what that error is, for one of a call a side made that ended with no answer (9.6). An envelope's is its bytes, which a side reads by its own codec and traces as its router does, its credential by its scheme alone. A connection's says whether it opened or closed. A participant's holds the fields of section 13, its kind under parcelKind.",
+    "record is the text the side writes of it.",
+    "clauses are the units of spec/debugging.md an entry checks: a clause, 14.5; a row of its table, counted from 1, 14.3.2."
+  ],
+  "debuggingVersion": "0.17.0",
+  "records": [
+    {
+      "name": "a request received: its call, its connection and its procedure, and no payload",
+      "clauses": [
+        "14.3",
+        "14.3.1",
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 5,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "rx",
+        "type": "request",
+        "rx": "a payload"
+      },
+      "record": "{\"callId\":5,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"rx\",\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"type\":\"request\"}"
+    },
+    {
+      "name": "the answer it sent, with how long it took",
+      "clauses": [
+        "14.3.1"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 5,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "type": "request",
+        "duration": 12,
+        "tx": "a payload"
+      },
+      "record": "{\"callId\":5,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"duration\":12,\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"type\":\"request\"}"
+    },
+    {
+      "name": "a call made, by its options, its credential left out",
+      "clauses": [
+        "14.3.1",
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 9,
+        "connectionHandle": "server",
+        "direction": "tx",
+        "type": "request",
+        "options": {
+          "timeout": 5000,
+          "destinationId": 4
+        },
+        "tx": "a payload"
+      },
+      "record": "{\"callId\":9,\"connectionHandle\":\"server\",\"destinationId\":4,\"direction\":\"tx\",\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":5000,\"type\":\"request\"}"
+    },
+    {
+      "name": "a command that waits without end and closes its connection by its timeout",
+      "clauses": [
+        "14.3.1",
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 2,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "type": "command",
+        "options": {
+          "timeout": "never",
+          "closeOnTimeout": true
+        }
+      },
+      "record": "{\"callId\":2,\"closeOnTimeout\":true,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":\"never\",\"type\":\"command\"}"
+    },
+    {
+      "name": "a call that keeps its connection past its timeout: a false member written",
+      "clauses": [
+        "14.3",
+        "14.3.1"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 4,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "type": "command",
+        "options": {
+          "timeout": 250,
+          "closeOnTimeout": false
+        }
+      },
+      "record": "{\"callId\":4,\"closeOnTimeout\":false,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":250,\"type\":\"command\"}"
+    },
+    {
+      "name": "a call refused before its id was drawn names no call",
+      "clauses": [
+        "14.3",
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "direction": "rx",
+        "type": "request",
+        "duration": 0,
+        "options": {
+          "timeout": 5000
+        },
+        "failure": {
+          "code": 32,
+          "scope": 0,
+          "detail": ""
+        }
+      },
+      "record": "{\"direction\":\"rx\",\"duration\":0,\"error\":{\"code\":32,\"scope\":0},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":5000,\"type\":\"request\"}"
+    },
+    {
+      "name": "a failure by its code, its scope and its detail",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 5,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "type": "request",
+        "duration": 3,
+        "failure": {
+          "code": 7,
+          "scope": 1,
+          "detail": "no \"status\" for café"
+        }
+      },
+      "record": "{\"callId\":5,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"duration\":3,\"error\":{\"code\":7,\"detail\":\"no \\\"status\\\" for café\",\"scope\":1},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"type\":\"request\"}"
+    },
+    {
+      "name": "what a resolver threw, by its message alone",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 5,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "type": "request",
+        "duration": 3,
+        "message": "the sensor\n\tis \"off\" \\ away"
+      },
+      "record": "{\"callId\":5,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"duration\":3,\"error\":{\"message\":\"the sensor\\n\\tis \\\"off\\\" \\\\ away\"},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"type\":\"request\"}"
+    },
+    {
+      "name": "a call made that no answer came for in its time, by its outcome",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 9,
+        "connectionHandle": "server",
+        "direction": "rx",
+        "type": "request",
+        "duration": 100,
+        "options": {
+          "timeout": 100
+        },
+        "message": "no answer came in 100 milliseconds",
+        "outcome": "timeout"
+      },
+      "record": "{\"callId\":9,\"connectionHandle\":\"server\",\"direction\":\"rx\",\"duration\":100,\"error\":{\"message\":\"no answer came in 100 milliseconds\",\"outcome\":\"timeout\"},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":100,\"type\":\"request\"}"
+    },
+    {
+      "name": "a call made that its caller cancelled, by its outcome",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 11,
+        "connectionHandle": "server",
+        "direction": "rx",
+        "type": "request",
+        "duration": 3,
+        "options": {
+          "timeout": 5000
+        },
+        "message": "call 11 was cancelled",
+        "outcome": "cancelled"
+      },
+      "record": "{\"callId\":11,\"connectionHandle\":\"server\",\"direction\":\"rx\",\"duration\":3,\"error\":{\"message\":\"call 11 was cancelled\",\"outcome\":\"cancelled\"},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":5000,\"type\":\"request\"}"
+    },
+    {
+      "name": "a call made whose connection closed, by its outcome",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 2,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "rx",
+        "type": "command",
+        "duration": 3,
+        "options": {
+          "timeout": 5000
+        },
+        "message": "the connection closed before the answer",
+        "outcome": "closed"
+      },
+      "record": "{\"callId\":2,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"rx\",\"duration\":3,\"error\":{\"message\":\"the connection closed before the answer\",\"outcome\":\"closed\"},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":5000,\"type\":\"command\"}"
+    },
+    {
+      "name": "a resolver's own call timed out: its error tells no outcome of the call it answers",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 5,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "type": "request",
+        "duration": 100,
+        "options": {
+          "timeout": 100
+        },
+        "message": "no answer came in 100 milliseconds",
+        "outcome": "timeout"
+      },
+      "record": "{\"callId\":5,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"duration\":100,\"error\":{\"message\":\"no answer came in 100 milliseconds\"},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"timeout\":100,\"type\":\"request\"}"
+    },
+    {
+      "name": "a message cut at 1,024 bytes, back to the start of the character the cut fell in",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 1,
+        "procedureName": "getStatus",
+        "startedAt": 1798761600000,
+        "callId": 5,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "type": "request",
+        "duration": 3,
+        "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxéyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      },
+      "record": "{\"callId\":5,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"duration\":3,\"error\":{\"message\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},\"kind\":\"call\",\"procedureId\":1,\"procedureName\":\"getStatus\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"type\":\"request\"}"
+    },
+    {
+      "name": "a notification sent names no call",
+      "clauses": [
+        "14.3.1"
+      ],
+      "event": {
+        "kind": "call",
+        "source": 1,
+        "serviceId": 7,
+        "serviceRevision": 2,
+        "procedureId": 2,
+        "procedureName": "news",
+        "startedAt": 1798761600000,
+        "direction": "tx",
+        "type": "notification",
+        "tx": "a payload"
+      },
+      "record": "{\"direction\":\"tx\",\"kind\":\"call\",\"procedureId\":2,\"procedureName\":\"news\",\"serviceId\":7,\"serviceRevision\":2,\"source\":1,\"startedAt\":1798761600000,\"type\":\"notification\"}"
+    },
+    {
+      "name": "an envelope: a result",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 11 00 02  00 00 00 03"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"kind\":17},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a failure",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 12 00 02  00 00 00 03"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"kind\":18},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a notification",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 13 00 02  00 00 00 0D"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":13,\"kind\":19},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a cancel",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 16 00 02  00 00 00 05"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":5,\"kind\":22},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request with a destination",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 02 04  00 00 00 09  00 02 00 07  00 00 00 05"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":9,\"destinationId\":5,\"kind\":16,\"procedureId\":7,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request presenting an opaque token",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 08 08  00 00 00 03  00 02 00 01  00 01 00 10  00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":1,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a result announcing a session",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 11 08 07  00 00 00 03  00 01 00 10  00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":1,\"kind\":17},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a result announcing that its session ended",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 11 08 03  00 00 00 03  00 00 00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":0,\"kind\":17},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a failure announcing a session",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 12 08 07  00 00 00 03  00 01 00 10  00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":1,\"kind\":18},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a failure announcing that its session ended",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 12 08 03  00 00 00 03  00 00 00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":0,\"kind\":18},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request with a destination, presenting an opaque token after it",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 0A 09  00 00 00 07  00 02 00 01  00 00 00 0C  00 01 00 10  00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":7,\"credentialScheme\":1,\"destinationId\":12,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request presenting a JWT, padded with one zero byte to its word",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 08 31  00 00 00 03  00 02 00 01  00 02 00 B3  65 79 4A 30 65 58 41 69 4F 69 4A 4B 56 31 51 69 4C 41 30 4B 49 43 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 71 62 32 55 69 4C 41 30 4B 49 43 4A 6C 65 48 41 69 4F 6A 45 7A 4D 44 41 34 4D 54 6B 7A 4F 44 41 73 44 51 6F 67 49 6D 68 30 64 48 41 36 4C 79 39 6C 65 47 46 74 63 47 78 6C 4C 6D 4E 76 62 53 39 70 63 31 39 79 62 32 39 30 49 6A 70 30 63 6E 56 6C 66 51 2E 64 42 6A 66 74 4A 65 5A 34 43 56 50 2D 6D 42 39 32 4B 32 37 75 68 62 55 4A 55 31 70 31 72 5F 77 57 31 67 46 57 46 4F 45 6A 58 6B  00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":2,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request presenting a JWT of one byte, the least, padded with three",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 08 05  00 00 00 03  00 02 00 01  00 02 00 01  61  00 00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":2,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request presenting a JWT of 1,004 bytes, the most its header leaves",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 08 FF  00 00 00 03  00 02 00 01  00 02 03 EC  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 4A 39 2E 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 2E 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":2,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request with a destination and a total, presenting a JWT after them",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 0E 34  00 00 00 09  00 02 00 07  00 00 00 05  00 00 00 00 00 00 10 00  00 02 00 B3  65 79 4A 30 65 58 41 69 4F 69 4A 4B 56 31 51 69 4C 41 30 4B 49 43 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 71 62 32 55 69 4C 41 30 4B 49 43 4A 6C 65 48 41 69 4F 6A 45 7A 4D 44 41 34 4D 54 6B 7A 4F 44 41 73 44 51 6F 67 49 6D 68 30 64 48 41 36 4C 79 39 6C 65 47 46 74 63 47 78 6C 4C 6D 4E 76 62 53 39 70 63 31 39 79 62 32 39 30 49 6A 70 30 63 6E 56 6C 66 51 2E 64 42 6A 66 74 4A 65 5A 34 43 56 50 2D 6D 42 39 32 4B 32 37 75 68 62 55 4A 55 31 70 31 72 5F 77 57 31 67 46 57 46 4F 45 6A 58 6B  00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":9,\"credentialScheme\":2,\"destinationId\":5,\"kind\":16,\"procedureId\":7,\"serviceId\":2,\"total\":4096},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request with a destination and a total, presenting a JWT of 992 bytes, the most its header leaves",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 0E FF  00 00 00 09  00 02 00 07  00 00 00 05  00 00 00 00 00 00 10 00  00 02 03 E0  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 4A 39 2E 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 2E 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":9,\"credentialScheme\":2,\"destinationId\":5,\"kind\":16,\"procedureId\":7,\"serviceId\":2,\"total\":4096},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request presenting ELSEWHERE, nothing in its block",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 08 04  00 00 00 03  00 02 00 01  00 03 00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":3,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request presenting a scheme to come, read whole and padded with two",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 08 06  00 00 00 03  00 02 00 01  00 04 00 06  01 02 03 04 05 06  00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":4,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request presenting the last scheme to come, with no byte",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 08 04  00 00 00 03  00 02 00 01  FF FF 00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":65535,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request that opens a subscription",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 10 03  00 00 00 03  00 02 00 01"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"kind\":16,\"opensSubscription\":true,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request that opens a subscription, paced",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 30 03  00 00 00 05  00 02 00 01"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":5,\"kind\":16,\"opensSubscription\":true,\"paced\":true,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request that opens a subscription, with a destination, presenting an opaque token",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 1A 09  00 00 00 07  00 02 00 01  00 00 00 0C  00 01 00 10  00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":7,\"credentialScheme\":1,\"destinationId\":12,\"kind\":16,\"opensSubscription\":true,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request that opens a transfer",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 04 05  00 00 00 07  00 02 00 05  00 00 00 00 01 40 00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":7,\"kind\":16,\"procedureId\":5,\"serviceId\":2,\"total\":20971520},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request with a destination that opens a transfer of nothing",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 06 06  00 00 00 09  00 02 00 07  00 00 00 05  00 00 00 00 00 00 00 00"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":9,\"destinationId\":5,\"kind\":16,\"procedureId\":7,\"serviceId\":2,\"total\":0},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a result that opens a transfer, announcing a session after its total",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 11 0C 09  00 00 00 03  00 00 00 00 00 00 10 00  00 01 00 10  00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"credentialScheme\":1,\"kind\":17,\"total\":4096},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a chunk with more to come",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 14 40 04  00 00 00 07  00 00 00 00 00 0F FF EC"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":7,\"isLast\":false,\"kind\":20,\"offset\":1048556},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: the last chunk",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 14 00 04  00 00 00 07  00 00 00 00 01 3F FE BC"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":7,\"isLast\":true,\"kind\":20,\"offset\":20971196},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a credit",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 15 00 04  00 00 00 07  00 00 00 00 00 4F FF EC"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":7,\"creditEnd\":5242860,\"kind\":21},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: an authentication, to the protocol's own service",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 00 03  00 00 00 03  00 00 00 01"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":3,\"kind\":16,\"procedureId\":1,\"serviceId\":0},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a credit of notifications",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 15 20 04  00 00 00 05  00 00 00 00 00 00 00 03"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":5,\"creditEnd\":3,\"kind\":21,\"paced\":true},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a result on the last call id",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 11 00 02  FF FF FF FF"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":4294967295,\"kind\":17},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a request at the last of every range",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 10 02 04  FF FF FF FF  FF FF FF FF  FF FF FF FF"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":4294967295,\"destinationId\":4294967295,\"kind\":16,\"procedureId\":65535,\"serviceId\":65535},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a credit at 2^53 - 1, the largest end",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 15 00 04  00 00 00 07  00 1F FF FF FF FF FF FF"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":7,\"creditEnd\":9007199254740991,\"kind\":21},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "an envelope: a credit past 2^32, its high word first",
+      "clauses": [
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "tx",
+        "bytes": "A1 15 00 04  00 00 00 01  00 00 00 01 00 00 00 05"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"tx\",\"header\":{\"callId\":1,\"creditEnd\":4294967301,\"kind\":21},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "a request",
+      "clauses": [
+        "14.3.2",
+        "14.5"
+      ],
+      "event": {
+        "kind": "envelope",
+        "source": 1,
+        "at": 1798761600000,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "direction": "rx",
+        "bytes": "A1 10 00 03  00 00 00 03  00 02 00 01"
+      },
+      "record": "{\"at\":1798761600000,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"direction\":\"rx\",\"header\":{\"callId\":3,\"kind\":16,\"procedureId\":1,\"serviceId\":2},\"kind\":\"envelope\",\"source\":1}"
+    },
+    {
+      "name": "a connection opened",
+      "clauses": [
+        "14.3.3",
+        "14.6"
+      ],
+      "event": {
+        "kind": "connection",
+        "source": 1,
+        "at": 1798761600005,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "isOpen": true
+      },
+      "record": "{\"at\":1798761600005,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"isOpen\":true,\"kind\":\"connection\",\"source\":1}"
+    },
+    {
+      "name": "a connection closed",
+      "clauses": [
+        "14.3.3",
+        "14.6"
+      ],
+      "event": {
+        "kind": "connection",
+        "source": 1,
+        "at": 1798761600005,
+        "connectionHandle": "type=WS;ordinal=7;ip=192.0.2.1;port=50000",
+        "isOpen": false
+      },
+      "record": "{\"at\":1798761600005,\"connectionHandle\":\"type=WS;ordinal=7;ip=192.0.2.1;port=50000\",\"isOpen\":false,\"kind\":\"connection\",\"source\":1}"
+    },
+    {
+      "name": "a client's connection closed",
+      "clauses": [
+        "14.6"
+      ],
+      "event": {
+        "kind": "connection",
+        "source": 2,
+        "at": 1798761600005,
+        "connectionHandle": "server",
+        "isOpen": false
+      },
+      "record": "{\"at\":1798761600005,\"connectionHandle\":\"server\",\"isOpen\":false,\"kind\":\"connection\",\"source\":2}"
+    },
+    {
+      "name": "a parcel sent, its kind under parcelKind and a false member written",
+      "clauses": [
+        "14.3",
+        "14.3.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "parcel",
+        "direction": "tx",
+        "topic": [
+          "bead",
+          "i",
+          "peer"
+        ],
+        "bytes": 96,
+        "layout": 177,
+        "parcelKind": "DATA",
+        "flags": 1,
+        "sequence": 9007199254740991,
+        "opener": "1112131415161718",
+        "connection": 1,
+        "connectionHandle": "type=BROKER;ordinal=1",
+        "carriedBytes": 64,
+        "more": true,
+        "hasCredential": false
+      },
+      "record": "{\"at\":1798761600009,\"bytes\":96,\"carriedBytes\":64,\"connection\":1,\"connectionHandle\":\"type=BROKER;ordinal=1\",\"direction\":\"tx\",\"event\":\"parcel\",\"flags\":1,\"hasCredential\":false,\"kind\":\"participant\",\"layout\":177,\"more\":true,\"opener\":\"1112131415161718\",\"parcelKind\":\"DATA\",\"sequence\":9007199254740991,\"source\":3,\"topic\":[\"bead\",\"i\",\"peer\"]}"
+    },
+    {
+      "name": "a parcel judged a loss",
+      "clauses": [
+        "14.3.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "parcel",
+        "direction": "rx",
+        "topic": [
+          "bead",
+          "i",
+          "peer"
+        ],
+        "bytes": 32,
+        "layout": 177,
+        "parcelKind": "PING",
+        "flags": 0,
+        "sequence": 9,
+        "opener": "1112131415161718",
+        "connection": 1,
+        "verdict": "loss",
+        "awaited": 7,
+        "came": 9
+      },
+      "record": "{\"at\":1798761600009,\"awaited\":7,\"bytes\":32,\"came\":9,\"connection\":1,\"direction\":\"rx\",\"event\":\"parcel\",\"flags\":0,\"kind\":\"participant\",\"layout\":177,\"opener\":\"1112131415161718\",\"parcelKind\":\"PING\",\"sequence\":9,\"source\":3,\"topic\":[\"bead\",\"i\",\"peer\"],\"verdict\":\"loss\"}"
+    },
+    {
+      "name": "an OPEN, by its participant, its incarnation and its bound",
+      "clauses": [
+        "14.3.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "parcel",
+        "direction": "rx",
+        "topic": [
+          "bead",
+          "s",
+          "greenhouse"
+        ],
+        "bytes": 48,
+        "layout": 177,
+        "parcelKind": "OPEN",
+        "flags": 4,
+        "sequence": 1,
+        "opener": "1112131415161718",
+        "id": "peer",
+        "incarnation": "3132333435363738393a3b3c3d3e3f40",
+        "bound": 65536,
+        "secure": true,
+        "verdict": "taken"
+      },
+      "record": "{\"at\":1798761600009,\"bound\":65536,\"bytes\":48,\"direction\":\"rx\",\"event\":\"parcel\",\"flags\":4,\"id\":\"peer\",\"incarnation\":\"3132333435363738393a3b3c3d3e3f40\",\"kind\":\"participant\",\"layout\":177,\"opener\":\"1112131415161718\",\"parcelKind\":\"OPEN\",\"secure\":true,\"sequence\":1,\"source\":3,\"topic\":[\"bead\",\"s\",\"greenhouse\"],\"verdict\":\"taken\"}"
+    },
+    {
+      "name": "a REFUSE, a PONG and a CLOSE by the member of each",
+      "clauses": [
+        "14.3.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "parcel",
+        "direction": "tx",
+        "status": 503,
+        "answers": 3,
+        "code": 1
+      },
+      "record": "{\"answers\":3,\"at\":1798761600009,\"code\":1,\"direction\":\"tx\",\"event\":\"parcel\",\"kind\":\"participant\",\"source\":3,\"status\":503}"
+    },
+    {
+      "name": "a report cut at 1,024 bytes",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "report",
+        "report": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+      },
+      "record": "{\"at\":1798761600009,\"event\":\"report\",\"kind\":\"participant\",\"report\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\",\"source\":3}"
+    },
+    {
+      "name": "a foreign topic cut at 1,024 bytes, in the level the cut fell in",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "parcel",
+        "direction": "rx",
+        "topic": [
+          "a",
+          "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+          "b"
+        ],
+        "bytes": 4,
+        "verdict": "off-topic"
+      },
+      "record": "{\"at\":1798761600009,\"bytes\":4,\"direction\":\"rx\",\"event\":\"parcel\",\"kind\":\"participant\",\"source\":3,\"topic\":[\"a\",\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"],\"verdict\":\"off-topic\"}"
+    },
+    {
+      "name": "a foreign topic cut at 1,024 bytes, a byte counted between two of its levels",
+      "clauses": [
+        "14.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "parcel",
+        "direction": "rx",
+        "topic": [
+          "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+          "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+          "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+          "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+          "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+        ],
+        "bytes": 4,
+        "verdict": "off-topic"
+      },
+      "record": "{\"at\":1798761600009,\"bytes\":4,\"direction\":\"rx\",\"event\":\"parcel\",\"kind\":\"participant\",\"source\":3,\"topic\":[\"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll\",\"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll\",\"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll\",\"l\"],\"verdict\":\"off-topic\"}"
+    },
+    {
+      "name": "a link down, and the connections it ends",
+      "clauses": [
+        "14.3.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "link",
+        "incarnation": "3132333435363738393a3b3c3d3e3f40",
+        "state": "down",
+        "ended": [
+          1,
+          2
+        ]
+      },
+      "record": "{\"at\":1798761600009,\"ended\":[1,2],\"event\":\"link\",\"incarnation\":\"3132333435363738393a3b3c3d3e3f40\",\"kind\":\"participant\",\"source\":3,\"state\":\"down\"}"
+    },
+    {
+      "name": "a name held, with its group",
+      "clauses": [
+        "14.3.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "names",
+        "name": "greenhouse",
+        "isHeld": true,
+        "group": "sector"
+      },
+      "record": "{\"at\":1798761600009,\"event\":\"names\",\"group\":\"sector\",\"isHeld\":true,\"kind\":\"participant\",\"name\":\"greenhouse\",\"source\":3}"
+    },
+    {
+      "name": "a report, in its own words",
+      "clauses": [
+        "14.3.4"
+      ],
+      "event": {
+        "kind": "participant",
+        "source": 3,
+        "at": 1798761600009,
+        "event": "report",
+        "connection": 2,
+        "report": "the link was lost"
+      },
+      "record": "{\"at\":1798761600009,\"connection\":2,\"event\":\"report\",\"kind\":\"participant\",\"report\":\"the link was lost\",\"source\":3}"
+    }
+  ]
+}

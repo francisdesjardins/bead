@@ -111,7 +111,9 @@ participant is debugging 13's trace, which every side tells
 ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)) and which met the Tenth Man below.
 The hook's contract is the TypeScript module's, the one side whose clients run in a page; the core
 in a page brings the C# and Rust sides' clients there, and the contract to a document every side
-reads ([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)).
+reads ([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). The panel
+also reads a process that is no page, on a server its application starts
+([0065](0065-an-application-shows-a-process-to-devtools-on-a-bead-server-it-starts.md)).
 
 ## Consequences
 

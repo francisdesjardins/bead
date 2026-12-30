@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The records of Bead's debugging point, spec/debug-records.json",
+  "type": "object",
+  "required": ["$comment", "debuggingVersion", "records"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "const": "schemas/debug-records.schema.json" },
+    "$comment": { "$ref": "common.schema.json#/$defs/comment" },
+    "debuggingVersion": { "$ref": "common.schema.json#/$defs/debuggingVersion" },
+    "records": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "event", "record"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "event": {
+            "description": "What a source told, by its kind.",
+            "type": "object",
+            "required": ["kind", "source"],
+            "properties": { "kind": true, "source": { "$ref": "#/$defs/number" } },
+            "oneOf": [
+              { "$ref": "#/$defs/call" },
+              { "$ref": "#/$defs/envelope" },
+              { "$ref": "#/$defs/connection" },
+              { "$ref": "#/$defs/participant" }
+            ]
+          },
+          "record": {
+            "description": "The JSON the side writes of the event, byte for byte.",
+            "type": "string",
+            "pattern": "^\\{.*\\}$"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "number": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "direction": {
+      "description": "tx for what goes out, rx for what comes in.",
+      "enum": ["rx", "tx"]
+    },
+    "call": {
+      "description": "A step of a call (spec/debugging.md 4.1), its payloads told as texts.",
+      "type": "object",
+      "required": [
+        "kind",
+        "source",
+        "direction",
+        "type",
+        "serviceId",
+        "serviceRevision",
+        "procedureId",
+        "procedureName",
+        "startedAt"
+      ],
+      "not": { "required": ["failure", "message"] },
+      "dependentRequired": { "outcome": ["message", "options"] },
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "call" },
+        "source": { "$ref": "#/$defs/number" },
+        "callId": { "$ref": "#/$defs/number" },
+        "connectionHandle": { "type": "string" },
+        "direction": { "$ref": "#/$defs/direction" },
+        "type": { "enum": ["request", "command", "notification"] },
+        "serviceId": { "$ref": "#/$defs/number" },
+        "serviceRevision": { "$ref": "#/$defs/number" },
+        "procedureId": { "$ref": "#/$defs/number" },
+        "procedureName": { "type": "string" },
+        "startedAt": { "$ref": "#/$defs/number" },
+        "duration": { "$ref": "#/$defs/number" },
+        "options": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "timeout": {
+              "oneOf": [{ "$ref": "common.schema.json#/$defs/duration" }, { "const": "never" }]
+            },
+            "closeOnTimeout": { "type": "boolean" },
+            "destinationId": { "$ref": "#/$defs/number" }
+          }
+        },
+        "rx": { "type": "string" },
+        "tx": { "type": "string" },
+        "failure": {
+          "type": "object",
+          "required": ["code", "scope", "detail"],
+          "additionalProperties": false,
+          "properties": {
+            "code": { "$ref": "#/$defs/number" },
+            "scope": { "enum": [0, 1, 2] },
+            "detail": { "type": "string" }
+          }
+        },
+        "message": { "type": "string" },
+        "outcome": {
+          "description": "What the message's error is: that of a call made that ended with no answer (9.6).",
+          "enum": ["timeout", "cancelled", "closed"]
+        }
+      }
+    },
+    "envelope": {
+      "description": "An envelope the router took in or sent (5.1), by its bytes.",
+      "type": "object",
+      "required": ["kind", "source", "at", "connectionHandle", "direction", "bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "envelope" },
+        "source": { "$ref": "#/$defs/number" },
+        "at": { "$ref": "#/$defs/number" },
+        "connectionHandle": { "type": "string" },
+        "direction": { "$ref": "#/$defs/direction" },
+        "bytes": { "type": "string", "pattern": "^[0-9A-F]{2}( {1,2}[0-9A-F]{2})*$" }
+      }
+    },
+    "connection": {
+      "description": "A connection of the source, opened or closed (14.6).",
+      "type": "object",
+      "required": ["kind", "source", "at", "connectionHandle", "isOpen"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "connection" },
+        "source": { "$ref": "#/$defs/number" },
+        "at": { "$ref": "#/$defs/number" },
+        "connectionHandle": { "type": "string" },
+        "isOpen": { "type": "boolean" }
+      }
+    },
+    "participant": {
+      "description": "A participant's event (section 13), its fields under their names, its parcel's kind under parcelKind.",
+      "type": "object",
+      "required": ["kind", "source", "at", "event"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "participant" },
+        "source": { "$ref": "#/$defs/number" },
+        "at": { "$ref": "#/$defs/number" },
+        "event": { "enum": ["parcel", "link", "names", "report"] },
+        "direction": { "$ref": "#/$defs/direction" },
+        "topic": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "bytes": { "$ref": "#/$defs/number" },
+        "layout": { "$ref": "#/$defs/number" },
+        "parcelKind": { "type": "string", "pattern": "^[A-Z]+$" },
+        "flags": { "$ref": "#/$defs/number" },
+        "sequence": { "$ref": "#/$defs/number" },
+        "opener": { "type": "string", "pattern": "^[0-9a-f]+$" },
+        "connection": { "$ref": "#/$defs/number" },
+        "connectionHandle": { "type": "string" },
+        "id": { "type": "string" },
+        "incarnation": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "bound": { "$ref": "#/$defs/number" },
+        "secure": { "type": "boolean" },
+        "status": { "$ref": "#/$defs/number" },
+        "carriedBytes": { "$ref": "#/$defs/number" },
+        "more": { "type": "boolean" },
+        "hasCredential": { "type": "boolean" },
+        "answers": { "$ref": "#/$defs/number" },
+        "code": { "$ref": "#/$defs/number" },
+        "verdict": { "type": "string" },
+        "awaited": { "$ref": "#/$defs/number" },
+        "came": { "$ref": "#/$defs/number" },
+        "state": { "type": "string" },
+        "ended": { "type": "array", "items": { "$ref": "#/$defs/number" } },
+        "name": { "type": "string" },
+        "isHeld": { "type": "boolean" },
+        "group": { "type": "string" },
+        "report": { "type": "string" }
+      }
+    }
+  }
+}

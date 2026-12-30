@@ -8,9 +8,9 @@ What a side of Bead traces, filters and counts beside the wire, stated once. The
 capitals, as shown here.
 
 This document is the companion of [`spec.md`](spec.md), which states the wire: what it states never
-goes on the wire. Sections 6 to 12 each name the conformance file that checks them; sections 1 to 5
-and 13 name none: the support matrix, [`docs/support.md`](../docs/support.md), names the twin tests
-that hold what of them a test can. The why of each rule is in the decisions:
+goes on the wire. Sections 6 to 12 and 14 each name the conformance file that checks them; sections
+1 to 5 and 13 name none: the support matrix, [`docs/support.md`](../docs/support.md), names the twin
+tests that hold what of them a test can. The why of each rule is in the decisions:
 
 - [0001](../docs/decisions/0001-the-envelope-sits-at-fixed-offsets.md): a call to a connection that
   is not open, as a closing connection's teardown fails it (9.7);
@@ -30,9 +30,11 @@ that hold what of them a test can. The why of each rule is in the decisions:
 - [0038](../docs/decisions/0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md):
   a connection's capability absent from its trace (13.7);
 - [0048](../docs/decisions/0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md):
-  a call its connection's transport does not take, counted under its procedure (7.6, 7.7, 8.3).
+  a call its connection's transport does not take, counted under its procedure (7.6, 7.7, 8.3);
+- [0065](../docs/decisions/0065-an-application-shows-a-process-to-devtools-on-a-bead-server-it-starts.md):
+  the debugging point (section 14).
 
-**Version: 0.16.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
+**Version: 0.17.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
 its schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when an implementation that conforms to its last version must change to conform to this one, the
@@ -46,10 +48,11 @@ document states, take the families its application declares (7.8), and trace the
 participants where it carries a broker transport.
 
 1.2. A constrained profile MAY leave out, at build time, the trace and the filter, or the metrics,
-or both, as section 3.5's switches do; the application's families go with the metrics. It conforms
-to `spec.md` either way, and to this document for what it builds: what it leaves out is a row of the
-support matrix, not a difference of the protocol. A side built without the metrics plays
-`spec/debug-filters.json` alone, one built without the trace `spec/metrics.json` alone.
+or both, as section 3.5's switches do, and the debugging point, which reads them; the
+application's families go with the metrics. It conforms to `spec.md` either way, and to this
+document for what it builds: what it leaves out is a row of the support matrix, not a difference of
+the protocol. A side built without the metrics plays `spec/debug-filters.json` alone, one built
+without the trace `spec/metrics.json` alone.
 
 1.3. This document names what `spec.md` states by its number after that document's name, "`spec.md`
 13.4", or "`spec.md` section 8" for a whole section, and what it states itself by its own, "section
@@ -703,7 +706,8 @@ its lines as one group, and a library that follows the conventions writes
 `rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds` from its first call, which
 can come long after the application starts. One that knows nothing else writes either family into
 its own 0.0.4 exposition can append the text to it instead. `rpc_system_name` tells the systems'
-series apart in one query. Bead opens no port.
+series apart in one query. A debugging point its application starts answers the same text to a tool
+that holds its token (14.8). Bead opens no port.
 
 12.8. An application hands its samples to the exposition it asks for, as readings: each a family it
 declared and that family's samples, each sample a value, and a string for each of the family's
@@ -850,3 +854,87 @@ participant goes on, and no clock reading or trace construction while unwatched.
 parcel taken and one sent pins what they allocate while nobody listens and shows no additional trace
 allocation; elsewhere this part is held by inspection, a row of the support matrix. Like sections 4
 and 5, this section has no conformance file.
+
+## 14. The debugging point
+
+_Debug records: `spec/debug-records.json`._
+
+14.1. An application MAY show its process to a tool, DevTools say, by a debugging point: a server of
+Bead's of its own, which it starts at the address and the port it gives, and which offers one
+service (14.7). A side starts none unasked, and writes nothing of a point's token anywhere. While no
+tool watches, a point attaches no listener, so section 3 holds.
+
+14.2. A point has the sources its application registers: each a server, a client or a participant of
+the process. A source takes the next number from 1, never given again, and names its `side`,
+`server`, `client` or `participant`, and a `name` its application gives it. One withdrawn is told no
+more.
+
+14.3. What a source tells a tool is a record, a JSON object in its canonical form (`spec.md` 17.7),
+a member that has no value left out. An instant is in milliseconds since the epoch, a duration in
+milliseconds, and an id a number.
+
+| Its `kind`    | What it tells                      | Its members beside `kind` and `source`                                                                                                                                                                                                                                                                                                                           |
+| ------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `call`        | a step of a call (4.1)             | `callId`, `connectionHandle`, `direction`, `type`, `serviceId`, `serviceRevision`, `procedureId`, `procedureName`, `startedAt`, `duration`, `timeout`, `closeOnTimeout`, `destinationId`, `error`                                                                                                                                                                |
+| `envelope`    | an envelope (5.1)                  | `at`, `connectionHandle`, `direction`, `header`                                                                                                                                                                                                                                                                                                                  |
+| `connection`  | a connection opened or closed      | `at`, `connectionHandle`, `isOpen`                                                                                                                                                                                                                                                                                                                               |
+| `participant` | a participant's event (section 13) | `at` and section 13's fields: `event`, `direction`, `topic`, `bytes`, `layout`, `parcelKind`, `flags`, `sequence`, `opener`, `connection`, `connectionHandle`, `id`, `incarnation`, `bound`, `secure`, `status`, `carriedBytes`, `more`, `hasCredential`, `answers`, `code`, `verdict`, `awaited`, `came`, `state`, `ended`, `name`, `isHeld`, `group`, `report` |
+
+14.4. A call's `timeout` is `"never"` for a call that waits without end. Its `error` is an object: a
+failure's `code`, its `scope` by its number and its `detail`, left out when empty; any other error's
+`message`. Beside its message, the step that ends a call its side made with no answer (9.6) has its
+`outcome`: `timeout`, `cancelled` or `closed`. That detail, that message, a participant's `report` and
+its `topic`, a byte counted between two levels, are cut at 1,024 bytes, and a lone surrogate in any
+text is written U+FFFD, as `spec.md` 7.4 writes a detail. A record holds no payload. An error's
+message is the application's own text, and a connection's handle can hold its peer's address: a tool
+that holds the token reads both.
+
+14.5. An envelope's `header` holds its `kind` by its number, `callId`, `serviceId`,
+`procedureId`, `destinationId`, `opensSubscription` and `paced`, each when it is true, `total`,
+`offset`, `isLast`, `creditEnd`, and `credentialScheme`, its credential's scheme by its number, never
+its credential.
+
+14.6. A `connection` record says that a source's connection opened, `isOpen` true, or closed: a
+server's, by its handle; a client's own, `server`, told as it closes or is replaced by a
+reconnection. A call, a subscription or a transfer of a connection told closed is over, whether or
+not a step says so (4.2). Such a step, a client's failure or a resolver's late answer, comes before
+that record or after it, and belongs to the call the close ended. A side hears a close as its
+transport does, and a message in its router's turn: the envelopes and the steps of a call that came
+just before the close, its first ones among them, can come after the record too.
+
+14.7. The service has the id 65535, the revision 1 and the name `debugging`. Its procedures are
+admitted in a session alone, which its client opens by `authenticate` (`spec.md` 13.13), and carry
+JSON both ways:
+
+| Id  | Name         | Request          | Result                                               |
+| --- | ------------ | ---------------- | ---------------------------------------------------- |
+| 1   | `pull`       | `{}`             | `dropped`, `protocol`, `records`, `sources`, `watch` |
+| 2   | `exposition` | `{"source": id}` | `text`                                               |
+
+`protocol` is 1: a change a tool of protocol 1 would misread moves it. Each of `sources` holds its
+`id`, its `side` and its `name`.
+
+14.8. An `exposition` is the text of the source's registry (section 12), or what the application gives
+in its place, and null for a source that has none.
+
+14.9. A connection's first `pull` starts its watch, which listens to every source, one registered
+later among them. Each `pull` after it gives what the watch holds, in the order it was told and
+1,000 records at most, and lets go of what it gives: the rest waits for the next. A watch holds 5,000
+records at most and drops the ones that come past them, which `dropped` counts. A record that cannot
+be made is dropped and counted.
+
+14.10. A watch that no `pull` reads for 10 seconds ends: it stops listening and lets go of what it
+holds. A process stopped for longer, in a debugger say, reads the `pull` that waits before it ends a
+watch. The connection's next `pull` starts another, whose `watch`, a number the point never gives
+twice, tells the tool that records are missing between the two. A point holds 4 watches at most, and
+answers a `pull` that would start a fifth with the service's failure 1, `TOO_MANY_WATCHES`.
+
+14.11. A point's application gives its token, of 32 visible ASCII characters at least, in the
+grammar of `spec.md` 13.13. A side MUST refuse to make a point without one, whatever address it
+listens on. It compares the token a client presents in a time that says nothing of it, and the
+session it opens lasts a day. A point takes the origin of the DevTools extension its store serves,
+`chrome-extension://pdlhlgpjgmcckfahnhmankffnpjkgplc`, beside those its application names (`spec.md`
+15.12).
+
+14.12. A listener of a point copies what a record holds and no payload. The JSON is written as the
+`pull` is answered, outside the step or the envelope it tells.

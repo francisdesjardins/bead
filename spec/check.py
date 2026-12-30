@@ -204,6 +204,7 @@ WHOLE = {
     'limits': ('limits',),
     'debug-filters': ('filters', 'sources'),
     'metrics': ('expositions', 'exits', 'maximumProcedures'),
+    'debug-records': ('records',),
     'codecs': ('payloads', 'values'),
     'identities': ('names', 'ids', 'folds', 'procedureKinds'),
     'validations': ('verdicts', 'details'),
@@ -212,8 +213,8 @@ WHOLE = {
 
 # the companion's files, which repeat its version and cite its units, each named by a line of it, and
 # the groups that cite them (0013)
-COMPANION = {'debug-filters': 'Debug filters', 'metrics': 'Metrics'}
-COMPANION_GROUPS = ('filters', 'sources', 'expositions', 'exits', 'maximumProcedures')
+COMPANION = {'debug-filters': 'Debug filters', 'metrics': 'Metrics', 'debug-records': 'Debug records'}
+COMPANION_GROUPS = ('filters', 'sources', 'expositions', 'exits', 'maximumProcedures', 'records')
 
 # the transcoding's file, which repeats its version and cites its units, named by a line of it (0037)
 TRANSCODING = {'transcoding': 'Transcoding'}
@@ -671,6 +672,7 @@ named['sources'] = documents['debug-filters']['sources']
 named['expositions'] = documents['metrics']['expositions']
 named['exits'] = documents['metrics']['exits']
 named['maximumProcedures'] = documents['metrics']['maximumProcedures']
+named['records'] = documents['debug-records']['records']
 # the codecs' payloads and values, reads being a group of vectors.json already; the identities' groups
 named['payloads'] = documents['codecs']['payloads']
 named['values'] = documents['codecs']['values']
@@ -1116,8 +1118,8 @@ with open(os.path.join(SPEC, 'debugging.md'), encoding='utf-8') as file:
 
 companion_named = set()
 
-for line in re.findall(r'^_(?:Debug filters|Metrics):.*$', companion, re.MULTILINE):
-    found = re.fullmatch(r'_(Debug filters|Metrics): `spec/(\S+)\.json`\._', line)
+for line in re.findall(r'^_(?:Debug filters|Metrics|Debug records):.*$', companion, re.MULTILINE):
+    found = re.fullmatch(r'_(Debug filters|Metrics|Debug records): `spec/(\S+)\.json`\._', line)
 
     if found is None or COMPANION.get(found.group(2)) != found.group(1):
         problems.append(f'debugging.md: {line!r} names no file of the companion\'s in spec/')
@@ -2816,6 +2818,10 @@ COUNTS = {
             (1, r'\b{n} ceilings', len(named['maximumProcedures']), "the registry's ceilings"),
             *played_or_excused('spec/metrics.json'),
         ],
+        'spec/debug-records.json': [
+            (1, r'^{n} records', len(named['records']), 'records'),
+            *played_by_each(len(named['records']), 'spec/debug-records.json'),
+        ],
         'spec/validations.json': [
             (1, r'^{n} verdicts', len(named['verdicts']), 'verdicts'),
             (1, r'\b{n} details', len(named['details']), 'details'),
@@ -2858,6 +2864,7 @@ COUNTS = {
             (1, r'\b{n} exits', len(named['exits']), 'exits'),
             (1, r'\b{n} ceilings', len(named['maximumProcedures']), "the registry's ceilings"),
         ],
+        'spec/debug-records.json': [(1, r'^{n} records', len(named['records']), 'records')],
         'spec/validations.json': [
             (1, r'^{n} verdicts', len(named['verdicts']), 'verdicts'),
             (1, r'\b{n} details', len(named['details']), 'details'),

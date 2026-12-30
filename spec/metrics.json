@@ -14,7 +14,7 @@
     "clauses are the units of spec/debugging.md an entry checks: a clause, 7.3; a row of its table, counted from 1, 9.4.2.",
     "maximumProcedures are the ceilings a registry is made with (7.4): value is given as it is, and outcome says whether the registry takes it or refuses it, naming maximumProcedures, its range and the value."
   ],
-  "debuggingVersion": "0.16.0",
+  "debuggingVersion": "0.17.0",
   "mediaType": "text/plain; version=0.0.4; charset=utf-8",
   "wallClock": "2026-01-01T00:00:00Z",
   "expositions": [

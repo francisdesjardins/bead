@@ -274,7 +274,9 @@ has its reason:
   (debugging 11). The exposition writes each bound as its canonical OpenMetrics `le`;
 - **the exposition uses Prometheus text format 0.0.4** with `text/plain; version=0.0.4; charset=utf-8` (debugging 12).
   An application serves it at its own path. An application that knows its own text holds neither
-  RPC histogram can append the exposition. Bead opens no port;
+  RPC histogram can append the exposition. Bead opens no port. A debugging point, a server the
+  application starts, answers the same text to a tool that holds its token
+  ([0065](0065-an-application-shows-a-process-to-devtools-on-a-bead-server-it-starts.md));
 - **an application's own families are declared on its registry**, gauges and counters alone, and their
   samples handed to the exposition it asks for (debugging 7.8, 7.9 and 12.8), so an application with no
   metrics library has one text, written by one writer. The samples are lists, since a query would read the
