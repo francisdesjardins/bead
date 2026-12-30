@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- On the C# side, `Down` tells the loss of an AMQP link that ends because its inbox, let go and asked again, is
+  not held. The call failed and the link closed without it. A call the broker did not refuse now fails once that
+  loss was told, and in its words where the loss is what failed it.
+- On the C# side, an AMQP link that ends closes its connection before its `Down` is told. A listener that took
+  its time kept that connection open, and the broker handed it what came to the names the link served. At most
+  once, those messages were lost.
+- On the C# side, letting an AMQP name go fails when its link ends before the broker answered, once `Down` told
+  that loss, as on the TypeScript side. It settled as if the broker had let the name go, or failed ahead of
+  `Down` where its own `connectTimeout` passed while that loss was being told.
+
 ## [0.22.0] - 2026-12-29
 
 ### Added

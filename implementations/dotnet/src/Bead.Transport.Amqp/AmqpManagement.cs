@@ -57,6 +57,12 @@ internal sealed class AmqpManagement
         _session = session;
     }
 
+    /// <summary>
+    /// Told each answer a request of its own comes to, as it is read: before its connection's next frame,
+    /// so that what an answer says is known ahead of a CLOSE right behind it.
+    /// </summary>
+    public Action<AmqpManagementAnswer>? Answering { get; set; }
+
     /// <summary>The session the pair is on.</summary>
     public Session Session
     {
@@ -261,7 +267,10 @@ internal sealed class AmqpManagement
             return;
         }
 
-        answered.TrySetResult(new AmqpManagementAnswer(message.Properties?.Subject ?? "", message.Body));
+        var answer = new AmqpManagementAnswer(message.Properties?.Subject ?? "", message.Body);
+
+        Answering?.Invoke(answer);
+        answered.TrySetResult(answer);
     }
 
     // the pair's end, once: every request under way failed, naming why
