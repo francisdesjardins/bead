@@ -4100,7 +4100,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.subscribe(NAME);
     await adapter.subscribe(other);
     script.policy.detach = ({ address }) => {
-      return address.endsWith('bead.s.other') ? 'hold' : 'answer';
+      return address === '/queues/bead.s.other' ? 'hold' : 'answer';
     };
     (await senderOf(link, NAME_QUEUE)).send(dataOf(Uint8Array.of(1)));
     await until(() => {
