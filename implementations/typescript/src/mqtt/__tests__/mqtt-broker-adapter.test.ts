@@ -5323,6 +5323,29 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(read()).toEqual([false, boundOf(LARGEST_PACKET_SIZE)]);
   });
 
+  test('acknowledges its MQTT messages in the order they came', async () => {
+    const adapter = adapterOf(script);
+    const { messages } = heardOf(adapter);
+    const link = await linkUp({ adapter, script });
+    const identifiers = [9, 10, 11];
+
+    for (const messageId of identifiers) {
+      link.send(publishOf({ messageId, payload: Uint8Array.of(messageId), topic: 'bead/i/ada' }));
+    }
+
+    for (const [index, messageId] of identifiers.entries()) {
+      await until(() => {
+        return messages.length > index;
+      });
+      expect(messages[index]?.payload[0]).toBe(messageId);
+      messages[index]?.settle();
+      expect(await link.next('puback')).toMatchObject({ messageId });
+    }
+
+    expect(adapter.unsettled).toBe(0);
+    await adapter.stop();
+  });
+
   test('hands each message on before its PUBACK, which goes once it is settled, and once (spec 15.29)', async () => {
     const adapter = adapterOf(script);
     const { messages } = heardOf(adapter);
