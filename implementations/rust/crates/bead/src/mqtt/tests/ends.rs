@@ -4,6 +4,87 @@
 use super::*;
 use crate::testing::patience;
 
+// The listener polls both operations on the adapter's owner, at the point it tells the loss.
+struct PendingAtLoss {
+    subscribing: BoxFuture<Result<(), BrokerError>>,
+    publishing: BoxFuture<Result<BrokerPublished, BrokerError>>,
+}
+
+struct ObservedLoss {
+    loss: BrokerDown,
+    pending: PendingAtLoss,
+    ready: [bool; 2],
+}
+
+struct WatchingLoss {
+    pending: PendingAtLoss,
+    told: tokio::sync::oneshot::Sender<ObservedLoss>,
+}
+
+struct LossOrder(Mutex<Option<WatchingLoss>>);
+
+impl BrokerListener for LossOrder {
+    fn on_down(&self, loss: BrokerDown) {
+        let watching = self.0.lock().unwrap().take();
+        if let Some(WatchingLoss { mut pending, told }) = watching {
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let ready = [
+                pending.subscribing.as_mut().poll(&mut cx).is_ready(),
+                pending.publishing.as_mut().poll(&mut cx).is_ready(),
+            ];
+            told.send(ObservedLoss {
+                loss,
+                pending,
+                ready,
+            })
+            .ok();
+        }
+    }
+}
+
+// spec 15.24
+#[tokio::test]
+async fn tells_its_mqtt_link_lost_before_it_fails_a_pending_subscription_and_publication() {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    let subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+    link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+    let publishing = adapter.publish(publication(inbox(), &[1]));
+    link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+
+    let (told, down_event) = tokio::sync::oneshot::channel();
+    let pending = PendingAtLoss {
+        subscribing,
+        publishing,
+    };
+    adapter.listen(Arc::new(LossOrder(Mutex::new(Some(WatchingLoss {
+        pending,
+        told,
+    })))));
+
+    link.cut();
+    let observed = patience(PATIENCE, down_event)
+        .await
+        .expect("the link loss is told")
+        .unwrap();
+    assert_eq!(observed.loss, down(false));
+    assert_eq!(observed.ready, [false, false]);
+    let (subscribed, published) = patience(PATIENCE, async {
+        tokio::join!(observed.pending.subscribing, observed.pending.publishing)
+    })
+    .await
+    .unwrap();
+    for error in [subscribed.unwrap_err(), published.unwrap_err()] {
+        assert!(
+            message_of(&error).contains("the link of ada went down"),
+            "{error}"
+        );
+    }
+    patience(PATIENCE, adapter.stop()).await.unwrap();
+}
+
 // a CONNACK of 0x00, its Session Present 1
 const SESSION_PRESENT: [u8; 5] = [0x20, 0x03, 0x01, 0x00, 0x00];
 

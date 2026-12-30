@@ -28,10 +28,11 @@ use std::time::{Duration, Instant};
 
 use bead::internal::{Envelope, ReadEnvelopeOptions, read_envelope, write_envelope};
 use bead::{
-    Client, ClientOptions, MemoryTransportClient, MemoryTransportClientConnectOptions,
-    MemoryTransportClientOptions, MemoryTransportServer, MemoryTransportServerOptions, Procedure,
-    RequestDependencies, RequestHeader, RequestOptions, RouterSide, Server, ServerOptions,
-    ServerTransport,
+    AdmissionRule, Client, ClientOptions, DescriptorInit, MemoryTransportClient,
+    MemoryTransportClientConnectOptions, MemoryTransportClientOptions, MemoryTransportServer,
+    MemoryTransportServerOptions, Procedure, RequestDependencies, RequestHeader, RequestOptions,
+    RouterSide, Server, ServerOptions, ServerTransport, ServiceClient, ServiceClientOptions,
+    ServiceProcedure, TextCodec, request_of,
 };
 use bead_interop::transcoding::generated::messages::bead::transcoding::v1::Everything;
 use bead_interop::{InteropProcedures, offer_interop};
@@ -128,7 +129,10 @@ struct Measure {
 // the transport of a measure named `name`: none for a codec's and the JSON mapping's, the
 // in-memory one for a call's
 fn transport_of(name: &str) -> &'static str {
-    if name.starts_with("codec.") || name.starts_with("transcoding.") {
+    if name.starts_with("codec.")
+        || name.starts_with("transcoding.")
+        || name.starts_with("serviceClient.")
+    {
         "none"
     } else {
         "memory"
@@ -292,7 +296,14 @@ async fn once(stand: &Stand, (body, is_exchange): (&str, bool)) -> Result<(), St
 
 // ns a round of `once` takes, timed in batches over `seconds` after its warm-up, as the other
 // sides' benches time a codec
-fn codec<F: FnMut() -> Result<(), String>>(mut once: F, seconds: u64) -> Result<f64, String> {
+fn codec<F: FnMut() -> Result<(), String>>(once: F, seconds: u64) -> Result<f64, String> {
+    timed_batches(once, (seconds, CODEC_BATCH))
+}
+
+fn timed_batches<F: FnMut() -> Result<(), String>>(
+    mut once: F,
+    (seconds, batch): (u64, u32),
+) -> Result<f64, String> {
     for _ in 0..CODEC_WARM_UP {
         once()?;
     }
@@ -302,14 +313,61 @@ fn codec<F: FnMut() -> Result<(), String>>(mut once: F, seconds: u64) -> Result<
     let started = Instant::now();
 
     while started.elapsed() < span {
-        for _ in 0..CODEC_BATCH {
+        for _ in 0..batch {
             once()?;
         }
 
-        rounds = rounds.saturating_add(CODEC_BATCH);
+        rounds = rounds.saturating_add(batch);
     }
 
     Ok(started.elapsed().as_secs_f64() * 1_000_000_000.0 / f64::from(rounds.max(1)))
+}
+
+async fn large_contract(measures: &mut Measures, seconds: u64) -> Result<(), String> {
+    let id = ("serviceClient.largeContract", 0);
+    if !measures.is_selected(id) {
+        return Ok(());
+    }
+
+    let procedures = (1..=200)
+        .map(|procedure_id| {
+            request_of(DescriptorInit {
+                procedure: Procedure {
+                    procedure_id,
+                    procedure_name: format!("request{procedure_id}"),
+                    service_id: 8,
+                    service_revision: 1,
+                    procedure_kind: None,
+                    maximum_payload_bytes: None,
+                    deprecation: None,
+                },
+                admission: AdmissionRule::None,
+                failures: Vec::new(),
+                request: TextCodec,
+                result: TextCodec,
+                validate: None,
+            })
+            .map(|descriptor| ServiceProcedure::from(&descriptor))
+            .map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let transport = MemoryTransportClient::new(&MemoryTransportClientOptions::default())
+        .map_err(|error| error.to_string())?;
+    let client = Client::new(Arc::new(transport), &ClientOptions::default())
+        .map_err(|error| error.to_string())?;
+    let options = ServiceClientOptions::default();
+    let elapsed = timed_batches(
+        || {
+            let made = ServiceClient::new(procedures.clone(), &client, &options)
+                .map_err(|error| error.to_string())?;
+            drop(std::hint::black_box(made));
+            Ok(())
+        },
+        (seconds, 100),
+    );
+    let disposed = client.dispose().await.map_err(|error| error.to_string());
+    measures.record(id, (elapsed?, "ns"));
+    disposed
 }
 
 // the envelope's codec: a request of `size_bytes` written and read back, as a server reads it
@@ -716,6 +774,7 @@ async fn main() -> Result<(), String> {
             continue;
         }
 
+        large_contract(&mut measures, options.seconds).await?;
         for size_bytes in SIZES {
             codecs((&mut measures, size_bytes, options.seconds))?;
 

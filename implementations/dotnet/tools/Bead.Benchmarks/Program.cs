@@ -253,6 +253,58 @@ internal static class Program
 
     }
 
+    private sealed class LargeContractProcedures
+    {
+    }
+
+    private static async Task LargeContract(Measurements results, int seconds)
+    {
+        const string time = "serviceClient.largeContract";
+        const string memory = "serviceClient.largeContract.memory";
+        var row = new Dimensions { Unit = "ns" };
+        if (!results.Wants(time, row) && !results.Wants(memory, row))
+        {
+            return;
+        }
+
+        var bindings = new ProcedureBindings<string, string>
+        {
+            Admission = AdmissionRule.None,
+            Request = PayloadCodecs.Text,
+            Result = PayloadCodecs.Text,
+        };
+        var procedures = new IServiceProcedure<LargeContractProcedures>[200];
+        for (ushort id = 1; id <= procedures.Length; id++)
+        {
+            procedures[id - 1] = new RequestProcedure<LargeContractProcedures, string, string, NoFailure>(
+                new Procedure { ProcedureId = id, ProcedureName = $"request{id}", ServiceId = 8, ServiceRevision = 1 },
+                bindings);
+        }
+
+        await using var client = new MemoryClient();
+        void Make()
+        {
+            _ = new ServiceClient<LargeContractProcedures>(procedures, client);
+        }
+
+        if (results.Wants(time, row))
+        {
+            results.Record(time, Codec(Make, (100, seconds)), row);
+        }
+
+        if (results.Wants(memory, row))
+        {
+            var allocatedBefore = GC.GetTotalAllocatedBytes(true);
+            for (var index = 0; index < MemoryCalls; index++)
+            {
+                Make();
+            }
+
+            var allocated = (GC.GetTotalAllocatedBytes(true) - allocatedBefore) / (double)MemoryCalls;
+            results.Record(memory, allocated, row with { Unit = "B/client" });
+        }
+    }
+
     private static void Codecs(Measurements results, int seconds)
     {
         foreach (var size in Sizes)
@@ -812,6 +864,7 @@ internal static class Program
                 continue;
             }
 
+            await LargeContract(results, options.Seconds);
             Codecs(results, options.Seconds);
             foreach (var transport in new[] { "websocket", "http" })
             {

@@ -53,6 +53,8 @@ const entry = `
   export { createHTTPClient } from './src/http/http-client.ts';
   export { createHTTPServer } from './src/http/http-server.ts';
   export { createClient } from './src/client.ts';
+  export { createServiceClient } from './src/service/client.ts';
+  export { requestOf } from './src/service/descriptors.ts';
   export { createServer } from './src/server.ts';
   export { createMemoryTransportClient } from './src/memory/memory-transport-client.ts';
   export { createMemoryTransportServer } from './src/memory/memory-transport-server.ts';
@@ -257,6 +259,71 @@ const memoryClientOf = (reader, { limits } = {}) => {
   );
 };
 
+// Count reclaimed bytes as well as live heap growth.
+const startHeapCounter = () => {
+  globalThis.gc?.();
+  const profiler = new GCProfiler();
+  profiler.start();
+  const heapBefore = getHeapStatistics().used_heap_size;
+  return () => {
+    const heapAfter = getHeapStatistics().used_heap_size;
+    const { statistics } = profiler.stop();
+    let allocated = heapAfter - heapBefore;
+    for (const collection of statistics) {
+      const before = collection.beforeGC?.heapStatistics?.usedHeapSize;
+      const after = collection.afterGC?.heapStatistics?.usedHeapSize;
+      if (!Number.isFinite(before) || !Number.isFinite(after)) {
+        throw new Error('GCProfiler requires beforeGC/afterGC.heapStatistics.usedHeapSize');
+      }
+      allocated += before - after;
+    }
+    return allocated;
+  };
+};
+
+const largeContract = async (reader) => {
+  const time = 'serviceClient.largeContract';
+  const memory = 'serviceClient.largeContract.memory';
+  if (!wanted([time, memory])) {
+    return;
+  }
+
+  const procedures = {};
+  for (let procedureId = 1; procedureId <= 200; procedureId++) {
+    const procedureName = 'request' + procedureId;
+    procedures[procedureName] = reader.requestOf({
+      admission: 'none',
+      failures: {},
+      procedure: { procedureId, procedureName, serviceId: 8, serviceRevision: 1 },
+      request: reader.PAYLOAD_CODECS.text,
+      result: reader.PAYLOAD_CODECS.text,
+    });
+  }
+  const client = memoryClientOf(reader);
+  const make = () => {
+    return reader.createServiceClient(procedures, client);
+  };
+  try {
+    if (selected(time)) {
+      record(time, codec(make, 100), { unit: 'ns' });
+    }
+    if (selected(memory)) {
+      const heap = startHeapCounter();
+      let allocated;
+      try {
+        for (let index = 0; index < MEMORY_CALLS; index++) {
+          make();
+        }
+      } finally {
+        allocated = heap();
+      }
+      record(memory, allocated / MEMORY_CALLS, { unit: 'B/client' });
+    }
+  } finally {
+    await client[Symbol.asyncDispose]();
+  }
+};
+
 const connect = async (reader, transport, settings = {}) => {
   const limits = settings.large
     ? {
@@ -339,32 +406,14 @@ const calls = async (callOf, dimensions, { measure = 'call' } = {}) => {
     }
 
     if (selected(`${measure}.memory`, row)) {
-      // * Account for reclaimed bytes as well as live heap growth, including transient objects.
-      globalThis.gc?.();
-      const profiler = new GCProfiler();
-      let heapBefore;
-      let heapAfter;
-      let statistics;
-
-      profiler.start();
+      const heap = startHeapCounter();
+      let allocated;
       try {
-        heapBefore = getHeapStatistics().used_heap_size;
         for (let index = 0; index < MEMORY_CALLS; index++) {
           await call();
         }
-        heapAfter = getHeapStatistics().used_heap_size;
       } finally {
-        ({ statistics } = profiler.stop());
-      }
-
-      let allocated = heapAfter - heapBefore;
-      for (const collection of statistics) {
-        const before = collection.beforeGC?.heapStatistics?.usedHeapSize;
-        const after = collection.afterGC?.heapStatistics?.usedHeapSize;
-        if (!Number.isFinite(before) || !Number.isFinite(after)) {
-          throw new Error('GCProfiler requires beforeGC/afterGC.heapStatistics.usedHeapSize');
-        }
-        allocated += before - after;
+        allocated = heap();
       }
       record(`${measure}.memory`, allocated / MEMORY_CALLS, {
         ...row,
@@ -524,6 +573,7 @@ try {
     if (options.transcoding) {
       continue;
     }
+    await largeContract(reader);
     for (const sizeBytes of SIZES) {
       const envelope = {
         header: {
@@ -658,7 +708,7 @@ try {
         method: 'v8-gc-accounted-allocations',
         scope: 'local: client and server; interop: client process only',
         limitations:
-          'Process-wide V8 heap bytes allocated per call: used_heap_size growth plus bytes reclaimed in GCProfiler collections. Includes transient allocations and background work. Excludes external ArrayBuffer backing stores, native allocations and the remote server.',
+          'Process-wide V8 heap bytes allocated per operation: used_heap_size growth plus bytes reclaimed in GCProfiler collections. Includes transient allocations and background work. Excludes external ArrayBuffer backing stores, native allocations and the remote server.',
       },
       transfer:
         '20 MiB JSON echo; websocket: chunks; http: whole envelope, 32 MiB limit; MiB/s counts both directions',

@@ -184,7 +184,8 @@ A measure gets one of four verdicts:
 - `new`: the baseline has no such measure.
 
 The change is the Hodges-Lehmann estimate: the median of every candidate over baseline ratio, minus one. A
-threshold given for an ID wins over one for a name, then the default applies.
+threshold given for an ID wins over one for a name, then the default applies. A measure present only in the candidate appears as `new` until it has a
+baseline. A threshold that names it takes effect once a baseline is available.
 
 Read a `regression` or an `inconclusive` once, judge it, then fix it or explain it in the release's notes.
 Never rerun until it goes away. With 112 measures a side, about one false alarm per side is expected, and
@@ -198,23 +199,25 @@ comparison refused or a measure that failed turns the job red.
 
 ### What is measured
 
-| Layer         | Measure                                                    | Unit and scope                                                                                                                                         |
-| ------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Envelope      | `codec.roundTrip`                                          | ns per request written and read back, at 0 B, 1 KiB and 64 KiB                                                                                         |
-| Payload       | `json.roundTrip`                                           | ns per JSON string encoded and decoded, at the same sizes                                                                                              |
-| Transcoding   | `transcoding.read.bead`, `transcoding.read.stock`          | ns per body of `spec/transcoding.json`'s message of every kind of field read to its message's bytes, by Bead's mapping and by the stock library's JSON |
-| Transcoding   | `transcoding.write.bead`, `transcoding.write.stock`        | ns per message's bytes written to its body, by Bead's mapping and by the stock library's JSON                                                          |
-| Calls         | `call.p50`, `call.p95`, `call.p99`                         | us per sequential JSON echo, at the same sizes, over HTTP, WebSocket and in memory                                                                     |
-| Calls         | `call.throughput`                                          | calls/s in batches of 32, over each transport and payload size                                                                                         |
-| Calls         | `call.memory`                                              | B/call over 2,000 sequential calls; the runtime's method below defines these bytes                                                                     |
-| Exchanges     | `exchange.p50`, `exchange.p95`, `exchange.p99`             | us per exchange in memory: a client and its connection drawn, one JSON echo, closed                                                                    |
-| Exchanges     | `exchange.throughput`, `exchange.memory`                   | exchanges/s in batches of 32, and B/exchange over 2,000 sequential exchanges                                                                           |
-| Notifications | `notification.p50`, `notification.p95`, `notification.p99` | us from the server's notify to its client's handler                                                                                                    |
-| Notifications | `notification.throughput`                                  | notifications/s received, including the final drain                                                                                                    |
-| Large echo    | `transfer.echo`, `transfer.throughput`                     | ms per 20 MiB echo and MiB/s, counting both directions                                                                                                 |
+| Layer          | Measure                                                             | Unit and scope                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Envelope       | `codec.roundTrip`                                                   | ns per request written and read back, at 0 B, 1 KiB and 64 KiB                                                                                         |
+| Payload        | `json.roundTrip`                                                    | ns per JSON string encoded and decoded, at the same sizes                                                                                              |
+| Transcoding    | `transcoding.read.bead`, `transcoding.read.stock`                   | ns per body of `spec/transcoding.json`'s message of every kind of field read to its message's bytes, by Bead's mapping and by the stock library's JSON |
+| Transcoding    | `transcoding.write.bead`, `transcoding.write.stock`                 | ns per message's bytes written to its body, by Bead's mapping and by the stock library's JSON                                                          |
+| Service client | `serviceClient.largeContract`, `serviceClient.largeContract.memory` | ns and B per service client built from 200 text request descriptors over one unconnected client                                                        |
+| Calls          | `call.p50`, `call.p95`, `call.p99`                                  | us per sequential JSON echo, at the same sizes, over HTTP, WebSocket and in memory                                                                     |
+| Calls          | `call.throughput`                                                   | calls/s in batches of 32, over each transport and payload size                                                                                         |
+| Calls          | `call.memory`                                                       | B/call over 2,000 sequential calls; the runtime's method below defines these bytes                                                                     |
+| Exchanges      | `exchange.p50`, `exchange.p95`, `exchange.p99`                      | us per exchange in memory: a client and its connection drawn, one JSON echo, closed                                                                    |
+| Exchanges      | `exchange.throughput`, `exchange.memory`                            | exchanges/s in batches of 32, and B/exchange over 2,000 sequential exchanges                                                                           |
+| Notifications  | `notification.p50`, `notification.p95`, `notification.p99`          | us from the server's notify to its client's handler                                                                                                    |
+| Notifications  | `notification.throughput`                                           | notifications/s received, including the final drain                                                                                                    |
+| Large echo     | `transfer.echo`, `transfer.throughput`                              | ms per 20 MiB echo and MiB/s, counting both directions                                                                                                 |
 
 The sizes are 0 B, 1 KiB and 64 KiB. TypeScript and C# measure all of it. Rust measures the envelope, the
-transcoding, and the calls and exchanges in memory, without `call.memory` or `exchange.memory`. Its
+transcoding, service client construction, and the calls and exchanges in memory. Rust omits the
+allocation rows. Its
 loopback layers are ahead.
 
 Calls run twice: `local`, with client and server in one process, and `interop`, against the other
@@ -226,7 +229,8 @@ matter when you read the numbers:
   sends every value that is due. Its latency runs from just before the notify to the client's handler.
 - Over a WebSocket the 20 MiB echo goes in transfer chunks. Over HTTP it goes in one envelope, since HTTP
   has no chunks, with both ends' limits raised to 32 MiB.
-- Memory is what the managed heap allocates over the calls, in the whole process. Native memory is not
+- Memory counts managed heap allocations in the whole process. The service client bench counts 2,000
+  constructions. It builds the transport client and the contract outside the measurement. Native memory is not
   counted, nor is the other process in `interop`. C# reads `GC.GetTotalAllocatedBytes(true)`. Node uses
   `v8.GCProfiler`:
   `allocated = usedEnd - usedStart + sum(beforeGC.heapStatistics.usedHeapSize - afterGC.heapStatistics.usedHeapSize)`.
