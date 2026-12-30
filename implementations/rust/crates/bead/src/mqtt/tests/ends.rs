@@ -85,6 +85,96 @@ async fn tells_its_mqtt_link_lost_before_it_fails_a_pending_subscription_and_pub
     patience(PATIENCE, adapter.stop()).await.unwrap();
 }
 
+struct StopLossOrder(tokio::sync::mpsc::UnboundedSender<&'static str>);
+
+impl BrokerListener for StopLossOrder {
+    fn on_down(&self, _loss: BrokerDown) {
+        self.0.send("down").ok();
+    }
+}
+
+struct LossWitness {
+    order: tokio::sync::mpsc::UnboundedSender<&'static str>,
+    event: &'static str,
+}
+
+impl std::task::Wake for LossWitness {
+    fn wake(self: Arc<Self>) {
+        self.order.send(self.event).ok();
+    }
+}
+
+fn watch_pending<T>(pending: &mut BoxFuture<T>, witness: LossWitness) {
+    let waker = core::task::Waker::from(Arc::new(witness));
+    let mut context = core::task::Context::from_waker(&waker);
+
+    assert!(pending.as_mut().poll(&mut context).is_pending());
+}
+
+// spec 15.24
+#[tokio::test]
+async fn tells_its_mqtt_link_lost_while_stopping_before_pending_operations_fail_and_the_stop_settles()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    let mut subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+    link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+    let mut publishing = adapter.publish(publication(inbox(), &[1]));
+    link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+
+    let (order, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    adapter.listen(Arc::new(StopLossOrder(order.clone())));
+    let mut stopping = adapter.stop();
+
+    // The one-shot wakers record completion before the test polls the results again.
+    watch_pending(
+        &mut subscribing,
+        LossWitness {
+            order: order.clone(),
+            event: "subscribe",
+        },
+    );
+    watch_pending(
+        &mut publishing,
+        LossWitness {
+            order: order.clone(),
+            event: "publish",
+        },
+    );
+    watch_pending(
+        &mut stopping,
+        LossWitness {
+            order,
+            event: "stop",
+        },
+    );
+
+    link.cut();
+    assert_eq!(
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+        Some("down")
+    );
+    let mut failures = [
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+    ];
+    failures.sort_unstable();
+    assert_eq!(failures, [Some("publish"), Some("subscribe")]);
+    assert_eq!(
+        patience(PATIENCE, observed.recv()).await.unwrap(),
+        Some("stop")
+    );
+
+    let subscribed = patience(PATIENCE, subscribing).await.unwrap().unwrap_err();
+    let published = patience(PATIENCE, publishing).await.unwrap().unwrap_err();
+    for failure in [subscribed, published] {
+        assert!(message_of(&failure).contains("went down"), "{failure}");
+    }
+    patience(PATIENCE, stopping).await.unwrap();
+}
+
 // a CONNACK of 0x00, its Session Present 1
 const SESSION_PRESENT: [u8; 5] = [0x20, 0x03, 0x01, 0x00, 0x00];
 

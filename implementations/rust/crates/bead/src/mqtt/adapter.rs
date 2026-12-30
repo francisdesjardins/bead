@@ -2767,6 +2767,13 @@ impl State {
         else {
             return;
         };
+
+        if link.is_stopping() {
+            subscribing.settle(Err(self.shared.stopped()));
+
+            return;
+        }
+
         let code = acknowledgement.reason_code();
 
         // * a late SUBACK, its bound passed, is read all the same: a grant changes nothing, its
@@ -3074,10 +3081,6 @@ impl State {
             publication.reply.send(Err(stopped.clone())).ok();
         }
 
-        for (_, mut subscribing) in link.subscribing.drain() {
-            subscribing.settle(Err(stopped.clone()));
-        }
-
         for unsubscribing in link.unsubscribing.values_mut() {
             if let Some(reply) = unsubscribing.reply.take() {
                 reply.send(Err(stopped.clone())).ok();
@@ -3157,6 +3160,7 @@ impl State {
     // own: past it, its network connection ended at once
     fn disconnect(&mut self, serial: u64) {
         let timeout = self.shared.connect_timeout;
+        let stopped = self.shared.stopped();
         let Some(link) = self.link_of(serial) else {
             return;
         };
@@ -3171,6 +3175,10 @@ impl State {
             if let Some(timer) = timer.take() {
                 timer.cancel();
             }
+        }
+
+        for (_, mut subscribing) in link.subscribing.drain() {
+            subscribing.settle(Err(stopped.clone()));
         }
 
         // * over a WebSocket, its close of 1000 behind its DISCONNECT, then its broker's close
@@ -3401,7 +3409,11 @@ impl State {
             return;
         };
         let shared = Arc::clone(&self.shared);
-        let was_linked = link.is_up();
+        let tell_loss = link.is_up()
+            || (link.is_stopping()
+                && !link.is_disconnecting()
+                && (!link.in_flight.is_empty()
+                    || link.subscribing.values().any(|held| held.reply.is_some())));
         let End { reason, ending } = end;
 
         self.identifiers = link.next_identifier;
@@ -3417,7 +3429,7 @@ impl State {
 
         // ! told before what it awaits fails with it: a listener hears the loss first, so that a
         // publication failed by it is never taken for its broker's refusal (spec 15.21)
-        if was_linked {
+        if tell_loss {
             let down = BrokerDown::new(link.is_taken_over);
 
             shared.listeners.each((
@@ -3426,7 +3438,7 @@ impl State {
             ));
         }
 
-        match core::mem::replace(&mut link.phase, Phase::Linked) {
+        let stops = match core::mem::replace(&mut link.phase, Phase::Linked) {
             Phase::Connecting {
                 reply,
                 timer,
@@ -3438,18 +3450,18 @@ impl State {
 
                 drop(watch);
                 reply.settle(Err(reason.clone()));
+
+                Vec::new()
             }
             Phase::Stopping { replies, timer, .. } => {
                 if let Some(timer) = timer {
                     timer.cancel();
                 }
 
-                for reply in replies {
-                    reply.send(()).ok();
-                }
+                replies
             }
-            Phase::Linked => {}
-        }
+            Phase::Linked => Vec::new(),
+        };
 
         for publication in link.quota.end() {
             publication.reply.send(Err(reason.clone())).ok();
@@ -3480,6 +3492,10 @@ impl State {
         self.end_connection((serial, &mut link), ending);
         link.ended.cancel();
         self.release(serial);
+
+        for reply in stops {
+            reply.send(()).ok();
+        }
     }
 
     // its owner, held while its link stops
