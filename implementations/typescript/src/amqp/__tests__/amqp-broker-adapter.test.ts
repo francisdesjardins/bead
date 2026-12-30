@@ -4089,9 +4089,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([downs, adapter.isLinked]).toEqual([[{ isTakenOver: false }], false]);
   });
 
-  test("fails as stopped, once its AMQP stop has drained, an unsubscription that waits for a message not settled yet, though its stop waits for another name's DETACH", async () => {
-    // docs/support.md, Differences, "An application's own unsubscription whose DETACH has no answer
-    // as its AMQP 1.0 link stops"
+  test("lets a name go at its AMQP stop once a message not settled yet is settled and its DETACH answered while its stop waits for another name's DETACH (spec 15.34)", async () => {
     const other = ['bead', 's', 'other'];
     const adapter = adapterOf(script, { connectTimeout: 2_000 });
     const { downs, messages } = heardOf(adapter);
@@ -4099,8 +4097,12 @@ test.describe('createAmqpBrokerAdapter', () => {
 
     await adapter.subscribe(NAME);
     await adapter.subscribe(other);
+    const detached: (string | undefined)[] = [];
+
     script.policy.detach = ({ address }) => {
-      return address.endsWith('bead.s.other') ? 'hold' : 'answer';
+      detached.push(address);
+
+      return address === '/queues/bead.s.other' ? 'hold' : 'answer';
     };
     (await senderOf(link, NAME_QUEUE)).send(dataOf(Uint8Array.of(1)));
     await until(() => {
@@ -4110,9 +4112,35 @@ test.describe('createAmqpBrokerAdapter', () => {
     const leaving = adapter.unsubscribe(NAME);
     const stopping = adapter.stop();
 
-    await expect(leaving).rejects.toThrow('the link of ada stopped');
+    // * its stop drained, and waiting for the other name's DETACH
+    await until(() => {
+      return detached.includes('/queues/bead.s.other');
+    });
     messages[0]?.settle();
+    await leaving;
     await stopping;
+    expect(downs).toEqual([]);
+  });
+
+  test('fails as stopped, ahead of its stop, an unsubscription whose DETACH its broker answers in no time as its AMQP link stops (spec 15.34)', async () => {
+    const adapter = adapterOf(script, { connectTimeout: 1_000 });
+    const { downs } = heardOf(adapter);
+    const told: string[] = [];
+
+    await inboxUp({ adapter, script });
+    await adapter.subscribe(NAME);
+    script.policy.detach = ({ address }) => {
+      return address === NAME_QUEUE ? 'hold' : 'answer';
+    };
+
+    const leaving = adapter.unsubscribe(NAME).catch((error: unknown) => {
+      told.push(String(error));
+    });
+
+    await adapter.stop();
+    told.push('stopped');
+    await leaving;
+    expect(told).toEqual([expect.stringContaining('the link of ada stopped'), 'stopped']);
     expect(downs).toEqual([]);
   });
 

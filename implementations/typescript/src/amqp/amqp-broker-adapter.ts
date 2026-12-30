@@ -238,6 +238,9 @@ interface IWaiting {
 }
 
 // one network connection, from its OPEN to its end: every callback of a former one does nothing
+/** What fails each operation a link awaits, as that link ends. */
+type Failures = Set<(error: Error) => void>;
+
 interface IIncarnation {
   /** Its broker's OPEN's channel-max: its sessions number one more at most. */
   channelMax: number;
@@ -250,7 +253,9 @@ interface IIncarnation {
   /** Told, while its stop drains it, each time a publication settles. */
   drained: (() => void) | undefined;
   /** What its awaited operations are failed with as it ends. */
-  readonly failures: Set<(error: Error) => void>;
+  readonly failures: Failures;
+  /** What the names its application lets go of are failed with: behind the rest, as its connection ends. */
+  readonly leavings: Failures;
   inbox: IReceiving | undefined;
   /** The session its inbox's receiver is held on. */
   inboxSession: Session | undefined;
@@ -852,6 +857,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     }
 
     platform.clearTimeout(timer);
+
+    // * its broker's answer to a let-go under way counted until here; the stop never waited for it
+    for (const fail of incarnation.leavings) {
+      fail(stopped);
+    }
+
     forgetUnsettled(incarnation);
     abandon(connection);
   };
@@ -869,11 +880,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     incarnation.isLinked = false;
     incarnation.isUp = false;
 
-    for (const fail of incarnation.failures) {
+    for (const fail of [...incarnation.failures, ...incarnation.leavings]) {
       fail(error);
     }
 
     incarnation.failures.clear();
+    incarnation.leavings.clear();
 
     for (const sending of Object.values(incarnation.sending)) {
       if (sending !== undefined) {
@@ -898,10 +910,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
   // an operation of `incarnation`, failed as it ends, given up as `signal` aborts, `onAbort` then
   // undoing what it began
-  const awaited = <T>(incarnation: IIncarnation, given: IAwaitedOptions<T>): Promise<T> => {
+  const awaited = <T>(
+    incarnation: IIncarnation,
+    { among = incarnation.failures, ...given }: IAwaitedOptions<T> & { among?: Failures }
+  ): Promise<T> => {
     return incarnation.isRetired && given.signal?.aborted !== true
       ? Promise.reject(notUp())
-      : awaitedAmong(incarnation.failures, given);
+      : awaitedAmong(among, given);
   };
 
   // a session to begin at once, counted until rhea freed its channel
@@ -1653,6 +1668,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     let timer: TimeoutId | undefined;
 
     return awaited<void>(incarnation, {
+      among: incarnation.leavings,
       begin: ({ reject, resolve }) => {
         const { receiver, session } = receiving;
         const done = (): void => {
@@ -1817,6 +1833,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       connection,
       drained: undefined,
       failures: new Set(),
+      leavings: new Set(),
       inbox: undefined,
       inboxSession: undefined,
       isInboxAsked: false,
@@ -2195,6 +2212,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         }
 
         return awaited<void>(incarnation, {
+          among: incarnation.leavings,
           begin: ({ reject, resolve }) => {
             timer = afterConnectTimeout(() => {
               reject(
