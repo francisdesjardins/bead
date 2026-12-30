@@ -28,6 +28,7 @@ use crate::service::manager::{
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::service_port::FakeRouter;
 
+mod copies;
 mod filters;
 
 // what a manager's debug listener heard: why, when a step went wrong, and the step

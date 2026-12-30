@@ -160,6 +160,10 @@ name = "debug_filters"
 harness = false
 
 [[test]]
+name = "debug_records"
+harness = false
+
+[[test]]
 name = "metrics"
 harness = false
 

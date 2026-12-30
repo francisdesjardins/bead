@@ -26,6 +26,8 @@ pub(crate) mod client_life;
 pub(crate) mod closed_port;
 #[cfg(test)]
 pub(crate) mod core_port;
+#[cfg(feature = "websocket")]
+pub mod debug_records;
 pub mod durations;
 pub mod files;
 #[cfg(feature = "mqtt")]

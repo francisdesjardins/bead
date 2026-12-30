@@ -1604,7 +1604,7 @@ where
             options: Some(resolved.clone()),
             rx: None,
             started: manager.started_now(),
-            tx: Some(traced(payload.clone())),
+            tx: Some(traced(payload)),
             call_type: shared.call_type,
         });
 
@@ -1935,10 +1935,11 @@ where
     ///
     /// A [`ResolverError`] when its codec refuses the value or the answer cannot go out.
     pub fn answer(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>> {
-        let told = traced(value.clone());
         let encoded = encoded(&*self.shared.codec, &value)
             .map(RouterAnswer::Result)
             .map_err(ResolverError::other);
+        // * written, the value is its step's: nothing is copied for a listener
+        let told = self.shared.step.is_some().then(|| traced(value));
 
         self.respond((encoded, told))
     }
@@ -1966,7 +1967,7 @@ where
             );
         }
 
-        let told = traced(failure.record());
+        let told = shared.step.is_some().then(|| traced(failure.record()));
         let answer = resolver_failure_of(failure, shared.manager.port.side())
             .map(RouterAnswer::Failure)
             .map_err(ResolverError::other);
@@ -1977,7 +1978,7 @@ where
     // what fails before the answer goes out leaves the request unanswered, to be answered as failed
     fn respond(
         &self,
-        (answer, told): (Result<RouterAnswer, ResolverError>, Traced),
+        (answer, told): (Result<RouterAnswer, ResolverError>, Option<Traced>),
     ) -> BoxFuture<Result<(), ResolverError>> {
         let shared = Arc::clone(&self.shared);
 
@@ -2049,7 +2050,7 @@ where
 
 // an answer its router settles: its step told, and one its router could not send answered as failed
 async fn settled<Res>(
-    (shared, told): (Arc<ResponseShared<Res>>, Traced),
+    (shared, told): (Arc<ResponseShared<Res>>, Option<Traced>),
     responding: BoxFuture<Result<(), CallError>>,
 ) -> Result<(), ResolverError>
 where
@@ -2085,7 +2086,7 @@ where
                 direction: DebugDirection::Tx,
                 error: error.map(|error| -> TracedError { Arc::new(error) }),
                 is_answered: true,
-                tx: Some(told),
+                tx: told,
                 ..step
             },
         );
@@ -2764,6 +2765,10 @@ where
             }
         };
         let manager = &shared.manager;
+        // a value that does not write goes to the router in its payload's place, for it to count
+        // failed at each subscription it was for and report (spec 17.2, item 6)
+        let payload = encoded(&shared.codec, &notification)
+            .map_err(|refused| RouterError::Other(Arc::new(refused)));
         // * the one check a notification makes while nobody listens
         let step = manager.is_debugging().then(|| Step {
             call_id: None,
@@ -2774,7 +2779,7 @@ where
             options: None,
             rx: None,
             started: manager.notified_now(),
-            tx: Some(traced(notification.clone())),
+            tx: Some(traced(notification)),
             call_type: DebugType::Notification,
         });
 
@@ -2782,10 +2787,6 @@ where
             manager.trace(&shared.procedure, step.clone());
         }
 
-        // a value that does not write goes to the router in its payload's place, for it to count
-        // failed at each subscription it was for and report (spec 17.2, item 6)
-        let payload = encoded(&shared.codec, &notification)
-            .map_err(|refused| RouterError::Other(Arc::new(refused)));
         let failure = payload.as_ref().err().cloned();
         let notified = shared.router.notify(payload, {
             let mut request = NotifyRequest::new(shared.procedure.address());

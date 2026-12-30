@@ -75,6 +75,15 @@ pub use credentials::{
     AccessTokenVerifier, Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier,
     JwtKeySet, JwtSetKey, KeySetAnswer, KeySetAsk,
 };
+#[cfg(feature = "websocket")]
+pub use debug::debug_sources::{
+    DebugExposition, DebugSource, DebugSourceOptions, DebugSources, client_debug_source_of,
+    participant_debug_source_of, server_debug_source_of,
+};
+#[cfg(feature = "websocket")]
+pub use debug::debugging_point::{
+    DEVTOOLS_EXTENSION_ORIGIN, DebuggingPointOptions, create_debugging_point,
+};
 pub use debug::metrics::{
     METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricFamily, MetricFamilyOptions,
     MetricReading, MetricSample, MetricsExposition, MetricsRegistry, MetricsRegistryOptions,

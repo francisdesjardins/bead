@@ -13,6 +13,18 @@ use crate::runtime::lock::locked;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "websocket")]
+pub(crate) mod debug_records;
+#[cfg(feature = "websocket")]
+pub(crate) mod debug_sources;
+#[cfg(feature = "websocket")]
+pub(crate) mod debug_watches;
+#[cfg(feature = "websocket")]
+pub(crate) mod debugging_point;
+#[cfg(feature = "websocket")]
+pub(crate) mod debugging_service;
+#[cfg(feature = "websocket")]
+mod debugging_token;
 pub(crate) mod metrics;
 pub(crate) mod participant;
 

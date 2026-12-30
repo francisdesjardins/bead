@@ -67,6 +67,16 @@ crate
   use credentials::JwtSetKey
   use credentials::KeySetAnswer
   use credentials::KeySetAsk
+  use debug::debug_sources::DebugExposition #[cfg(feature = "websocket")]
+  use debug::debug_sources::DebugSource #[cfg(feature = "websocket")]
+  use debug::debug_sources::DebugSourceOptions #[cfg(feature = "websocket")]
+  use debug::debug_sources::DebugSources #[cfg(feature = "websocket")]
+  use debug::debug_sources::client_debug_source_of #[cfg(feature = "websocket")]
+  use debug::debug_sources::participant_debug_source_of #[cfg(feature = "websocket")]
+  use debug::debug_sources::server_debug_source_of #[cfg(feature = "websocket")]
+  use debug::debugging_point::DEVTOOLS_EXTENSION_ORIGIN #[cfg(feature = "websocket")]
+  use debug::debugging_point::DebuggingPointOptions #[cfg(feature = "websocket")]
+  use debug::debugging_point::create_debugging_point #[cfg(feature = "websocket")]
   use debug::metrics::METRICS_CONTENT_TYPE
   use debug::metrics::METRICS_REGISTRY_DEFAULTS
   use debug::metrics::MetricFamily
@@ -841,6 +851,36 @@ crate::debug
     fn keeps_call(&self, asked: &CallAsked<'_>) -> bool
     fn keeps_envelope(&self, asked: EnvelopeAsked) -> bool
     implements Debug
+crate::debug::debug_sources
+  type DebugExposition = Arc<dyn Fn() -> Option<String> + Send + Sync> #[cfg(feature = "websocket")]
+  struct DebugSourceOptions #[non_exhaustive] #[cfg(feature = "websocket")]
+    pub name: String #[cfg(feature = "websocket")]
+    pub exposition: Option<DebugExposition> #[cfg(feature = "websocket")]
+    fn new(name: &str) -> Self
+    implements Debug
+    derives Clone #[cfg(feature = "websocket")]
+  struct DebugSource #[cfg(feature = "websocket")]
+    implements Debug
+    derives Clone #[cfg(feature = "websocket")]
+  struct DebugSources #[cfg(feature = "websocket")]
+    fn new() -> Self
+    fn register(&self, source: DebugSource) -> u32
+    fn withdraw(&self, id: u32)
+    implements Debug
+    derives Clone, Default #[cfg(feature = "websocket")]
+  fn server_debug_source_of(server: &Server, options: &DebugSourceOptions) -> DebugSource #[cfg(feature = "websocket")]
+  fn client_debug_source_of<T: ClientTransport + ?Sized>(client: &Client<T>, options: &DebugSourceOptions) -> DebugSource #[cfg(feature = "websocket")]
+  fn participant_debug_source_of(participant: &BrokerParticipant, options: &DebugSourceOptions) -> DebugSource #[cfg(feature = "websocket")]
+crate::debug::debugging_point
+  const DEVTOOLS_EXTENSION_ORIGIN: &str #[cfg(feature = "websocket")]
+  struct DebuggingPointOptions #[non_exhaustive] #[cfg(feature = "websocket")]
+    pub token: String #[cfg(feature = "websocket")]
+    pub origins: Option<Vec<String>> #[cfg(feature = "websocket")]
+    pub runtime: Option<Handle> #[cfg(feature = "websocket")]
+    fn new(token: &str) -> Self
+    implements Debug
+    derives Clone #[cfg(feature = "websocket")]
+  fn create_debugging_point(sources: &DebugSources, options: &DebuggingPointOptions) -> Result<WebSocketServer, ProgrammerError> #[cfg(feature = "websocket")]
 crate::debug::metrics
   use families::MetricFamily
   use families::MetricFamilyOptions
