@@ -51,7 +51,9 @@ pub struct NotificationDependencies<Req: PayloadCodec, Res: PayloadCodec, Not: P
     pub validate: Option<Validate<Req::Value>>,
     /// Whether its rules stop at the first violation.
     pub fail_fast: bool,
-    /// What tells the server a subscription is left; none cancels its call.
+    /// What tells the server a subscription is left; none cancels its call. A registration made
+    /// meanwhile waits for it, so one it awaits itself never settles. Neither the registration's
+    /// timeout nor its signal ends that wait, nor does a new connection.
     pub unsubscribe: Option<Unsubscribe<Res::Value>>,
     /// The notifications its subscription takes ahead of what its callbacks settled, paced; none
     /// paces nothing.
@@ -95,7 +97,7 @@ impl<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
     }
 }
 
-// a settling many wait on: the registration in flight, or the leave
+// a settling many wait on: the registration in flight, or what ends
 #[derive(Default)]
 struct Settling {
     outcome: Mutex<Option<Result<(), CallError>>>,
@@ -174,7 +176,8 @@ struct State {
     subscriber: Option<Reader>,
     next: u64,
     registering: Option<Arc<Settling>>,
-    unregistering: Option<Arc<Settling>>,
+    // what the next request waits for: the last callback leaving, or a registration dropped under way
+    ending: Option<Arc<Settling>>,
     leaving: Option<Leaving>,
     generation: u64,
 }
@@ -262,7 +265,7 @@ impl NotificationShared {
         subscribing: impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send + 'static,
     ) -> BoxFuture<Result<NotificationRegistration, CallError>> {
         let made = Arc::clone(self);
-        let (id, own, way) = {
+        let (id, (own, reader), way) = {
             let mut state = locked(&self.state);
             let id = state.next;
 
@@ -270,8 +273,7 @@ impl NotificationShared {
 
             // ! a leave under way still has its router hold the notification: what comes after it
             // subscribes anew once it settled
-            let is_held =
-                state.unregistering.is_none() && self.router.has_notification(&liked_of(self));
+            let is_held = state.ending.is_none() && self.router.has_notification(&liked_of(self));
             let way = match (state.registering.clone(), is_held) {
                 (Some(registering), _) => Way::Joins(registering),
                 (None, true) => Way::Held,
@@ -279,19 +281,20 @@ impl NotificationShared {
                     let settling = Arc::new(Settling::default());
 
                     state.registering = Some(Arc::clone(&settling));
-                    state.subscriber = Some(Arc::clone(&copy));
 
                     Way::Subscribes {
                         settling,
-                        after: state.unregistering.clone(),
+                        after: state.ending.clone(),
                     }
                 }
             };
 
+            let reader = Arc::clone(&copy);
+
             // listening first, so a notification the registration lets through is not lost
             state.listening.push(Arc::new(Listening { id, copy, call }));
 
-            (id, state.generation, way)
+            (id, (state.generation, reader), way)
         };
 
         if matches!(way, Way::Held) {
@@ -313,28 +316,33 @@ impl NotificationShared {
                 Way::Joins(registering) => registering.wait().await,
                 Way::Held => Ok(()),
                 Way::Subscribes { settling, after } => {
-                    if let Some(unregistering) = after {
-                        drop(unregistering.wait().await);
+                    if let Some(ending) = after {
+                        drop(ending.wait().await);
                     }
 
-                    let subscribed = made.subscribe(subscribing).await;
+                    let before = locked(&made.state).subscriber.replace(reader);
 
-                    {
-                        let mut state = locked(&made.state);
+                    drop(before);
 
-                        if state
-                            .registering
-                            .as_ref()
-                            .is_some_and(|held| Arc::ptr_eq(held, &settling))
-                        {
-                            state.registering = None;
-                        }
-                    }
-
+                    let subscribed = made.subscribe((own, subscribing)).await;
                     // ! its own outcome told before the registrations that joined it hear theirs
-                    let told = subscribed.clone();
+                    let told = made.outcome_of(((id, own), subscribed.clone()));
 
-                    drop(reply.send(made.outcome_of(((id, own), told))));
+                    // ! a router may hold it when what follows fails, as a subscription can, or tell it
+                    // dropped once it was registered again: let go before this settles, for the next to
+                    // register it
+                    if told.is_err() && made.router.has_notification(&liked_of(&made)) {
+                        made.router
+                            .unregister_notification(
+                                &liked_of(&made),
+                                &UnregisterNotificationOptions::default(),
+                            )
+                            .await;
+                    }
+
+                    locked(&made.state).over(&settling);
+
+                    drop(reply.send(told));
                     settling.settle(subscribed);
 
                     return;
@@ -355,33 +363,37 @@ impl NotificationShared {
     // anything waiting on the answer runs; asked for once its router subscribed it
     async fn subscribe(
         self: &Arc<Self>,
-        subscribing: impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send,
+        (own, subscribing): (
+            u64,
+            impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send,
+        ),
     ) -> Result<(), CallError> {
         let liked = liked_of(self);
-        let subscribed = async {
-            self.router
-                .register_notification(Arc::clone(&liked))
-                .map_err(CallError::Refused)?
-                .await?;
 
-            // none set aside too, over what a subscription dropped before may have left
-            let leaving = subscribing(Arc::clone(&liked)).await?;
-            let before = core::mem::replace(&mut locked(&self.state).leaving, leaving);
+        self.router
+            .register_notification(Arc::clone(&liked))
+            .map_err(CallError::Refused)?
+            .await?;
+        // ! a subscription made for callbacks dropped would reach none, and nothing would leave it
+        self.held_since(own)?;
 
-            drop(before);
+        // none set aside too, over what a subscription dropped before may have left
+        let leaving = subscribing(liked).await.map_err(|refused| {
+            // ! a router refuses as a programmer's error the call for a notification it holds no more:
+            // one let go of as it was about to ask went with its connection, told already or not
+            if matches!(refused, CallError::Refused(_))
+                && !self.router.has_notification(&liked_of(self))
+            {
+                return self.dropped();
+            }
 
-            Ok(())
-        }
-        .await;
+            refused
+        })?;
+        let before = core::mem::replace(&mut locked(&self.state).leaving, leaving);
 
-        // a router may hold it when what follows fails, as a subscription can
-        if subscribed.is_err() && self.router.has_notification(&liked) {
-            self.router
-                .unregister_notification(&liked, &UnregisterNotificationOptions::default())
-                .await;
-        }
+        drop(before);
 
-        subscribed
+        Ok(())
     }
 
     // a registration's outcome once its subscription settled: a callback whose subscription failed,
@@ -390,18 +402,8 @@ impl NotificationShared {
         self: &Arc<Self>,
         ((id, own), subscribed): ((u64, u64), Result<(), CallError>),
     ) -> Result<NotificationRegistration, CallError> {
-        let generation = locked(&self.state).generation;
-        let outcome = subscribed.and_then(|()| {
-            // dropped with its connection meanwhile: nothing is left to listen to
-            if own == generation {
-                Ok(())
-            } else {
-                Err(CallError::Disconnected(format!(
-                    "{} was dropped with its connection",
-                    self.procedure.procedure_name
-                )))
-            }
-        });
+        // dropped with its connection meanwhile: nothing is left to listen to
+        let outcome = subscribed.and_then(|()| self.held_since(own));
 
         if let Err(error) = outcome {
             let taken = locked(&self.state).take(id);
@@ -416,6 +418,23 @@ impl NotificationShared {
             id,
             own,
         })
+    }
+
+    // whether its notification was dropped since a registration of the generation `own` was made
+    fn held_since(&self, own: u64) -> Result<(), CallError> {
+        if own == locked(&self.state).generation {
+            return Ok(());
+        }
+
+        Err(self.dropped())
+    }
+
+    // why a registration whose notification was dropped fails
+    fn dropped(&self) -> CallError {
+        CallError::Disconnected(format!(
+            "{} was dropped with its connection",
+            self.procedure.procedure_name
+        ))
     }
 
     // what `copy` reads of a payload, or why it does not
@@ -437,6 +456,14 @@ impl NotificationShared {
 }
 
 impl State {
+    // `settling` is over: no registration joins it, and none waits for it, as one dropped under way is
+    // waited for
+    fn over(&mut self, settling: &Arc<Settling>) {
+        for held in [&mut self.registering, &mut self.ending] {
+            held.take_if(|held| Arc::ptr_eq(held, settling));
+        }
+    }
+
     // ! what it gives back is dropped with nothing locked: what a callback owns is the
     // application's, and its drop may take another registration away
     fn take(&mut self, id: u64) -> Option<Arc<Listening>> {
@@ -445,19 +472,29 @@ impl State {
         Some(self.listening.remove(at))
     }
 
+    // ! what comes as the last callback leaves is of the subscription left: those registered meanwhile
+    // asked for another, and hear none of it
+    fn hearing(&self) -> &[Arc<Listening>] {
+        if self.ending.is_some() {
+            return &[];
+        }
+
+        &self.listening
+    }
+
     // the copies that read a notification: each a callback listens by, the earliest first. ! As the
     // last callback leaves, none listens and the copy that subscribed reads: another may never have
     // been listened on. The rest is empty for a program of one copy, and allocates nothing
     fn readers(&self) -> Option<(Reader, Vec<Reader>)> {
         let first = self
-            .listening
+            .hearing()
             .first()
             .map(|held| &held.copy)
             .or(self.subscriber.as_ref())
             .or_else(|| self.copies.first())?;
         let mut rest: Vec<Reader> = Vec::new();
 
-        for Listening { copy, .. } in self.listening.iter().map(AsRef::as_ref) {
+        for Listening { copy, .. } in self.hearing().iter().map(AsRef::as_ref) {
             if !core::iter::once(first)
                 .chain(&rest)
                 .any(|held| Arc::ptr_eq(held, copy))
@@ -504,6 +541,12 @@ impl NotificationLike for NotificationShared {
             let mut state = locked(&self.state);
 
             state.generation = state.generation.saturating_add(1);
+
+            // ! its request asked for those dropped: a registration that joined it would find nothing
+            // held. The next waits for it to settle, then asks for itself
+            if let Some(settling) = state.registering.take() {
+                state.ending = Some(settling);
+            }
 
             (state.leaving.take(), core::mem::take(&mut state.listening))
         };
@@ -569,7 +612,7 @@ impl NotificationLike for NotificationShared {
 
         // ! once it is read and traced, never before: one taken away meanwhile, or dropped with its
         // connection, hears nothing more. One registered meanwhile hears it when its copy read it
-        let listening = locked(&self.state).listening.clone();
+        let listening = locked(&self.state).hearing().to_vec();
         // in the order they registered, whichever copy reads for each. One that panics before it
         // gives its future has settled: reported in this turn, the ones after it called
         let settling = listening
@@ -727,7 +770,7 @@ impl NotificationRegistration {
         let settling = state.listening.is_empty().then(|| {
             let settling = Arc::new(Settling::default());
 
-            state.unregistering = Some(Arc::clone(&settling));
+            state.ending = Some(Arc::clone(&settling));
 
             settling
         });
@@ -746,18 +789,7 @@ impl NotificationRegistration {
         self.shared.router.cover(Box::pin(async move {
             let left = own.leave().await;
 
-            {
-                let mut state = locked(&own.state);
-
-                if state
-                    .unregistering
-                    .as_ref()
-                    .is_some_and(|held| Arc::ptr_eq(held, &settling))
-                {
-                    state.unregistering = None;
-                }
-            }
-
+            locked(&own.state).over(&settling);
             settling.settle(left.clone());
             drop(reply.send(left));
         }));
@@ -1049,7 +1081,7 @@ where
                     subscriber: None,
                     next: 1,
                     registering: None,
-                    unregistering: None,
+                    ending: None,
                     leaving: None,
                     generation: 0,
                 }),

@@ -602,7 +602,8 @@ impl ServiceManager {
     }
 
     /// Hears each subscription of a notification dropped from now on; the id given takes it off
-    /// again, with [`ServiceManager::off`]. What a listener panics is reported through its router and
+    /// again, with [`ServiceManager::off`]. Register each notification again as its own drop is told:
+    /// one whose drop is still to be told is dropped again. What a listener panics is reported through its router and
     /// changes nothing.
     pub fn on_dropped(&self, listener: DroppedListener) -> ListenerId {
         self.inner.dropped.add(listener)

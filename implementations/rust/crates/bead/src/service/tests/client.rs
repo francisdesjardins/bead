@@ -599,6 +599,42 @@ async fn validates_a_subscribing_request_as_a_plain_one_when_its_options_say_so(
 }
 
 #[tokio::test]
+async fn a_second_client_side_of_one_contract_is_judged_as_the_first_is_whatever_its_options_say() {
+    let pair = pair().await;
+    let echo = Echo::new();
+    let server = ServiceServer::new(echo.procedures(), &ServiceServerOptions::default())
+        .expect("its server");
+
+    server.on(&echo.echo, answer()).expect("echo registered");
+    server
+        .on_notifying(
+            &echo.news,
+            Arc::new(|request, response| {
+                Box::pin(async move { response.answer(request.payload).await })
+            }),
+        )
+        .expect("news registered");
+    server.offer(&pair.server).expect("offered");
+
+    let _first = client_of(&pair, echo.procedures());
+    let refused = failure_of(
+        validating(&pair, echo.procedures())
+            .notification_of(&echo.news)
+            .expect("its notification")
+            .register(
+                String::new(),
+                Arc::new(|_| Box::pin(async { Ok(()) })),
+                &RegistrationOptions::default(),
+            )
+            .await,
+    );
+
+    // by the server's own layer: the second judged nothing before it asked
+    assert_eq!(refused.protocol_code(), Some(ProtocolCode::PAYLOAD_INVALID));
+    assert_eq!(refused.origin(), FailureOrigin::Peer);
+}
+
+#[tokio::test]
 async fn answers_payload_invalid_to_a_command_its_rules_refuse_before_its_resolver() {
     let pair = pair().await;
     let shout = command_of(checked((3, "shout"))).expect("shout");
