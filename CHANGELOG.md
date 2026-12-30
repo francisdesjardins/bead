@@ -14,12 +14,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
   github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
   for its `.csproj`.
+- The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
 
 ### Fixed
 
 - The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
   a spurious receive-quota warning on QoS 1 traffic.
 - C# projects from `beadc init` take their Google.Protobuf version through Bead.Protobuf.
+- A C# service from `beadc init` over MQTT or AMQP alone builds. Its `Program.cs` held a function that
+  nothing called, which the project's build refuses.
 - Whole beadc outputs include protobuf extensions of their messages when the extension is declared
   in a file nothing imports.
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
