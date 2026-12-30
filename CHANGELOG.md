@@ -17,6 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Whole beadc outputs include protobuf extensions of their messages when the extension is declared
+  in a file nothing imports.
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
   or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
   names both services and the type. Rename one service or change what the output selects.

@@ -232,38 +232,42 @@ test('selects no messages of its own where the procedures reach an Any, by a fie
 });
 
 for (const language of ['typescript', 'csharp', 'rust'] as const) {
+  const filesOf = (looked: string, client = 'procedures: { include: [Svc/*] }') => {
+    const root = writeRoot('svc.proto', {
+      root: `any${String(looked.length)}`,
+      text: `syntax = "proto2"; package svc.v1; import "bead/options.proto"; import "google/protobuf/any.proto"; option (bead.file) = { admission: { none: {} } }; service SvcService { option (bead.service) = { id: 1 revision: 1 }; rpc Read(Asked) returns (Found) { option (bead.procedure) = { id: 1 }; } ${looked} } message Asked { extensions 100; } message Found { optional string text = 1; } message Held { optional google.protobuf.Any item = 1; }`,
+    });
+
+    writeRoot('extra.proto', {
+      root: `any${String(looked.length)}`,
+      text: 'syntax = "proto2"; package svc.v1; import "svc.proto"; message Trace { optional string id = 1; } extend Asked { optional Trace trace = 100; }',
+    });
+    writeRoot('other.proto', {
+      root: `any${String(looked.length)}`,
+      text: 'syntax = "proto2"; package svc.v1; import "bead/options.proto"; option (bead.file) = { admission: { none: {} } }; service OtherService { option (bead.service) = { id: 2 revision: 1 }; rpc Read(OtherAsked) returns (OtherAsked) { option (bead.procedure) = { id: 1 }; } } message OtherAsked { optional string name = 1; }',
+    });
+
+    return planOf(
+      configOf([`{ language: ${language}, out: gen, client: { ${client} } }`]),
+      contractOf(root)
+    ).files.map(({ path: file }) => {
+      return relative(test.info().outputPath('gen'), file);
+    });
+  };
+  const holds = (files: readonly string[], name: RegExp): boolean => {
+    return files.some((file) => {
+      return name.test(file);
+    });
+  };
+  test(`${language} writes a whole output with an extension declared in a file nothing imports`, () => {
+    needsMessagesOf(language);
+
+    expect(holds(filesOf('', ''), /extra/iu)).toBe(true);
+  });
+
   test(`${language} keeps an extension in a file nothing imports once a procedure that reaches an Any joins the selection`, () => {
     needsMessagesOf(language);
 
-    const filesOf = (looked: string) => {
-      const root = writeRoot('svc.proto', {
-        root: `any${String(looked.length)}`,
-        text: `syntax = "proto2"; package svc.v1; import "bead/options.proto"; import "google/protobuf/any.proto"; option (bead.file) = { admission: { none: {} } }; service SvcService { option (bead.service) = { id: 1 revision: 1 }; rpc Read(Asked) returns (Found) { option (bead.procedure) = { id: 1 }; } ${looked} } message Asked { extensions 100; } message Found { optional string text = 1; } message Held { optional google.protobuf.Any item = 1; }`,
-      });
-
-      writeRoot('extra.proto', {
-        root: `any${String(looked.length)}`,
-        text: 'syntax = "proto2"; package svc.v1; import "svc.proto"; message Trace { optional string id = 1; } extend Asked { optional Trace trace = 100; }',
-      });
-      writeRoot('other.proto', {
-        root: `any${String(looked.length)}`,
-        text: 'syntax = "proto2"; package svc.v1; import "bead/options.proto"; option (bead.file) = { admission: { none: {} } }; service OtherService { option (bead.service) = { id: 2 revision: 1 }; rpc Read(OtherAsked) returns (OtherAsked) { option (bead.procedure) = { id: 1 }; } } message OtherAsked { optional string name = 1; }',
-      });
-
-      return planOf(
-        configOf([
-          `{ language: ${language}, out: gen, client: { procedures: { include: [Svc/*] } } }`,
-        ]),
-        contractOf(root)
-      ).files.map(({ path: file }) => {
-        return relative(test.info().outputPath('gen'), file);
-      });
-    };
-    const holds = (files: readonly string[], name: RegExp): boolean => {
-      return files.some((file) => {
-        return name.test(file);
-      });
-    };
     const before = filesOf('');
     const after = filesOf(
       'rpc Look(Asked) returns (Held) { option (bead.procedure) = { id: 2 }; }'

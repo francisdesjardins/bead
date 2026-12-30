@@ -585,7 +585,7 @@ serves.
 An output gets the contract's whole message files, and the files they import, in the two cases below.
 
 - One of its sides names no `procedures`, as `client: {}` or `gateway: {}`, or it names neither
-  `server` nor `client`. An extension declared in a file nothing imports is not among its messages.
+  `server` nor `client`. It also gets files that extend those messages, even if nothing imports them.
 - Its procedures reach a protobuf `Any`. The payload gives its `@type` at run time and can name
   any message of the contract. The output keeps the extensions of the messages its procedures reach,
   as a narrowed one does. An `Any` in the message of a custom option set on what they reach
