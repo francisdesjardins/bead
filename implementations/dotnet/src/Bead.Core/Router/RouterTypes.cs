@@ -456,6 +456,12 @@ internal sealed record CoreRequest
     internal Failure? Refusal { get; init; }
 
     /// <summary>
+    /// Why it lost its connection before its turn, if it did: once the call starts it fails as
+    /// disconnected, counted <c>closed</c>, nothing sent (spec/debugging.md 9.7).
+    /// </summary>
+    internal string? Lost { get; init; }
+
+    /// <summary>
     /// What it waits for before it goes, in a place of its own, a task its calls may share. None, and it
     /// goes in this turn (spec 13.14).
     /// </summary>

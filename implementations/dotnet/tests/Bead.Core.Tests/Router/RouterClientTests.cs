@@ -1679,9 +1679,9 @@ public sealed partial class RouterClientTests
         }
     }
 
-    // what the side does today, an open row of docs/support.md: it reads what it holds in the call's turn alone
+    // debugging 9.7: one race with a close, whether its router let go of the notification or not
     [Fact]
-    public async Task A_subscribing_call_whose_connection_closes_before_its_turn_is_refused_as_a_programmer_s_error_and_not_counted()
+    public async Task A_subscribing_call_whose_connection_closes_before_its_turn_fails_and_counts_as_closed()
     {
         var registry = new MetricsRegistry();
         var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
@@ -1689,18 +1689,31 @@ public sealed partial class RouterClientTests
         var notification = new ScriptedNotification(Service);
 
         await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
-        transport.ReadyState = ReadyState.Closed;
-        transport.CloseConnection();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var asking = await Task.Factory.StartNew(
+            () =>
+            {
+                transport.ReadyState = ReadyState.Closed;
+                // its router lets go of what it holds in the turn before the request's
+                transport.CloseConnection();
+
+                return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
+            },
+            Cancelled,
+            TaskCreationOptions.None,
+            router.Core.Loop);
+
+        await Assert.ThrowsAsync<DisconnectException>(() =>
         {
-            return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification)).WaitAsync(Patience, Cancelled);
+            return asking.WaitAsync(Patience, Cancelled);
         });
 
         Assert.Empty(transport.Calls);
-        Assert.DoesNotContain(registry.Exposition().Text.Split('\n'), (line) =>
+        Assert.EndsWith(" 1", Assert.Single(registry.Exposition().Text.Split('\n'), (line) =>
         {
-            return line.StartsWith("bead_client_call_handled_total{", StringComparison.Ordinal) && !line.EndsWith(" 0", StringComparison.Ordinal);
-        });
+            return line.StartsWith("bead_client_call_handled_total{", StringComparison.Ordinal)
+                && line.Contains("error_type=\"closed\"", StringComparison.Ordinal)
+                && !line.EndsWith(" 0", StringComparison.Ordinal);
+        }), StringComparison.Ordinal);
     }
 
     // what the side does today, an open row of docs/support.md: it asks again on the same subscription
