@@ -264,7 +264,6 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       }),
       '    <!-- what the generated code of a message names -->',
       `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
-      `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
       '  </ItemGroup>',
       '',
       "  <!-- Fill NuGet's local Bead source before it collects package references. -->",

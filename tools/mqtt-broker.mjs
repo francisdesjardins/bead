@@ -124,10 +124,11 @@ export const configurationOf = (broker, { folder, plugin, mqttPort, webSocketPor
     'log_type warning',
     'log_type notice',
     'log_type information',
-    // queues lifted, and no receive maximum toward a participant (spec 15.31)
+    // queues lifted (spec 15.31); Mosquitto 2.1.4 treats 65535 as 0 and warns on QoS 1 traffic.
+    // The participant's CONNECT sets the broker's outbound quota.
     'max_queued_messages 0',
     'max_queued_bytes 0',
-    'max_inflight_messages 0',
+    'max_inflight_messages 65534',
     'queue_qos0_messages false',
     `max_packet_size ${broker.maximumPacketSize}`,
     `retain_available ${broker.retainAvailable === false ? 'false' : 'true'}`,

@@ -4,7 +4,7 @@
 // generated code of a message names, written from the start so that a project's first message
 // compiles. Each is at the floor its side states: the TypeScript side's `peerDependencies` and
 // devDependency ranges,
-// `protoc.json`'s Google.Protobuf, `protoc-gen-buffa.json`'s Buffa, and the Rust workspace's
+// `protoc-gen-buffa.json`'s Buffa, and the Rust workspace's
 // `rust-version` and tokio's major. `tools/check-examples.mjs` holds each to its source, so this
 // module states plain data and imports nothing: the gate reads it as Node strips its types. Bead's
 // own libraries take the running beadc's version: the release's tarball, `.nupkg`s or git tag.
@@ -37,8 +37,6 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
 export const CSHARP_VERSIONS = Object.freeze({
   /** The target framework. */
   framework: 'net10.0',
-  /** `protoc.json`'s Google.Protobuf, for a message. */
-  googleProtobuf: '3.36.2',
 });
 
 /** The Rust side's floors. */

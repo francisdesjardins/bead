@@ -6,14 +6,17 @@
 
 // dependencies
 
-import type {
-  DescriptorProto,
-  FieldDescriptorProto,
-  FileDescriptorProto,
-  FileDescriptorSet,
+import { create, createFileRegistry } from '@bufbuild/protobuf';
+import {
+  type DescriptorProto,
+  type FieldDescriptorProto,
+  type FileDescriptorProto,
+  type FileDescriptorSet,
+  FileDescriptorSetSchema,
 } from '@bufbuild/protobuf/wkt';
 
 import type { IBlueprint } from './model/blueprint.ts';
+import { BEADC_FILES } from './roots.ts';
 
 // constants
 
@@ -94,22 +97,49 @@ export const dropImport = (file: FileDescriptorProto, imported: number): void =>
   file.weakDependency = shifted(file.weakDependency);
 };
 
+// A whole file also takes the declarations that extend its messages. Index them by the file that
+// owns the extendee, leaving the descriptors of beadc and the well-known types out of the roots.
+const extensionFilesOf = (set: Pick<FileDescriptorSet, 'file'>): Map<string, Set<string>> => {
+  const registry = createFileRegistry(create(FileDescriptorSetSchema, { file: set.file }));
+  const extensions = new Map<string, Set<string>>();
+
+  for (const file of set.file) {
+    for (const field of fieldsOf(file)) {
+      if (field.extendee === '') {
+        continue;
+      }
+
+      const target = registry.getMessage(field.extendee.slice(1))?.file.proto.name;
+      if (target === undefined || target.startsWith(WELL_KNOWN) || BEADC_FILES.has(target)) {
+        continue;
+      }
+
+      const files = extensions.get(target) ?? new Set<string>();
+      files.add(file.name);
+      extensions.set(target, files);
+    }
+  }
+
+  return extensions;
+};
+
 /**
  * The message files to generate and every file they import, with the well-known types left to
- * the runtime. A whole output starts at the files that declare bindings in its blueprint.
+ * the runtime. A whole output also gets the files that extend the messages it writes.
  */
 export const messageFilesOf = (
-  set: FileDescriptorSet,
-  options: IMessageGeneration
+  set: Pick<FileDescriptorSet, 'file'>,
+  options: IMessageGeneration & { readonly omitFiles?: ReadonlySet<string> }
 ): ReadonlySet<string> => {
   const dependencies = new Map(
     set.file.map((file) => {
       return [file.name, file.dependency];
     })
   );
+  const extensions = options.messageFiles === undefined ? extensionFilesOf(set) : undefined;
   const wanted = new Set<string>();
   const want = (file: string): void => {
-    if (file.startsWith(WELL_KNOWN) || wanted.has(file)) {
+    if (file.startsWith(WELL_KNOWN) || options.omitFiles?.has(file) === true || wanted.has(file)) {
       return;
     }
 
@@ -117,6 +147,9 @@ export const messageFilesOf = (
 
     for (const dependency of dependencies.get(file) ?? []) {
       want(dependency);
+    }
+    for (const extension of extensions?.get(file) ?? []) {
+      want(extension);
     }
   };
 

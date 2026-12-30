@@ -459,7 +459,7 @@ const VERSIONS = {
     rhea: '^3.0.5',
     node: '>=24.9',
   },
-  CSHARP_VERSIONS: { framework: 'net10.0', googleProtobuf: '3.36.2' },
+  CSHARP_VERSIONS: { framework: 'net10.0' },
   RUST_VERSIONS: { rustVersion: '1.99.1', edition: '2024', tokio: '1', buffa: '=0.9.2' },
 };
 
@@ -479,7 +479,6 @@ const SOURCES = {
     },
     engines: { node: '>=24.9' },
   }),
-  protoc: JSON.stringify({ googleProtobuf: '3.36.2' }),
   buffa: JSON.stringify({ buffa: '=0.9.2' }),
   dotnetProps:
     '<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',

@@ -39,7 +39,7 @@ import {
 } from '@bufbuild/protobuf/wkt';
 
 import { InputError } from '../../diagnostics.ts';
-import { type IMessageGeneration, messageRootsOf, WELL_KNOWN } from '../../file-descriptors.ts';
+import { type IMessageGeneration, messageFilesOf, WELL_KNOWN } from '../../file-descriptors.ts';
 import { withoutHttpOptions } from '../../http-options.ts';
 import type { IBlueprint } from '../../model/blueprint.ts';
 import { BEADC_FILES } from '../../roots.ts';
@@ -430,22 +430,7 @@ export const buffaRequestOf = (
       return [file.name, file.dependency];
     })
   );
-  const generated = new Set<string>();
-  const want = (file: string): void => {
-    if (file.startsWith(WELL_KNOWN) || BEADC_FILES.has(file) || generated.has(file)) {
-      return;
-    }
-
-    generated.add(file);
-
-    for (const dependency of dependencies.get(file) ?? []) {
-      want(dependency);
-    }
-  };
-
-  for (const file of options.messageFiles ?? messageRootsOf(options.blueprint)) {
-    want(file);
-  }
+  const generated = messageFilesOf({ file: descriptors }, { ...options, omitFiles: BEADC_FILES });
 
   if (generated.size === 0) {
     return undefined;
