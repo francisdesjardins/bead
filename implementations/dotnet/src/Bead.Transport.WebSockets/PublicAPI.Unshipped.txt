@@ -1,1 +1,40 @@
 #nullable enable
+Bead.Transport.WebSockets.ClientDebugSource
+Bead.Transport.WebSockets.DebugSource
+Bead.Transport.WebSockets.DebugSourceOptions
+Bead.Transport.WebSockets.DebugSourceOptions.<Clone>$() -> Bead.Transport.WebSockets.DebugSourceOptions!
+Bead.Transport.WebSockets.DebugSourceOptions.DebugSourceOptions() -> void
+Bead.Transport.WebSockets.DebugSourceOptions.Equals(Bead.Transport.WebSockets.DebugSourceOptions? other) -> bool
+Bead.Transport.WebSockets.DebugSourceOptions.Exposition.get -> System.Func<string?>?
+Bead.Transport.WebSockets.DebugSourceOptions.Exposition.init -> void
+Bead.Transport.WebSockets.DebugSourceOptions.Name.get -> string!
+Bead.Transport.WebSockets.DebugSourceOptions.Name.init -> void
+Bead.Transport.WebSockets.DebugSources
+Bead.Transport.WebSockets.DebugSources.DebugSources() -> void
+Bead.Transport.WebSockets.DebugSources.Register(Bead.Transport.WebSockets.DebugSource! source) -> System.IDisposable!
+Bead.Transport.WebSockets.DebuggingPoint
+Bead.Transport.WebSockets.DebuggingPointOptions
+Bead.Transport.WebSockets.DebuggingPointOptions.<Clone>$() -> Bead.Transport.WebSockets.DebuggingPointOptions!
+Bead.Transport.WebSockets.DebuggingPointOptions.DebuggingPointOptions() -> void
+Bead.Transport.WebSockets.DebuggingPointOptions.Equals(Bead.Transport.WebSockets.DebuggingPointOptions? other) -> bool
+Bead.Transport.WebSockets.DebuggingPointOptions.Origins.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Bead.Transport.WebSockets.DebuggingPointOptions.Origins.init -> void
+Bead.Transport.WebSockets.DebuggingPointOptions.Token.get -> string!
+Bead.Transport.WebSockets.DebuggingPointOptions.Token.init -> void
+Bead.Transport.WebSockets.ParticipantDebugSource
+Bead.Transport.WebSockets.ServerDebugSource
+const Bead.Transport.WebSockets.DebuggingPoint.DevToolsExtensionOrigin = "chrome-extension://pdlhlgpjgmcckfahnhmankffnpjkgplc" -> string!
+override Bead.Transport.WebSockets.DebugSourceOptions.Equals(object? obj) -> bool
+override Bead.Transport.WebSockets.DebugSourceOptions.GetHashCode() -> int
+override Bead.Transport.WebSockets.DebugSourceOptions.ToString() -> string!
+override Bead.Transport.WebSockets.DebuggingPointOptions.Equals(object? obj) -> bool
+override Bead.Transport.WebSockets.DebuggingPointOptions.GetHashCode() -> int
+override Bead.Transport.WebSockets.DebuggingPointOptions.ToString() -> string!
+static Bead.Transport.WebSockets.ClientDebugSource.Of<TTransport>(Bead.IClient<TTransport>! client, Bead.Transport.WebSockets.DebugSourceOptions! options) -> Bead.Transport.WebSockets.DebugSource!
+static Bead.Transport.WebSockets.DebugSourceOptions.operator !=(Bead.Transport.WebSockets.DebugSourceOptions? left, Bead.Transport.WebSockets.DebugSourceOptions? right) -> bool
+static Bead.Transport.WebSockets.DebugSourceOptions.operator ==(Bead.Transport.WebSockets.DebugSourceOptions? left, Bead.Transport.WebSockets.DebugSourceOptions? right) -> bool
+static Bead.Transport.WebSockets.DebuggingPoint.Create(Bead.Transport.WebSockets.DebugSources! sources, Bead.Transport.WebSockets.DebuggingPointOptions! options) -> Bead.Transport.WebSockets.WebSocketServer<string!>!
+static Bead.Transport.WebSockets.DebuggingPointOptions.operator !=(Bead.Transport.WebSockets.DebuggingPointOptions? left, Bead.Transport.WebSockets.DebuggingPointOptions? right) -> bool
+static Bead.Transport.WebSockets.DebuggingPointOptions.operator ==(Bead.Transport.WebSockets.DebuggingPointOptions? left, Bead.Transport.WebSockets.DebuggingPointOptions? right) -> bool
+static Bead.Transport.WebSockets.ParticipantDebugSource.Of(Bead.BrokerParticipant! participant, Bead.Transport.WebSockets.DebugSourceOptions! options) -> Bead.Transport.WebSockets.DebugSource!
+static Bead.Transport.WebSockets.ServerDebugSource.Of(Bead.IBeadServer! server, Bead.Transport.WebSockets.DebugSourceOptions! options) -> Bead.Transport.WebSockets.DebugSource!
