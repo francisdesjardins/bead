@@ -1087,8 +1087,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// down does not return; one of its messages that does not return holds it. Its link lost before its
     /// DISCONNECT is written ends it at once, no DISCONNECT, its broker publishing its will. Where it
     /// awaits a SUBACK or a PUBACK and its DISCONNECT is not asked yet, its down is told first, what it
-    /// awaits then fails with that loss, and it settles last; otherwise no down is told, and what is
-    /// left fails as stopped. A packet its client cannot read before its
+    /// awaits then fails with that loss, and it settles last; otherwise no down is told, what is
+    /// left fails as stopped, and it settles last too. It waits for no unsubscription its application
+    /// asked: one is let go or refused by an UNSUBACK read before that DISCONNECT is asked, and fails at
+    /// its own bound or as its link ends otherwise. A packet its client cannot read before its
     /// DISCONNECT is written ends it at once in the same way (spec 15.29); one read after is dropped
     /// and ends nothing. It settles once its broker let go of each subscription of its
     /// link, as its unsubscription lets one go, so that its broker hands it nothing more. Nothing
@@ -1282,7 +1284,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             lock (_gate)
             {
-                pending = link.IsLost ? [.. link.Pending] : [];
+                pending = [.. link.Pending];
             }
 
             await Task.WhenAll(pending).WaitAsync(telling.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -1290,7 +1292,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         }
     }
 
-    // * what a stop on a lost link waits for: each operation's public task, which fails after its down
+    // * what a stop settles behind: each operation's public task, which its link's end fails
     private bool Track(Link link, Task answer)
     {
         lock (_gate)
@@ -2319,7 +2321,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             tellLoss = link.IsUp && down is not null && IsUnwritten(link)
                 && (!link.IsStopping || (!link.IsDisconnecting && isAwaitingAcknowledgement));
-            link.IsLost = tellLoss;
 
             // * a loss its stop does not tell fails nothing in its own words: what is left fails as that
             // stop does, the reason it set as it was asked (spec 15.24)
@@ -2503,8 +2504,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         public TaskCompletionSource Quiet { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool IsEnded { get; set; }
-
-        public bool IsLost { get; set; }
 
         public HashSet<Task> Pending { get; } = [];
 

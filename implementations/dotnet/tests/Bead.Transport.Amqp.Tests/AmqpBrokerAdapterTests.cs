@@ -6340,6 +6340,48 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Lets_a_name_go_at_its_AMQP_stop_once_a_message_not_settled_yet_is_settled_and_its_DETACH_answered_while_its_stop_waits_for_another_name_s_DETACH()
+    {
+        // docs/support.md, Differences, "An application's own unsubscription whose DETACH has no answer
+        // as its AMQP 1.0 link stops"
+        string[] other = ["bead", "s", "other"];
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(2) };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var (messages, downs) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+        await adapter.Subscribe(other).WaitAsync(Patience, Cancelled);
+
+        var name = connection.LinkOf(NameQueue);
+
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach detach
+                && !(frame.Channel == name.Channel && detach.Handle == name.Handle);
+        };
+        await connection.Deliver((name, ParcelOf([1])));
+        await Until(() =>
+        {
+            return !messages.IsEmpty;
+        });
+
+        var leaving = adapter.Unsubscribe(Name);
+        var stopping = adapter.Stop();
+
+        await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+        Assert.False(leaving.IsCompleted);
+        Assert.True(messages.TryDequeue(out var held));
+        held.Settle();
+        await leaving.WaitAsync(Patience, Cancelled);
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.Empty(downs);
+    }
+
+    [Fact]
     public async Task Waits_subscribing_a_name_under_way_for_its_ATTACH_to_name_its_source_and_fails_a_subscription_an_unsubscription_met_once_it_attached_given_no_credit_and_never_held_spec_15_34()
     {
         var adapter = AdapterOf();

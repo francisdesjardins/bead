@@ -1208,6 +1208,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         return subscribe;
     }
 
+    private static Task UnsubAckOf((ScriptedLink Link, ushort PacketIdentifier, MqttUnsubscribeReasonCode Code) answer)
+    {
+        return answer.Link.Send(new MqttUnsubAckPacket { PacketIdentifier = answer.PacketIdentifier, ReasonCodes = [answer.Code] });
+    }
+
     // the filters the UNSUBSCRIBEs that came named, in their order
     private static List<string> LetGoOf(ScriptedLink link)
     {
@@ -9960,8 +9965,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
     /// <summary>
     /// Fails an unsubscription without its UNSUBACK by its link's loss, behind its down, or lets it go at an UNSUBACK that comes
-    /// during its stop, beside a subscription awaited (docs/support.md, Differences, "An application's own unsubscription
-    /// without its UNSUBACK as its MQTT 5 link stops").
+    /// during its stop, beside a subscription awaited.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -10007,6 +10011,200 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
 
         Assert.IsType<IOException>(await FailureOf(() => { return subscribing; }));
+    }
+
+    /// <summary>
+    /// Settles its stop behind a subscription and an unsubscription its broker never answered, which fail as stopped as its
+    /// broker ends its side on the DISCONNECT, no down told.
+    /// </summary>
+    [Fact]
+    public async Task Settles_its_MQTT_stop_behind_a_subscription_without_its_SUBACK_and_an_unsubscription_without_its_UNSUBACK_failed_as_stopped_as_its_broker_ends_its_side_on_the_DISCONNECT_spec_15_26()
+    {
+        for (var round = 0; round < 20; round++)
+        {
+            await using var script = MqttScript.Start();
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+
+            script.IsHoldingUnsubscribes = true;
+
+            var link = await LinkUp((adapter, script));
+            var subscribing = adapter.Subscribe(Name);
+
+            await link.Next<MqttSubscribePacket>();
+
+            var leaving = adapter.Unsubscribe(Inbox);
+
+            await link.Next<MqttUnsubscribePacket>();
+
+            var stopping = adapter.Stop();
+
+            // * its stop's own, that of the subscription
+            await UnsubAckOf((link, (await link.Next<MqttUnsubscribePacket>()).PacketIdentifier, MqttUnsubscribeReasonCode.Success));
+            await stopping.WaitAsync(Patience, Cancelled);
+            Assert.True(subscribing.IsCompleted, $"its subscription, round {round}");
+            Assert.True(leaving.IsCompleted, $"its unsubscription, round {round}");
+
+            foreach (var asked in (Task[])[subscribing, leaving])
+            {
+                Assert.Equal("the link of ada stopped", Assert.IsType<IOException>(await FailureOf(() => { return asked; })).Message);
+            }
+
+            Assert.Empty(downs);
+        }
+    }
+
+    /// <summary>
+    /// Sends its stop's DISCONNECT with no wait for an UNSUBACK its application awaits, whose unsubscription then fails at its
+    /// own bound, or as stopped where its link ends first, five seconds after that DISCONNECT. An UNSUBACK behind that DISCONNECT
+    /// is dropped.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 1_500, "the subscription of ada to bead/s/interop had no UNSUBACK within 2000 ms, its connectTimeout")]
+    [InlineData(30, 5_000, "the link of ada stopped")]
+    public async Task Sends_its_MQTT_stop_s_DISCONNECT_ahead_of_an_UNSUBACK_its_application_awaits_whose_unsubscription_fails_at_its_own_connectTimeout_or_as_stopped_where_its_link_ends_first_spec_15_26_15_27(int connectTimeout, int left, string said)
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(connectTimeout), Platform = clock };
+        });
+
+        own.Script.IsHoldingUnsubscribes = true;
+
+        var leaving = own.Adapter.Unsubscribe(Name);
+
+        var unsubscribe = await own.Link.Next<MqttUnsubscribePacket>();
+
+        Assert.Contains(TimeSpan.FromSeconds(connectTimeout), await clock.UntilArmed(TimeSpan.FromSeconds(connectTimeout), Patience));
+        await clock.Advance(TimeSpan.FromMilliseconds(500));
+
+        var stopping = own.Adapter.Stop();
+
+        // * its clock standing: no wait of its stop's ended
+        await own.Link.Next<MqttDisconnectPacket>();
+        await UnsubAckOf((own.Link, unsubscribe.PacketIdentifier, MqttUnsubscribeReasonCode.Success));
+        Assert.Contains(CloseBound, await clock.UntilArmed(CloseBound, Patience));
+        await clock.Advance(TimeSpan.FromMilliseconds(left - 1));
+        await StillPending(leaving);
+        await clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(said, (await FailureOf(() => { return leaving; })).Message);
+        own.Link.End();
+        await stopping.WaitAsync(AtOnce, Cancelled);
+        Assert.Empty(own.Downs);
+    }
+
+    /// <summary>
+    /// Takes, as it stops, the word of an UNSUBACK that comes behind a message its application has not settled: let go on 0x00,
+    /// refused on 0x87.
+    /// </summary>
+    [Theory]
+    [InlineData(MqttUnsubscribeReasonCode.Success, null)]
+    [InlineData(MqttUnsubscribeReasonCode.NotAuthorized, "its broker refused to let the subscription of ada to bead/s/interop go: UNSUBACK 0x87")]
+    public async Task Takes_at_its_MQTT_stop_the_word_of_an_UNSUBACK_behind_a_message_its_application_has_not_settled_0x00_or_0x87_spec_15_26_15_27(MqttUnsubscribeReasonCode code, string? said)
+    {
+        await using var own = await LinkedTo();
+
+        own.Script.IsHoldingUnsubscribes = true;
+
+        var leaving = own.Adapter.Unsubscribe(Name);
+        var unsubscribe = await own.Link.Next<MqttUnsubscribePacket>();
+
+        await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+        await Until(() => { return !own.Messages.IsEmpty; });
+
+        var stopping = own.Adapter.Stop();
+
+        await UnsubAckOf((own.Link, unsubscribe.PacketIdentifier, code));
+
+        if (said is null)
+        {
+            await leaving.WaitAsync(Patience, Cancelled);
+        }
+        else
+        {
+            Assert.Equal(said, (await FailureOf(() => { return leaving; })).Message);
+        }
+
+        // * held by the message left unsettled
+        Assert.False(stopping.IsCompleted);
+        Assert.Single(own.Messages).Settle();
+        await own.Link.Next<MqttDisconnectPacket>();
+        own.Link.End();
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.Single(own.Link.PacketsOf<MqttPubAckPacket>());
+    }
+
+    /// <summary>
+    /// Lets a subscription go on an UNSUBACK that comes behind a message its application has not settled, that UNSUBACK
+    /// forgetting the subscription it answers alone: the one asked again is let go at its stop.
+    /// </summary>
+    [Fact]
+    public async Task Lets_a_subscription_go_over_MQTT_on_an_UNSUBACK_behind_a_message_its_application_has_not_settled_and_holds_the_one_asked_again_behind_it_spec_15_27()
+    {
+        await using var own = await LinkedTo();
+
+        own.Script.IsHoldingUnsubscribes = true;
+
+        var subscribing = own.Adapter.Subscribe(Name);
+
+        await SubAckOf((own.Link, 1));
+        await subscribing.WaitAsync(Patience, Cancelled);
+
+        var leaving = own.Adapter.Unsubscribe(Name);
+        var unsubscribe = await own.Link.Next<MqttUnsubscribePacket>();
+
+        await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+        await Until(() => { return !own.Messages.IsEmpty; });
+        await UnsubAckOf((own.Link, unsubscribe.PacketIdentifier, MqttUnsubscribeReasonCode.Success));
+        await leaving.WaitAsync(Patience, Cancelled);
+
+        var again = own.Adapter.Subscribe(Name);
+
+        await SubAckOf((own.Link, 1));
+        await again.WaitAsync(Patience, Cancelled);
+        Assert.Single(own.Messages).Settle();
+        await own.Link.Next<MqttPubAckPacket>();
+
+        var stopping = own.Adapter.Stop();
+        var stops = await own.Link.Next<MqttUnsubscribePacket>();
+
+        Assert.Equal(["bead/s/interop"], stops.TopicFilters);
+        await UnsubAckOf((own.Link, stops.PacketIdentifier, MqttUnsubscribeReasonCode.Success));
+        await own.Link.Next<MqttDisconnectPacket>();
+        own.Link.End();
+        await stopping.WaitAsync(Patience, Cancelled);
+    }
+
+    /// <summary>
+    /// Lets a subscription go on an UNSUBACK read behind two messages its application has not settled (docs/support.md,
+    /// Differences, "An UNSUBACK behind an MQTT 5 message not handed on yet").
+    /// </summary>
+    [Fact]
+    public async Task Lets_a_subscription_go_over_MQTT_on_an_UNSUBACK_behind_two_messages_its_application_has_not_settled()
+    {
+        await using var own = await LinkedTo();
+
+        own.Script.IsHoldingUnsubscribes = true;
+
+        var leaving = own.Adapter.Unsubscribe(Name);
+        var unsubscribe = await own.Link.Next<MqttUnsubscribePacket>();
+
+        foreach (var identifier in (ushort[])[9, 10])
+        {
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], identifier)));
+        }
+
+        await UnsubAckOf((own.Link, unsubscribe.PacketIdentifier, MqttUnsubscribeReasonCode.Success));
+        await leaving.WaitAsync(Patience, Cancelled);
+        Assert.Equal(2, own.Messages.Count);
+        Assert.Empty(own.Link.PacketsOf<MqttPubAckPacket>());
+
+        foreach (var message in own.Messages)
+        {
+            message.Settle();
+        }
     }
 
     /// <summary>
@@ -10087,6 +10285,20 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             await IsStopped((own, stopping), publishing[^1]);
         }
 
+        // * a publication at most once left unwritten, its stop held by a message left unsettled
+        async Task Unwritten()
+        {
+            await using var own = await LinkedTo((options) => { return options with { Delivery = BrokerDelivery.AtMostOnce }; });
+
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+            await Until(() => { return !own.Messages.IsEmpty; });
+            own.Link.Pause();
+
+            var publishing = Enumerable.Range(0, 64).Select((index) => { return own.Adapter.Publish(PublicationOf((index, 1_048_576))); }).ToArray();
+
+            await IsStopped((own, own.Adapter.Stop()), publishing[^1]);
+        }
+
         static async Task IsStopped((OwnLink Own, Task Stopping) stopped, Task left)
         {
             await StillPending(stopped.Stopping);
@@ -10098,7 +10310,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.Empty(stopped.Own.Downs);
         }
 
-        await Task.WhenAll(Unsubscribing(), Publishing());
+        await Task.WhenAll(Unsubscribing(), Publishing(), Unwritten());
     }
 
     [Fact]
