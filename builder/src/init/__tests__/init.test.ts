@@ -688,12 +688,12 @@ test('writes each hook refusing until it is written', () => {
 });
 
 test('restores the Bead release packages from a local address and reuses the files in locked mode', async () => {
-  const sdks = spawnSync('dotnet', ['--list-sdks'], { encoding: 'utf8', timeout: 3000 });
+  const sdks = spawnSync('dotnet', ['--list-sdks'], { encoding: 'utf8', timeout: 30_000 });
   test.skip(
     sdks.status !== 0 || !/^(?:1[0-9]|[2-9][0-9])\./mu.test(sdks.stdout),
     'requires a .NET SDK for net10.0'
   );
-  test.setTimeout(55_000);
+  test.setTimeout(180_000);
 
   const folder = folderOf();
   const version = beadcVersion();
@@ -752,14 +752,25 @@ test('restores the Bead release packages from a local address and reuses the fil
   };
   const dotnet = (args: string[]): Promise<void> => {
     return new Promise((resolve, reject) => {
-      execFile('dotnet', args, { cwd: folder, env, timeout: 15_000 }, (error, stdout) => {
-        if (error !== null) {
-          reject(new Error(`${error.message}\n${stdout}`, { cause: error }));
-          return;
-        }
+      const run = execFile(
+        'dotnet',
+        args,
+        { cwd: folder, env, timeout: 45_000 },
+        (error, stdout) => {
+          if (error !== null) {
+            reject(new Error(`${error.message}\n${stdout}`, { cause: error }));
+            return;
+          }
 
-        resolve();
-      });
+          // ! on Linux, dotnet stopped at its time limit exits with 0, its work not done
+          if (run.killed) {
+            reject(new Error(`dotnet ${args.join(' ')} ran out of time\n${stdout}`));
+            return;
+          }
+
+          resolve();
+        }
+      );
     });
   };
   await dotnet(['msbuild', join(archiveProject, 'fixtures.proj'), '-t:Pack']);
