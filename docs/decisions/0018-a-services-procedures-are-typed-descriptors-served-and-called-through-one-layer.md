@@ -1974,6 +1974,11 @@ manager joins its side's type, or both where every side emits or uses it.
 the `proto` rows as [0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md)
 says; **each language after it** plays them alike.
 
+## Ahead
+
+- A Rust `ServiceRouter` over a trait so an application can supply its own router.
+- A C# service manager that releases the codecs and assemblies of copies it no longer holds.
+
 ## The Tenth Man
 
 The draft met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)), at

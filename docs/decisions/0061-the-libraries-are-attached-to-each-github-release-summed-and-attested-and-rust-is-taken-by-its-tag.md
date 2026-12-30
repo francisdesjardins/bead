@@ -123,9 +123,9 @@ folder's with the warning NU1603, an error under `TreatWarningsAsErrors`.
 `Cargo.lock`, which records the tag's commit.
 
 **beadc init's projects check a download's integrity, not its origin.** A TypeScript project's lock holds
-its archive's sha512, and a C# project's `BEADC-TODO.md` checks its packages against the release's
-`SHA256SUMS`: each shows the download whole. Installing Bead's check shows who made it, and
-`BEADC-TODO.md` has a C# team run it on the files of `bead-release/`, then hold `packages.lock.json` to them.
+its archive's sha512, and a C# project's lock holds each package's: each shows the download whole. Installing
+Bead's check shows who made it, and `BEADC-TODO.md` has a C# team run it on the files of `bead-release/`,
+then hold `packages.lock.json` to them.
 
 **The packages carry names qualified by their owner.** Each C# package's ID is
 `FrancisDesjardins.` and its project's name, `FrancisDesjardins.Bead.Core` say, and its assembly is

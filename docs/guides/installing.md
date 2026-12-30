@@ -95,9 +95,11 @@ If your application is in TypeScript, also install `@types/node`, and `@types/ws
 The packages target .NET 10. Keep all the release's `.nupkg` files in one folder, because the libraries
 refer to each other at that version.
 
-NuGet restores from a feed or a folder, never from a file's address. Commit the `.nupkg` files your
-application restores, so a clone can build. The `.gitignore` that `dotnet new gitignore` writes leaves
-`*.nupkg` out: add `!bead-release-X.Y.Z/*.nupkg` at its end.
+NuGet restores from a feed or a folder. In a project from `beadc init`, an MSBuild target downloads
+the packages into `bead-release/` during restore. Commit the project's `packages.lock.json` to record the
+package hashes. For the manual setup below, place the packages in the local source named in
+`nuget.config` before restoring. To keep those packages in git, add `!bead-release-X.Y.Z/*.nupkg` to
+the end of the project's `.gitignore`.
 
 Set `<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>` in your project, and commit the
 `packages.lock.json` it writes. It holds the sha512 of each package the first restore took, and a later one

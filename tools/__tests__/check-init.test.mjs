@@ -15,7 +15,6 @@ import {
   COOLED_DAYS,
   cooledOf,
   csharpEnvOf,
-  downloadedOf,
   envOf,
   flagsOf,
   forgottenByCargo,
@@ -26,9 +25,11 @@ import {
   lockedCommitOf,
   lockedIntegrityOf,
   lockedPackagesOf,
+  loopbackFixtureOf,
   moreLinesOf,
   moreOf,
   nugetLockOf,
+  packagesOf,
   pairsOf,
   planOf,
   reportsIn,
@@ -92,6 +93,19 @@ const lockOf = (eol) => {
 // ── Rows ──────────────────────────────────────────────────────────────────────
 
 describe('the rows', () => {
+  test('the startup WebSocket projects all play the loopback fixtures when row 1 is built', () => {
+    const fixture = SELECTED[0];
+
+    assert.deepEqual(
+      SELECTED.filter((project) => {
+        return loopbackFixtureOf(project, fixture) === fixture;
+      }).map(({ row }) => {
+        return row.language;
+      }),
+      ['typescript', 'csharp', 'rust']
+    );
+    assert.equal(loopbackFixtureOf(SELECTED[1], undefined), undefined);
+  });
   test('the committed rows cover every pair, keep the seeds first and are the ones drawn', () => {
     assert.deepEqual(rowProblemsOf(INPUT), []);
   });
@@ -703,17 +717,15 @@ describe('the resolution', () => {
     }
   });
 
-  test('a C# project takes the packages its BEADC-TODO.md has a reader download, and no other', () => {
+  test("a C# project takes the packages of Bead's it names, and no other", () => {
     assert.deepEqual(
-      downloadedOf(
+      packagesOf(
         [
-          'curl -fsSL --create-dirs -o bead-release/A.1.0.0.nupkg https://example.test/A.1.0.0.nupkg',
-          'curl -fsSL --create-dirs -o bead-release/SHA256SUMS https://example.test/SHA256SUMS',
-          'Get-ChildItem bead-release/*.1.0.0.nupkg',
-          '',
+          '<PackageReference Include="FrancisDesjardins.Bead.Core" Version="1.0.0" />',
+          '<PackageReference Include="Google.Protobuf" Version="3.36.2" />',
         ].join('\n')
       ),
-      ['A.1.0.0.nupkg']
+      ['FrancisDesjardins.Bead.Core.1.0.0.nupkg']
     );
   });
 

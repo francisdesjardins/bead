@@ -5774,13 +5774,13 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
       // * up once its inbox's receiver attached
       await adapter.subscribe(['bead', 'i', 'flagged']);
 
-      // * a name it may call beside one its access control denies, in one turn: the denied one
-      // ends the session that sends to names
-      const beside = settledOf(
-        adapter.publish({ expiresAfter: 1_000, payload: Uint8Array.of(0), topic: NAME })
-      );
+      // * a name its access control denies, which ends the session that sends to names, then one it may
+      // call, in one turn: sent first, that one could be taken before the session ends
       const denied = settledOf(
         adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 's', 'interop-ts'] })
+      );
+      const beside = settledOf(
+        adapter.publish({ expiresAfter: 1_000, payload: Uint8Array.of(0), topic: NAME })
       );
 
       expect(String(await denied)).toContain('amqp:unauthorized-access');

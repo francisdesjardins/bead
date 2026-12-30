@@ -1,4 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import {
   chmodSync,
   cpSync,
@@ -11,6 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +24,7 @@ import { beadcVersion } from '../../version.ts';
 import { WRAPPERS, wrapperText } from '../../wrappers.ts';
 import { needsProtoc } from '../../__tests__/pinned.ts';
 import { initProject } from '../init.ts';
-import { CSHARP_VERSIONS, RUST_VERSIONS, TYPESCRIPT_VERSIONS } from '../versions.ts';
+import { BEAD_RELEASES, CSHARP_VERSIONS, RUST_VERSIONS, TYPESCRIPT_VERSIONS } from '../versions.ts';
 
 const CLI = fileURLToPath(new URL('../../cli.ts', import.meta.url));
 const OPTIONS = fileURLToPath(new URL('../../../proto/bead/options.proto', import.meta.url));
@@ -683,6 +686,151 @@ test('writes each hook refusing until it is written', () => {
   }
 });
 
+test('restores the Bead release packages from a local address and reuses the files in locked mode', async () => {
+  const sdks = spawnSync('dotnet', ['--list-sdks'], { encoding: 'utf8', timeout: 3000 });
+  test.skip(
+    sdks.status !== 0 || !/^(?:1[0-9]|[2-9][0-9])\./mu.test(sdks.stdout),
+    'requires a .NET SDK for net10.0'
+  );
+  test.setTimeout(55_000);
+
+  const folder = folderOf();
+  const version = beadcVersion();
+  await initProject('demo', {
+    folder,
+    version,
+    flags: { language: ['csharp'], server: ['websocket,http,mqtt,amqp'], gateway: true },
+  });
+
+  const packages = [
+    'Core',
+    'Transport.WebSockets',
+    'Transport.Http',
+    'Transport.Mqtt',
+    'Transport.Amqp',
+    'Transcoding',
+    'Transcoding.Http',
+    'Protobuf',
+  ].map((name) => {
+    return `FrancisDesjardins.Bead.${name}`;
+  });
+  const assets = folderOf('release-assets');
+  const otherFeed = folderOf('other-feed');
+  const fixtures = [...packages, 'Google.Protobuf'].map((id) => {
+    const fixture = folderOf(`fixtures/${id}`);
+    const library = join(fixture, 'lib', 'net10.0');
+    const bead = id !== 'Google.Protobuf';
+    const release = bead ? version : CSHARP_VERSIONS.googleProtobuf;
+    const archive = join(bead ? assets : otherFeed, `${id}.${release}.nupkg`);
+    mkdirSync(library, { recursive: true });
+    writeFileSync(join(library, '_._'), '');
+    writeFileSync(
+      join(fixture, `${id}.nuspec`),
+      `<package><metadata><id>${id}</id><version>${release}</version><authors>Test</authors><description>Restore fixture</description></metadata></package>`
+    );
+    return `<Fixture Include="${fixture}"><Archive>${archive}</Archive></Fixture>`;
+  });
+
+  const archiveProject = folderOf('fixtures');
+  writeFileSync(
+    join(archiveProject, 'fixtures.proj'),
+    `<Project><ItemGroup>${fixtures.join('')}</ItemGroup><Target Name="Pack"><ZipDirectory SourceDirectory="%(Fixture.Identity)" DestinationFile="%(Fixture.Archive)" /></Target></Project>`
+  );
+  const env = {
+    ...process.env,
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true',
+    MSBUILDDISABLENODEREUSE: '1',
+    NO_PROXY: '127.0.0.1',
+    no_proxy: '127.0.0.1',
+  };
+  const dotnet = (args: string[]): Promise<void> => {
+    return new Promise((resolve, reject) => {
+      execFile('dotnet', args, { cwd: folder, env, timeout: 15_000 }, (error, stdout) => {
+        if (error !== null) {
+          reject(new Error(`${error.message}\n${stdout}`, { cause: error }));
+          return;
+        }
+
+        resolve();
+      });
+    });
+  };
+  await dotnet(['msbuild', join(archiveProject, 'fixtures.proj'), '-t:Pack']);
+
+  const requests: string[] = [];
+  const expected = packages.map((id) => {
+    return `/v${version}/${id}.${version}.nupkg`;
+  });
+  const server = createServer((request, response) => {
+    const path = request.url ?? '';
+    requests.push(path);
+    if (!expected.includes(path)) {
+      response.writeHead(404).end();
+      return;
+    }
+    const file = path.slice(path.lastIndexOf('/') + 1);
+    response.end(readFileSync(join(assets, file)));
+  });
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+
+  try {
+    const bound = server.address();
+    if (bound === null || typeof bound === 'string') {
+      throw new Error('The release server has no loopback port.');
+    }
+
+    const project = join(folder, 'Demo.csproj');
+    const config = join(folder, 'nuget.config');
+    const generated = readFileSync(project, 'utf8');
+    expect(generated).toContain(BEAD_RELEASES);
+    writeFileSync(
+      project,
+      generated
+        .replace(BEAD_RELEASES, `http://127.0.0.1:${bound.port}`)
+        .replace(
+          `Include="FrancisDesjardins.Bead.Core" Version="${version}"`,
+          `Include="FrancisDesjardins.Bead.Core" Version="[${version}]"`
+        )
+    );
+    writeFileSync(
+      config,
+      readFileSync(config, 'utf8').replace('https://api.nuget.org/v3/index.json', '../other-feed')
+    );
+
+    expect(existsSync(join(folder, 'bead-release'))).toBe(false);
+    const restore = [
+      'restore',
+      project,
+      '--configfile',
+      config,
+      '--no-http-cache',
+      '-p:NuGetAudit=false',
+    ];
+    await dotnet([...restore, '--packages', join(folder, 'cold-cache')]);
+    expect(requests.toSorted()).toEqual(expected.toSorted());
+
+    const lock = JSON.parse(readFileSync(join(folder, 'packages.lock.json'), 'utf8')) as {
+      readonly dependencies: Record<string, Record<string, { readonly contentHash: string }>>;
+    };
+    const dependencies = lock.dependencies['net10.0'];
+    for (const id of packages) {
+      const file = `${id}.${version}.nupkg`;
+      const published = readFileSync(join(assets, file));
+      expect(readFileSync(join(folder, 'bead-release', file))).toEqual(published);
+      expect(dependencies?.[id]?.contentHash).toBe(
+        createHash('sha512').update(published).digest('base64')
+      );
+    }
+
+    requests.length = 0;
+    await dotnet([...restore, '--locked-mode', '--packages', join(folder, 'locked-cache')]);
+    expect(requests).toEqual([]);
+  } finally {
+    await once(server.close(), 'close');
+  }
+});
+
 test("writes no toolchain pin and each dependency at its side's floor, those a first message needs among them", () => {
   const version = beadcVersion();
   const typescript = folderOf('typescript');
@@ -738,6 +886,33 @@ test("writes no toolchain pin and each dependency at its side's floor, those a f
     `<PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`
   );
   expect(project).toContain('<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>');
+  expect(project).toContain('BeforeTargets="Restore;CollectPackageReferences"');
+  expect(project).toContain(
+    'SourceUrl="https://github.com/francisdesjardins/bead/releases/download/v%(BeadRelease.Release)/%(BeadRelease.Identity).%(BeadRelease.Release).nupkg"'
+  );
+
+  // ! the packages asked at one release, whose address the target can write: the last has no version, as
+  // under central package management
+  const [, asked = ''] = /IsMatch\('[^']+', '([^']+)'\)/u.exec(project) ?? [];
+  const references = [
+    '0.18.1',
+    '[0.18.1]',
+    '0.18.1-rc.1',
+    '0.*',
+    '[0.18.1,1.0.0)',
+    '[0.18.1',
+    '0.18.1]',
+    '',
+  ].map((each) => {
+    return `FrancisDesjardins.Bead.Core ${each}`;
+  });
+
+  expect(
+    [...references, 'Google.Protobuf 3.36.2'].map((each) => {
+      return new RegExp(asked, 'u').test(each);
+    })
+  ).toEqual([true, true, true, false, false, false, false, false, false]);
+
   expect(readFileSync(join(csharp, 'nuget.config'), 'utf8')).toContain(
     '<package pattern="FrancisDesjardins.Bead.*" />'
   );
@@ -1497,7 +1672,7 @@ test('appends its .gitattributes and .gitignore lines once', async () => {
     flags: { language: ['csharp'], server: ['websocket'] },
   });
   expect(readFileSync(join(service, '.gitignore'), 'utf8')).toBe(
-    ['.beadc/', 'bin/', 'obj/', '!bead-release/*.nupkg', '.env', 'BEADC-TODO.md', ''].join('\n')
+    ['.beadc/', 'bin/', 'obj/', 'bead-release/', '.env', 'BEADC-TODO.md', ''].join('\n')
   );
   expect(readFileSync(join(service, '.gitattributes'), 'utf8')).toBe(
     [
@@ -2636,6 +2811,124 @@ test('a client brought into the wiring with a list of its own has each new proce
   expect(run(['--client', 'websocket'])).toContain(step);
 });
 
+test('a second init refuses an unknown procedure on a side that takes every procedure', () => {
+  needsProtoc();
+  const folder = folderOf();
+  const args = ['init', 'demo', '--language', 'typescript', '--server', 'websocket'];
+  const bad = [...args, '--procedure', 'Demo/typo'];
+  const first = beadc(bad, folder);
+
+  expect(first.status).toBe(2);
+  expect(first.stderr).toContain('Demo/typo names no procedure of the blueprint');
+  expect(beadc(args, folder).status).toBe(0);
+
+  const before = filesOf(folder);
+
+  const second = beadc(bad, folder);
+
+  expect(second.status).toBe(2);
+  expect(second.stderr).toContain('Demo/typo names no procedure of the blueprint');
+  expect(filesOf(folder)).toEqual(before);
+});
+
+test('a second C# init removes unchanged wiring that moves and names a file edited by its reader', async () => {
+  needsProtoc();
+
+  for (const edited of [false, true]) {
+    const folder = folderOf(edited ? 'edited' : 'unchanged');
+
+    for (const [name, id] of [
+      ['Stock', 1],
+      ['Orders', 2],
+    ] as const) {
+      const packageName = name.toLowerCase();
+      const dir = join(folder, 'contract', 'proto', packageName, 'v1');
+
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, `${packageName}.proto`),
+        [
+          'syntax = "proto3";',
+          `package ${packageName}.v1;`,
+          'import "bead/options.proto";',
+          'option (bead.file) = {admission: {none: {}}};',
+          `service ${name} {`,
+          `  option (bead.service) = {id: ${String(id)} revision: 1};`,
+          '  rpc Create(Item) returns (Item) { option (bead.procedure) = {id: 1}; }',
+          '}',
+          'message Item { string id = 1; }',
+          '',
+        ].join('\n')
+      );
+    }
+
+    writeFileSync(
+      join(folder, 'contract', 'beadc.yaml'),
+      ['version: 1', 'contract: { version: 1.0.0 }', 'source: { proto: [proto] }', ''].join('\n')
+    );
+
+    const args = [
+      'init',
+      'shop',
+      '--language',
+      'csharp',
+      '--contract',
+      'contract',
+      '--server',
+      'websocket',
+    ];
+    const first = beadc([...args, '--procedure', 'Orders/create'], folder);
+
+    expect(first, first.stderr).toMatchObject({ status: 0 });
+    const wiring = 'generated/Orders/V1/BeadWiring.cs';
+    const served = 'generated/Orders/V1/BeadServed.cs';
+    const before = filesOf(folder);
+
+    expect(before.has(wiring)).toBe(true);
+    expect(before.has(served)).toBe(true);
+    const changed = `${before.get(wiring) ?? ''}// An application edit.\n`;
+
+    if (edited) {
+      writeFileSync(join(folder, wiring), changed);
+    } else {
+      await expect(
+        initProject('shop', {
+          folder,
+          version: beadcVersion(),
+          flags: {
+            language: ['csharp'],
+            contract: 'contract',
+            server: ['websocket'],
+            procedure: ['Stock/create'],
+          },
+          rename: (from, to) => {
+            if (to === join(folder, 'beadc.yaml')) {
+              throw new Error('the last move fails');
+            }
+
+            renameSync(from, to);
+          },
+        })
+      ).rejects.toThrow('the last move fails');
+      expect(filesOf(folder)).toEqual(before);
+    }
+
+    const second = beadc([...args, '--procedure', 'Stock/create'], folder);
+
+    expect(second, second.stderr).toMatchObject({ status: 0 });
+    const after = filesOf(folder);
+
+    expect(after.has('generated/Stock/V1/BeadWiring.cs')).toBe(true);
+    expect(after.has('generated/Stock/V1/BeadServed.cs')).toBe(true);
+    expect(after.has(served)).toBe(false);
+    expect(after.get(wiring)).toBe(edited ? changed : undefined);
+    expect(after.get('Program.cs')).toBe(before.get('Program.cs'));
+
+    if (edited) {
+      expect(second.stdout).toContain(wiring);
+    }
+  }
+});
 test('a second init refuses a selector that a selection written by hand leaves out, on either side, and takes one it holds', () => {
   needsProtoc();
 

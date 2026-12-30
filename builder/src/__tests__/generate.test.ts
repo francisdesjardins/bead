@@ -1142,6 +1142,204 @@ test('a message a C# output holds under the name of the class its gateway or its
   ).toEqual([]);
 });
 
+const collisionProject = (
+  name: string,
+  details: {
+    readonly second: 'ZetaCommandService' | 'ZetaHttpService';
+    readonly firstKind?: 'command';
+    readonly secondKind?: 'command';
+    readonly beside?: { readonly package: string; readonly namespace?: string };
+    readonly outputs?: string;
+  }
+): string => {
+  const folder = test.info().outputPath(name);
+  const declarationsOf = (
+    service: string,
+    options: { id: number; kind: 'command' | undefined }
+  ): string => {
+    const { id, kind } = options;
+    const rpc = id === 1 ? 'Tell' : 'Call';
+    const command = kind === 'command' ? ' command: {}' : '';
+
+    return [
+      'service ' + service + ' {',
+      '  option (bead.service) = { id: ' + String(id) + ', revision: 1 };',
+      '  rpc ' +
+        rpc +
+        '(bead.Text) returns (bead.Text) { option (bead.procedure) = { id: ' +
+        String(id) +
+        command +
+        ' }; }',
+      '}',
+      '',
+    ].join('\n');
+  };
+  const headerOf = (pkg: string, namespace?: string): string => {
+    return [
+      'syntax = "proto3";',
+      'package ' + pkg + ';',
+      'import "bead/options.proto";',
+      ...(namespace === undefined ? [] : ['option csharp_namespace = "' + namespace + '";']),
+      'option (bead.file) = { admission: { none: {} } };',
+      '',
+    ].join('\n');
+  };
+  const first =
+    headerOf('probe.v1') + declarationsOf('ZetaService', { id: 1, kind: details.firstKind });
+  const second = declarationsOf(details.second, { id: 2, kind: details.secondKind });
+
+  mkdirSync(join(folder, 'proto'), { recursive: true });
+  writeFileSync(
+    join(folder, 'proto', 'first.proto'),
+    first + (details.beside === undefined ? second : '')
+  );
+  if (details.beside !== undefined) {
+    writeFileSync(
+      join(folder, 'proto', 'second.proto'),
+      headerOf(details.beside.package, details.beside.namespace) + second
+    );
+  }
+
+  const outputs =
+    details.outputs ??
+    [
+      '  - { language: typescript, out: ts }',
+      '  - { language: csharp, out: cs }',
+      '  - { language: rust, out: rs }',
+    ].join('\n');
+
+  writeFileSync(
+    join(folder, 'beadc.yaml'),
+    'version: 1\nsource: { proto: [proto] }\noutputs:\n' + outputs + '\n'
+  );
+  return folder;
+};
+
+const collisionFindingsOf = (folder: string): string[] => {
+  const config = configOf(folder);
+  const checked = checkedOf(config);
+
+  expect(checked.diagnostics).toEqual([]);
+  return ungeneratedOf(config, { checked }).map(({ rule, message }) => {
+    return rule + ' ' + message;
+  });
+};
+
+const commandCollisionOf = (at: number, language: string): string => {
+  return (
+    'NAME_TARGET outputs[' +
+    String(at) +
+    ']: ' +
+    language +
+    ' declares ZetaCommandResolvers for ZetaService and ZetaCommandService in the same scope: rename one of the services'
+  );
+};
+
+test('refuses the command and request resolver types two services give one name in three targets', () => {
+  const folder = collisionProject('resolvers', {
+    second: 'ZetaCommandService',
+    firstKind: 'command',
+  });
+
+  expect(collisionFindingsOf(folder)).toEqual([
+    commandCollisionOf(0, 'TypeScript'),
+    commandCollisionOf(1, 'C#'),
+    commandCollisionOf(2, 'Rust'),
+  ]);
+
+  const ran = spawnSync(process.execPath, [CLI, 'generate'], {
+    cwd: folder,
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+
+  expect(ran.status).toBe(1);
+  expect(ran.stdout).toContain(
+    commandCollisionOf(0, 'TypeScript').replace('NAME_TARGET ', 'NAME_TARGET: ')
+  );
+  for (const out of ['ts', 'cs', 'rs']) {
+    expect(existsSync(join(folder, out))).toBe(false);
+  }
+});
+
+test('refuses a resolver name only where both sides write it in one scope', () => {
+  const details = { second: 'ZetaCommandService', firstKind: 'command' } as const;
+
+  expect(
+    collisionFindingsOf(
+      collisionProject('separate-files', {
+        ...details,
+        beside: { package: 'probe.v1' },
+      })
+    )
+  ).toEqual([commandCollisionOf(1, 'C#'), commandCollisionOf(2, 'Rust')]);
+
+  expect(
+    collisionFindingsOf(
+      collisionProject('separate-namespace', {
+        ...details,
+        beside: { package: 'probe.v1', namespace: 'Separate' },
+      })
+    )
+  ).toEqual([commandCollisionOf(2, 'Rust')]);
+
+  expect(
+    collisionFindingsOf(
+      collisionProject('separate-package', {
+        ...details,
+        beside: { package: 'other.v1', namespace: 'Probe.V1' },
+      })
+    )
+  ).toEqual([commandCollisionOf(1, 'C#')]);
+
+  expect(
+    collisionFindingsOf(
+      collisionProject('commands-alone', {
+        ...details,
+        secondKind: 'command',
+      })
+    )
+  ).toEqual([commandCollisionOf(0, 'TypeScript')]);
+
+  expect(
+    collisionFindingsOf(
+      collisionProject('selected-sides', {
+        ...details,
+        outputs: [
+          "  - { language: typescript, out: ts, server: { procedures: [ { include: ['Zeta/*'] } ] }, client: {} }",
+          "  - { language: csharp, out: cs, server: {}, client: { procedures: [ { include: ['ZetaCommand/*'] } ] } }",
+          '  - { language: rust, out: rs, server: {} }',
+        ].join('\n'),
+      })
+    )
+  ).toEqual([]);
+});
+
+test('refuses the HTTP and Bead client classes with one name only in a C# gateway output', () => {
+  const second = 'ZetaHttpService';
+  const outputs = [
+    '  - { language: typescript, out: ts, gateway: {} }',
+    '  - { language: csharp, out: cs, gateway: {} }',
+    '  - { language: rust, out: rs, gateway: {} }',
+    '  - { language: csharp, out: cs-no-gateway }',
+    '  - { language: csharp, out: cs-gateway-only, server: {}, gateway: {} }',
+    "  - { language: csharp, out: cs-one-route, gateway: { procedures: [ { include: ['ZetaHttp/*'] } ] } }",
+  ].join('\n');
+  const collision =
+    'NAME_TARGET outputs[1]: C# declares ZetaHttpClient for ZetaService and ZetaHttpService in the same scope: rename one of the services';
+
+  expect(collisionFindingsOf(collisionProject('http', { second, outputs }))).toEqual([collision]);
+  expect(
+    collisionFindingsOf(
+      collisionProject('http-other-namespace', {
+        second,
+        outputs,
+        beside: { package: 'probe.v1', namespace: 'Separate' },
+      })
+    )
+  ).toEqual([]);
+});
+
 test('a key of a wiring whose kind its target does not wire is WIRING_UNGENERATED, placed at the key: an amqp key of a Rust output, naming the support matrix', () => {
   const folder = routedProject(
     [

@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build
+  it, and its `.gitignore` leaves that folder out, where 0.22.0 had you download and commit them. Commit
+  `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
+  github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
+  for its `.csproj`.
+
+### Fixed
+
+- beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
+  or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
+  names both services and the type. Rename one service or change what the output selects.
+- A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
+  every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
+  at the former path and names any files it leaves because they differ.
+
 ## [0.22.0] - 2026-12-29
 
 ### Added

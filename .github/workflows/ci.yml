@@ -1145,7 +1145,7 @@ jobs:
             exit 1
           fi
           # * the hooks of the interop's procedures 20 and 21, which every interop server of ours gives
-          git archive --format=tar "$tag" | node builder/src/cli.ts breaking --against - --error-format github --fail-on-warning --except SERVICE_SAME_HOOKS@service:1/hook:known --except SERVICE_SAME_HOOKS@service:1/hook:writer
+          git archive --format=tar "$tag" | node builder/src/cli.ts breaking --against - --error-format github --fail-on-warning
           cd examples/hello
           git archive --format=tar "$tag" | node ../../builder/src/cli.ts breaking --against - --error-format github --fail-on-warning
 
@@ -1344,8 +1344,8 @@ jobs:
   # Docker Compose from the compose.yaml of the run's first row holding it, whose .env grants the
   # other rows their own users. Bead's libraries come from the commit, the release's way: the
   # TypeScript tarball answered at its release's address by tools/release-address.mjs, the C# packages
-  # packed and copied into each project's bead-release/, restored into a NuGet folder of the run's
-  # own, its lock held to them, and the Rust crates by the release's tag on a local repository
+  # packed and copied into each project's bead-release/ for restore into a clean NuGet folder,
+  # its lock held to them, and the Rust crates by the release's tag on a local repository
   # of the commit. On Linux and Node 26, the rows themselves first, a 2-way covering set, then every
   # row landed, the rows over a broker among them, by npm 12, whose default refuses a package by its
   # address, so that the .npmrc init writes is held; on Windows rows 1 to 3, where the harness ends a
@@ -1359,6 +1359,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # every row landed, the Rust rows built in one target, and each run over a broker
     # bringing it up and down: about 10 minutes on a desktop
+    # the loopback peer also answers the C# and Rust clients in rows 2 and 3, three starts each
     timeout-minutes: 45
     strategy:
       fail-fast: false

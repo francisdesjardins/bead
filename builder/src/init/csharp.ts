@@ -35,14 +35,16 @@ import {
 import type { IPlannedService, IProject } from './init.ts';
 import { REPORT_LINES } from './reports.ts';
 import { holds, isWritten, leavesOf, sidesOf } from './sides.ts';
-import { CSHARP_VERSIONS } from './versions.ts';
+import { BEAD_RELEASES, CSHARP_VERSIONS } from './versions.ts';
 
 // constants
 
+const RELEASE_VERSION = String.raw`[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`;
+const BEAD_REFERENCE = String.raw`^FrancisDesjardins\.Bead\.\S+ (?:${RELEASE_VERSION}|\[${RELEASE_VERSION}\])$`;
+
 const NUGET_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
 <configuration>
-  <!-- Bead's packages from bead-release/, where this project keeps its release's; every other from
-       nuget.org -->
+  <!-- Restore fills bead-release/ with Bead packages and takes other packages from nuget.org. -->
   <packageSources>
     <clear />
     <add key="bead-release" value="bead-release" />
@@ -123,13 +125,17 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   // ! from global::, since a service or an rpc named `Dependencies` takes the short name
   const dependencies = `global::${root}.Dependencies`;
   const { served, calling, answering, server, client, every } = sidesOf(project);
-  // * each Bead package the choices need, FrancisDesjardins.Bead.Core through each
+  // * each Bead package the choices need, those the others take among them: restore downloads what
+  // the project names
   const packages = [
+    'FrancisDesjardins.Bead.Core',
     ...(holds(every, 'websocket') ? ['FrancisDesjardins.Bead.Transport.WebSockets'] : []),
     ...(holds(every, 'http') ? ['FrancisDesjardins.Bead.Transport.Http'] : []),
     ...(holds(every, 'mqtt') ? ['FrancisDesjardins.Bead.Transport.Mqtt'] : []),
     ...(holds(every, 'amqp') ? ['FrancisDesjardins.Bead.Transport.Amqp'] : []),
-    ...(project.gateway ? ['FrancisDesjardins.Bead.Transcoding.Http'] : []),
+    ...(project.gateway
+      ? ['FrancisDesjardins.Bead.Transcoding', 'FrancisDesjardins.Bead.Transcoding.Http']
+      : []),
   ];
   const bindingOf = (binding: IBinding): string => {
     return binding.encoding === 'proto' && binding.message !== undefined
@@ -252,7 +258,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '  </PropertyGroup>',
       '',
       '  <ItemGroup>',
-      "    <!-- FrancisDesjardins.Bead.Core through each transport's package, each at the release beadc init wrote it from -->",
+      '    <!-- each of the packages of Bead this project takes, at the release beadc init wrote it from -->',
       ...packages.map((name) => {
         return `    <PackageReference Include="${name}" Version="${project.version}" />`;
       }),
@@ -260,6 +266,22 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
       `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
       '  </ItemGroup>',
+      '',
+      "  <!-- Fill NuGet's local Bead source before it collects package references. -->",
+      '  <Target Name="FetchBeadRelease" BeforeTargets="Restore;CollectPackageReferences">',
+      '    <ItemGroup>',
+      // ! one release alone has an address: a floating version, a range or none, as under central
+      // package management, is left to the restore, which says what the folder lacks
+      `      <BeadRelease Include="@(PackageReference)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(PackageReference.Identity) %(PackageReference.Version)', '${BEAD_REFERENCE}'))">`,
+      `        <Release>$([System.String]::Copy('%(PackageReference.Version)').Trim('[]'))</Release>`,
+      '      </BeadRelease>',
+      '    </ItemGroup>',
+      '    <DownloadFile',
+      `      Condition="'@(BeadRelease)' != '' and !Exists('bead-release/%(BeadRelease.Identity).%(BeadRelease.Release).nupkg')"`,
+      `      SourceUrl="${BEAD_RELEASES}/v%(BeadRelease.Release)/%(BeadRelease.Identity).%(BeadRelease.Release).nupkg"`,
+      '      DestinationFolder="bead-release"',
+      '      Retries="3" />',
+      '  </Target>',
       '</Project>',
       '',
     ].join('\n')
