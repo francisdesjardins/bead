@@ -322,6 +322,7 @@ that meets the Tenth Man:
 - [0065](0065-an-application-shows-a-process-to-devtools-on-a-bead-server-it-starts.md#ahead)
   - A record's payloads, taken when the application asks for them, as text in each side's own words.
   - A participant's levels over a point, by a procedure of the debugging service.
+  - The panel's word on a server that stopped answering, while its `pull` still waits.
 
 A part that lands leaves this list and its record's Ahead section, and brings its gates to
 [0006](0006-a-rule-has-its-gate.md)'s
