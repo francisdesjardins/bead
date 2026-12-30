@@ -84,6 +84,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unsettled, the PUBACKs of those settled behind it go before the DISCONNECT.
 - MQTT 5 reports a link lost during stop before failing requests awaiting SUBACK or PUBACK, on a
   DISCONNECT of 0x87 too. Where no loss is reported, what is left fails as stopped.
+- On the TypeScript and Rust sides, as on the C# side, an MQTT 5 unsubscription under way when you stop its adapter
+  can still succeed or be refused by its broker's answer. It failed as stopped once what the stop was handed had
+  gone. With no answer it fails at its own connect timeout, or as its link ends. The stop does not wait for it.
+- On the TypeScript side, an MQTT 5 unsubscription hears its broker's answer behind a message you have not settled
+  yet. It timed out, and a refusal was lost. An answer behind a second such message still goes unheard.
+- On the TypeScript side, an MQTT 5 publication at most once that its adapter's stop leaves unwritten fails with
+  `the link of <id> stopped` where no loss is reported. It said that the link went down.
+- On the C# side, an MQTT 5 stop settles after the subscriptions and unsubscriptions its broker left unanswered. It
+  could settle just before them.
 - A C# MQTT 5 stop settles in its bounds when it, or a call before it, was made under a
   `SynchronizationContext` that runs nothing.
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#

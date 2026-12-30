@@ -3323,13 +3323,16 @@ its stop to that bound. It then ends its link with a DISCONNECT of Reason Code 0
 time, ending it all the same. Its stop settles within two `connectTimeout`s of its call. A link lost
 before that DISCONNECT is written ends its stop at once. Where its stop still awaits a SUBACK or a
 PUBACK and has not asked that DISCONNECT, its down is told first, what the link awaits then fails
-with that loss, and its stop settles last (section 15.24). Anywhere else no down is told, and what
-the link still awaits fails as stopped. A DISCONNECT not begun by then never goes
-([`docs/support.md`](../docs/support.md), "Differences"). A stop asked again while
-it is under way settles with it. The stop of a link that is down sends nothing. A DISCONNECT its
-broker sends of Reason Code 0x8E is its link taken over (section 15.21); any other end of its
-network connection, over a WebSocket its broker's close among them, is its link lost. A DISCONNECT
-its broker sends ends its link once it came whole, by its Reason Code alone, 0x00 where it holds
+with that loss, and its stop settles last (section 15.24). Anywhere else no down is told, what the
+link still awaits fails as stopped, and its stop settles last too. A DISCONNECT not begun by then
+never goes ([`docs/support.md`](../docs/support.md), "Differences"). Its stop waits for no UNSUBACK
+its application awaits. One read before its DISCONNECT is asked lets that subscription go or refuses
+it (section 15.27; [`docs/support.md`](../docs/support.md), "Differences"). Without one, the
+unsubscription fails at its own `connectTimeout` or as its link ends, whichever comes first. A stop
+asked again while it is under way settles with it. The stop of a link that is down sends nothing.
+A DISCONNECT its broker sends of Reason Code 0x8E is its link taken over (section 15.21); any other
+end of its network connection, over a WebSocket its broker's close among them, is its link lost.
+A DISCONNECT its broker sends ends its link once it came whole, by its Reason Code alone, 0x00 where it holds
 none, whatever else it carries, whether or not its broker closes behind it ([MQTT 5.0
 §3.14.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A message its
 application has not settled holds none of that back, and nothing after that DISCONNECT is handed on
