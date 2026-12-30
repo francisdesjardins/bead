@@ -150,6 +150,73 @@ const messageOf = (schema: DescMessage, fields: Record<string, unknown>): Timest
   return create(schema, fields) as unknown as Timestamp;
 };
 
+/** A text codec as an application writes one, `form` in front, which refuses another's: `read` hears each reading. */
+const formedText = (form: string, read?: () => void): IPayloadCodec<string> => {
+  return {
+    decode: (bytes) => {
+      const written = PAYLOAD_CODECS.text.decode(bytes);
+
+      read?.();
+
+      if (!written.startsWith(form)) {
+        throw new SyntaxError(`not ${form}`);
+      }
+
+      return written.slice(form.length);
+    },
+    encode: (value) => {
+      return PAYLOAD_CODECS.text.encode(form + value);
+    },
+  };
+};
+
+/** What is reported of a notification not in the form a {@link formedText} reads. */
+const unreadIn = (form: string) => {
+  return `${String(ProtocolCode.PAYLOAD_UNDECODABLE)} not ${form}`;
+};
+
+const FORMED_NEWS = { procedureId: 1, procedureName: 'news', serviceId: 2, serviceRevision: 1 };
+
+/** A server that answers its news as it was asked, and sends them as written, with what asks for them in a form. */
+const formedNewsOf = ({ client, server }: Awaited<ReturnType<typeof connectWorker>>) => {
+  const { raw, text } = PAYLOAD_CODECS;
+  const told: string[] = [];
+  const news = server.services.getNotificationResolver(FORMED_NEWS, {
+    serializer: { decode: raw.decode, encode: raw.encode, encodeNotification: raw.encode },
+  })((request, response) => {
+    told.push(text.decode(request.payload));
+    response.registerNotification();
+
+    return response(request.payload);
+  });
+
+  client.router.on('error', (error) => {
+    const { code, detail } = error as FailureError;
+
+    told.push(`${String(code)} ${detail}`);
+  });
+
+  return {
+    asking: (form: string) => {
+      const { decode, encode } = formedText(form);
+
+      return client.services.getNotification(FORMED_NEWS, {
+        serializer: { decode, decodeNotification: decode, encode },
+      });
+    },
+    hears: (name: string) => {
+      return (value: string) => {
+        told.push(`${name} ${value}`);
+      };
+    },
+    notify: (written: string) => {
+      return news.notify(text.encode(written));
+    },
+    // what the server was asked, what was heard and what was reported, in one order
+    told,
+  };
+};
+
 // a NamePart that leaves is_extension unset, `name_part` "a" alone
 const PARTIAL = Uint8Array.of(0x0a, 0x01, 0x61);
 
@@ -701,6 +768,147 @@ test.describe('createServiceClient', () => {
         ['second', 7n, true, undefined],
         ['first', 7n, false, 1],
       ]);
+  });
+
+  // the codecs of each are made anew, and are one: what they do not read is told once
+  test('two client sides of one generated descriptor read a notification once', async () => {
+    await using connected = await connectWorker();
+    const { raw } = PAYLOAD_CODECS;
+    const news = createServiceServer({
+      news: requestOf({
+        admission: 'none',
+        failures: {},
+        notification: raw,
+        procedure: ECHO_PROCEDURES.news.procedure,
+        request: raw,
+        result: raw,
+      }),
+    });
+    const told: string[] = [];
+
+    connected.client.router.on('error', (error) => {
+      told.push(String((error as FailureError).code));
+    });
+    news.on('news', (request, response) => {
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    for (const name of ['first', 'second']) {
+      const client = createServiceClient(notifyingOf(TimestampSchema), connected.client);
+
+      await client.notifications.news(create(TimestampSchema), (value) => {
+        told.push(`${name} ${String(value.seconds)}`);
+      });
+    }
+
+    await news.notify.news(Uint8Array.of(0xff));
+    // read by both: a second report of the one before would be in front of it
+    await news.notify.news(toBinary(TimestampSchema, create(TimestampSchema, { seconds: 7n })));
+    await expect
+      .poll(() => {
+        return told;
+      })
+      .toEqual([String(ProtocolCode.PAYLOAD_UNDECODABLE), 'first 7', 'second 7']);
+  });
+
+  // spec 17.2.3
+  test('each of two codecs an application wrote asks and hears by itself, and one that does not read the form asked for is reported', async () => {
+    await using connected = await connectWorker();
+    const { asking, hears, notify, told } = formedNewsOf(connected);
+    const [first, second] = [asking('v1 '), asking('v2 ')];
+
+    await second('news', hears('second'));
+    await first('news', hears('first'));
+    await notify('v2 flash');
+    await expect
+      .poll(() => {
+        return told;
+      })
+      .toEqual(['v2 news', unreadIn('v1 '), 'second flash']);
+  });
+
+  // spec 17.2.3
+  test('a copy whose codec does not read the form asked for hears nothing until the subscription ends, also once the one that asked has left', async () => {
+    await using connected = await connectWorker();
+    const { asking, hears, notify, told } = formedNewsOf(connected);
+    const second = asking('v2 ');
+    const asked = await asking('v1 ')('news', hears('first'));
+    const joined = await second('news', hears('second'));
+
+    await notify('v1 one');
+    await expect
+      .poll(() => {
+        return told;
+      })
+      .toEqual(['v1 news', unreadIn('v2 '), 'first one']);
+    await asked.unregister();
+    await notify('v1 two');
+
+    // reported each time, and no request goes for the one that stays
+    await expect
+      .poll(() => {
+        return told;
+      })
+      .toEqual(['v1 news', unreadIn('v2 '), 'first one', unreadIn('v2 ')]);
+
+    // left too, it asks in its own form as it registers again
+    await joined.unregister();
+    await second('news', hears('second'));
+    await notify('v2 three');
+    await expect
+      .poll(() => {
+        return told.slice(4);
+      })
+      .toEqual(['v2 news', 'second three']);
+  });
+
+  test('two client sides of one descriptor written by hand read a notification once', async () => {
+    await using connected = await connectWorker();
+    const heard: string[] = [];
+    let read = 0;
+    const codec = formedText('', () => {
+      read += 1;
+    });
+    const procedures = {
+      news: requestOf({
+        admission: 'none',
+        failures: {},
+        notification: codec,
+        procedure: ECHO_PROCEDURES.news.procedure,
+        request: codec,
+        result: codec,
+      }),
+    };
+    const server = createServiceServer(procedures);
+
+    server.on('news', (request, response) => {
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    server.offer(connected.server);
+
+    for (const name of ['first', 'second']) {
+      await createServiceClient(procedures, connected.client).notifications.news(
+        'news',
+        (value) => {
+          heard.push(`${name} ${value}`);
+        }
+      );
+    }
+
+    const before = read;
+
+    await server.notify.news('flash');
+    await expect
+      .poll(() => {
+        return heard;
+      })
+      .toEqual(['first flash', 'second flash']);
+    expect(read - before).toBe(1);
   });
 
   // spec 18.2

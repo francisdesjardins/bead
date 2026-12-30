@@ -65,6 +65,14 @@ internal sealed record NotificationCodecs<TRequest, TResponse, TNotification> : 
     /// <summary>What judges its request before it is written, or none.</summary>
     public RequestJudge<TRequest>? Judge { get; init; }
 
+    /// <summary>Whether <paramref name="other"/> is of the same three codecs, whatever judges its request.</summary>
+    public bool IsOf(NotificationCodecs<TRequest, TResponse, TNotification> other)
+    {
+        return PayloadCodecs.AreSame(Request, other.Request)
+            && PayloadCodecs.AreSame(Result, other.Result)
+            && PayloadCodecs.AreSame(Notification, other.Notification);
+    }
+
     /// <inheritdoc/>
     public ReadOnlyMemory<byte> Encode(TRequest request)
     {
@@ -142,10 +150,9 @@ public interface INotification<TRequest, TNotification> : INotificationLike
 }
 
 /// <summary>
-/// One copy of a procedure's notification, typed by the payloads it was asked for with: the serializer
-/// of its first ask, by which it reads a notification and its handles write their request, and the
-/// handles given of it, one for each ask whose rules or <c>Unsubscribe</c> differ. What is one whatever
-/// its copies is <see cref="NotificationShared"/>'s.
+/// One copy of a procedure's notification: the serializer it was first asked for with, by which it reads
+/// a notification, and the handles given of it, one for each ask whose rules or <c>Unsubscribe</c>
+/// differ. What is one whatever its copies is <see cref="NotificationShared"/>'s.
 /// </summary>
 internal sealed class NotificationCopy<TRequest, TResponse, TNotification>(
     NotificationShared shared,
@@ -158,24 +165,21 @@ internal sealed class NotificationCopy<TRequest, TResponse, TNotification>(
 
     public NotificationShared Shared { get; } = shared;
 
-    public NotificationPayloads Payloads { get; } = NotificationPayloads.Of(serializer);
+    /// <summary>
+    /// Whether <paramref name="asked"/> is this copy's serializer: the same codecs where a service client
+    /// asks, and the same object where an application wrote it.
+    /// </summary>
+    public bool IsOf(INotificationSerializerClient<TRequest, TResponse, TNotification> asked)
+    {
+        return ReferenceEquals(serializer, asked)
+            || (serializer is NotificationCodecs<TRequest, TResponse, TNotification> known
+                && asked is NotificationCodecs<TRequest, TResponse, TNotification> codecs
+                && known.IsOf(codecs));
+    }
 
     public INotificationReading Read(ReadOnlyMemory<byte> payload)
     {
         return new Reading(serializer.DecodeNotification(payload));
-    }
-
-    /// <summary>What writes a handle's request and reads its answer: this copy's serializer, judged by <paramref name="judge"/>.</summary>
-    // ! one serializer for a request, its answer and the notifications: a server writes them in the form it
-    // was asked in
-    public INotificationSerializerClient<TRequest, TResponse, TNotification> JudgedBy(RequestJudge<TRequest>? judge)
-    {
-        return serializer switch
-        {
-            NotificationCodecs<TRequest, TResponse, TNotification> codecs => codecs with { Judge = judge },
-            _ when judge is null => serializer,
-            _ => new Judging(serializer, judge),
-        };
     }
 
     /// <summary>What <paramref name="callback"/> listens by, registered on <paramref name="handle"/>: this copy, which reads for it.</summary>
@@ -212,28 +216,6 @@ internal sealed class NotificationCopy<TRequest, TResponse, TNotification>(
         return known;
     }
 
-    // a serializer written by hand, its request judged by the rules of a side that has some
-    private sealed class Judging(INotificationSerializerClient<TRequest, TResponse, TNotification> serializer, RequestJudge<TRequest> judge)
-        : INotificationSerializerClient<TRequest, TResponse, TNotification>
-    {
-        public ReadOnlyMemory<byte> Encode(TRequest request)
-        {
-            judge.Judge(request);
-
-            return serializer.Encode(request);
-        }
-
-        public TResponse Decode(ReadOnlyMemory<byte> response)
-        {
-            return serializer.Decode(response);
-        }
-
-        public TNotification DecodeNotification(ReadOnlyMemory<byte> notification)
-        {
-            return serializer.DecodeNotification(notification);
-        }
-    }
-
     private sealed class Reading(TNotification notification) : INotificationReading
     {
         public TNotification Value { get; } = notification;
@@ -263,9 +245,8 @@ internal sealed class NotificationCopy<TRequest, TResponse, TNotification>(
 }
 
 /// <summary>
-/// The handle of one ask for a notification: its subscribing request, judged by the rules of that ask,
-/// and what leaves the subscription it asked for. Its copy writes the request, and reads its answer and
-/// the notifications.
+/// The handle of one ask for a notification: its subscribing request, written and judged as that ask
+/// has it, and what leaves the subscription it asked for. Its copy reads the notifications.
 /// </summary>
 internal sealed class Notification<TRequest, TResponse, TNotification>(
     NotificationCopy<TRequest, TResponse, TNotification> copy,
@@ -297,6 +278,14 @@ internal sealed class Notification<TRequest, TResponse, TNotification>(
         get
         {
             return _shared.Held;
+        }
+    }
+
+    public INotificationCopy Copy
+    {
+        get
+        {
+            return copy;
         }
     }
 
