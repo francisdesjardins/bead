@@ -883,6 +883,7 @@ export const OFF_THE_PAGE = Object.freeze([
   'A client certificate and the authorities trusted over HTTP (`tls`)',
   "A server's tell of each refusal it judges of its own, and a client naming the one it reads",
   "An access a server refuses, told: its stage, its code, its reason, the name of the hook that refused it, what was called, the connection and the request's address and port, never the credential",
+  "The client's address an admission, a relay's `beforeRoute` and a resolver read: an IP address behind the proxies trusted, or a broker's participant and its adapter's type; none where the transport knows none",
   "A request's fields: no control character but HTAB in any, visible ASCII alone in one a side reads, none padded, 400 unmarked or a stream reset otherwise",
   "A request's target in visible ASCII, its path's percent-decoding holding no NUL, 400 unmarked or a stream reset otherwise",
   'CORS over HTTP, to the origins a server names: its preflight, and every answer once the origin is judged naming it and exposing every field',

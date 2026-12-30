@@ -51,8 +51,8 @@ a cleaner split than a Worker's port made to carry what it does not; the Web Wor
 its messages, an envelope alone across a thread.
 
 - **A connect draws a connection** on the server's side, its handle
-  `type=MEMORY;ip=<address>;ordinal=n`, drawn as 0025 has every handle drawn, the address the
-  client gave as it connected, or `local`: visible ASCII but `;`, which ends a handle's part, as
+  `type=MEMORY;ip=<address>;ordinal=n`, drawn as 0025 has every handle drawn, the client's
+  address given as it connected, in one text, or `local`: visible ASCII but `;`, which ends a handle's part, as
   each side refuses any other before anything moves.
 - **Each envelope is copied as it is sent**, and handed on whole, once, in the order sent, **in a
   later turn than its send, never within it**, so no router is entered again from its own call, as a
@@ -61,8 +61,10 @@ its messages, an envelope alone across a thread.
   and handed to the router with the envelope it came with, so a request presenting `ELSEWHERE`
   stands for it; **none toward a client**, as no server's transport carries one: a server's command
   presenting `ELSEWHERE` over it fails before it goes, `DESTINATION_UNREACHABLE` (13.4).
-- **The address and the port its client gave as it connected** are handed with each envelope
-  (15.1), so a refusal told names them (13.12): a gateway gives its HTTP caller's.
+- **The client's address and the port its client gave as it connected** are handed with each envelope
+  (15.1), so an admission and a resolver read the address and a refusal told names both (13.12): a
+  gateway gives its HTTP client's. Given none, it hands none, and its handle alone says `local`
+  ([0034](0034-a-server-tells-each-access-it-refuses-never-the-credential.md)).
 - **Secure at both ends**: it never leaves the process (13.4, 14.3's step 5), so a bearer credential
   crosses it.
 - **Transfers taken**, under its routers' limits, and no bound, heartbeat or timeout of its own, as

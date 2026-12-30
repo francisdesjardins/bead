@@ -514,8 +514,9 @@ first that applies:
    `SERVICE_UNKNOWN`; for its procedure in a service known there: `PROCEDURE_UNKNOWN`. Its
    detail MUST be `no service <service id>`, or `no procedure <procedure id> in service
    <service id>`, each id in decimal: `no service 9`, `no procedure 99 in service 1`.
-6. Its credential, then its admission, in this order, which read its header, never its payload,
-   each refusal told as section 13.12 says:
+6. Its credential, then its admission, in this order, which read its header, and its admission its
+   client's address (section 15.1) and its call's session, never its payload, each refusal told as
+   section 13.12 says:
    1. a credential scheme the receiver takes none of — one to come, or one it has no verifier for:
       answered with `CREDENTIAL_UNSUPPORTED`, whose detail MUST name the schemes it takes, as a
       401 names its own in `WWW-Authenticate`
@@ -1351,9 +1352,10 @@ _Vectors: `accessTokenClaims`._
 13.12. A server tells its application each call it refuses as its credential resolves or as it is
 admitted (section 9.2, step 6; section 14.3, step 1) — a scheme it takes none of, a credential that
 does not resolve, and an admission's refusal — as it answers the refusal: its stage, the code
-answered, why, the credential's scheme, what was called, the connection, and the address and port of
-the request as its transport handed them (section 15.1), none where it names none. Why is one word:
-for a `JWT`, the step of section 13.8 that refused it; for an `OPAQUE`, `session`; for an
+answered, why, the credential's scheme, what was called, the connection, and the client's address
+and port of the request as its transport handed them (section 15.1), none where it hands none: the
+address in one text, an IP address or a participant's id. Why is one word: for a `JWT`, the step of
+section 13.8 that refused it; for an `OPAQUE`, `session`; for an
 `ELSEWHERE`, `nothing-carried`, `verifier`, `audience` or `end`; for a request that authenticates,
 `verifier`, `audience`, `end`, `identifier` or `session` (section 13.13), its credential scheme
 none; for a scheme it takes none of, `scheme`; for an admission, the name of the admission this
@@ -1517,8 +1519,8 @@ it names: it is answered with `SERVICE_UNKNOWN`, its detail `no service 0`, sinc
 would authenticate leg B for every requester. Any other:
 
 1. its credential, then its admission, `beforeRoute`, asked on its header, its destination
-   included, before the destination is looked up, in this order, each refusal told as section
-   13.12 says:
+   included, and on the address of leg A's client (section 15.1), before the destination is looked
+   up, in this order, each refusal told as section 13.12 says:
    1. a credential scheme the relay neither resolves nor forwards — one to come, or, when it
       verifies, one its side has no verifier for: `CREDENTIAL_UNSUPPORTED`, whose detail names the
       schemes it takes as section 9.2's does — `OPAQUE, JWT, ELSEWHERE` from a relay that takes
@@ -1697,14 +1699,17 @@ the client's address and port (section 15.12); nothing else of the request, so n
 nor its connection's token, nor a credential. It names no connection: a refusal is a request's, and
 a listener's throw is reported with none. A connection that closes ends what was under way on it
 (sections 9.4, 9.10, 12.10, 13.7). A server's transport hands the router each envelope it took with
-the address and port of what brought it — over HTTP its exchange's, read as section 15.12 reads it,
-whichever socket or proxy brought its connect; over a WebSocket its connection's; over an in-memory
-transport those its client gave as it connected (section 15.13); over a broker its peer
-participant's id, proven as it opened, and no port (section 15.18); none over a Web Worker — which
-an access refused names (section 13.12). A transport may carry a credential beside an envelope, both
-ways: it hands the router what it carried with an envelope it took, and carries what the router
-gives it with one it sends. An empty credential is none, and no field is written for it. That
-credential is what a request presenting `ELSEWHERE` stands for
+the client's address and port of what brought it. An address is one of two: an IP address, or a
+broker's participant, its id and its adapter's type. Over HTTP it is its exchange's, read as section
+15.12 reads it, whichever socket or proxy brought its connect; over a WebSocket its connection's;
+over an in-memory transport the one its client gave as it connected, if any (section 15.13); over a
+broker its peer participant, its id proven as it opened, with no port (section 15.18). Over a Web
+Worker there is none. A transport that does not know its client's address MUST hand none, never a
+name in its place. The router gives the address as it came to the request's admission and to its
+resolver, and an access refused names it (section 13.12). A transport may carry a credential beside
+an envelope, both ways: it hands the router what it carried with an envelope it took, and carries
+what the router gives it with one it sends. An empty credential is none, and no field is written for
+it. That credential is what a request presenting `ELSEWHERE` stands for
 (section 9.2, step 6), and nothing else: a request that presents none, `OPAQUE` or a `JWT` resolves
 as its header says, whatever its transport carried. Over HTTP, it is the `Authorization` field of a
 request's `POST` (section 15.5), each request's own; over a WebSocket, the `Authorization` field of
@@ -2684,7 +2689,8 @@ browser, a client of another library, or one over a dialer it does not own.
 
 15.13. An in-memory transport connects a client's router and a server's router of one process. A
 connect draws a connection on its server's side, its handle's type `MEMORY` (section 15.1), handed
-with the address and the port its client gave as it connected, or `local` and none. Each envelope
+with the client's address and the port its client gave as it connected, or none of either, the
+handle then saying `local`. Each envelope
 is copied as it is sent, and handed on whole, once, in the order it was sent, in a later turn than
 its send, never within it. What its server sends as it draws a connection is handed on once that
 connection opens, before its connect settles, unless its router paused the connection, which holds
@@ -2752,9 +2758,9 @@ not offer (section 15.2), then a credential that is no field value
 (section 15.5), then one, given or still to be asked of its provider, that it would carry off the
 machine in the clear, judged on the host it read; then a credential its platform's WebSocket cannot
 write ([`docs/support.md`](../docs/support.md), "Differences"). In memory it is its server, its
-address, then its port where it gives one, a whole number from 0 to 65,535; over a broker, its
-server's name, then its participant's dispose (section
-15.21); over a Web Worker, nothing. A connect so refused moves nothing of its client: its state, its
+client's address where it gives one, then its port where it gives one, a whole number from 0 to
+65,535; over a broker, its server's name, then its participant's dispose (section 15.21); over a Web
+Worker, nothing. A connect so refused moves nothing of its client: its state, its
 security and the target a reconnection connects to stay as they were. A refusal of its host names
 nothing of it, nor carries a reading of it as its cause, as no refusal of a broker's URL does
 (section 15.26).

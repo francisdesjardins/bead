@@ -9,7 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Server admissions and resolvers can read the caller address observed by their listener.
+- A server's admissions, a relay's `beforeRoute` and a server's resolvers read the client's address in
+  `clientAddress` (`ClientAddress` on the C# side, `client_address` on the Rust side): the IP address its server
+  observed behind the proxies it trusts, or a broker participant's id with its transport's type. It is absent where
+  the transport knows none, over a Web Worker and in memory with none given: have an admission by address refuse it.
+  An admission is asked once the call's credential resolved, so a flood of credentials that do not hold never
+  reaches it.
 
 ### Changed
 
@@ -57,6 +62,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
   for its `.csproj`.
 - The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
+- **Breaking:** a transport's message, `ITransportMessage` or `TransportMessage`, and an in-memory client's connect give
+  the client's address in `clientAddress`, `ClientAddress` or `client_address`, where they gave a string in `address`,
+  `Address` or `address`. If you write a server transport, give `{ kind: 'ip', address }` or
+  `{ kind: 'broker', participantId, transportType }`, and leave it out for a client that is neither: an admission by
+  address then refuses it. An access refused still tells its `address` in a string. In memory with no address given it
+  now tells none, where it told `local`; the connection's handle still says `local`.
 
 ### Fixed
 
