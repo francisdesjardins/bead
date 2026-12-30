@@ -1,1 +1,3 @@
 #nullable enable
+Bead.Transport.Http.BeadHttpClientOptions.AccessToken.get -> System.Func<Bead.AccessTokenAsk!, System.Threading.Tasks.ValueTask<string?>>?
+Bead.Transport.Http.BeadHttpClientOptions.AccessToken.init -> void

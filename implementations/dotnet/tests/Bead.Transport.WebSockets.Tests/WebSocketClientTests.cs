@@ -31,6 +31,54 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         InteropHandlers.Offer(_server);
     }
 
+    [Fact]
+    public async Task Authenticates_the_first_call_with_the_facades_access_token()
+    {
+        await using var server = new WebSocketServer<string>(new WebSocketServerOptions
+        {
+            Server = new ServerOptions
+            {
+                Credentials = new Credentials
+                {
+                    Audiences = ["api"],
+                    VerifyAccessToken = (token, _) =>
+                    {
+                        return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                        {
+                            aud = "api",
+                            exp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600,
+                            iss = "https://issuer.example",
+                            sub = token,
+                        }));
+                    },
+                },
+            },
+        });
+        var serializer = new JsonPayloads();
+        server.Services.GetRequestResolver(Held, new RequestResolverDependencies<JsonElement, JsonElement> { Serializer = serializer })((request, response) =>
+        {
+            var subject = request.Session?.Data is JsonElement claims ? claims.GetProperty("sub").GetString() : null;
+
+            return response.Answer(JsonSerializer.SerializeToElement(subject ?? "anonymous"));
+        });
+        var bound = await server.Transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled });
+        await using var client = new WebSocketClient(new WebSocketClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                return ValueTask.FromResult<string?>("ada");
+            },
+        });
+
+        await client.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = bound.Port, CancellationToken = Cancelled });
+
+        var ask = client.Services.GetRequest(Held, new RequestDependencies<JsonElement, JsonElement> { Serializer = serializer });
+
+        var answer = await ask(JsonSerializer.SerializeToElement("")).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("ada", answer.GetString());
+    }
+
     // helpers
 
     private static CancellationToken Cancelled

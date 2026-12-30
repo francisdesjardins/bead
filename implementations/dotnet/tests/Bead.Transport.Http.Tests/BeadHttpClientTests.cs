@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 using Bead.Tests;
 using Microsoft.Extensions.Time.Testing;
@@ -20,6 +21,52 @@ public sealed class BeadHttpClientTests
     private static readonly Procedure Echo = new() { ServiceId = 2, ProcedureId = 1, ProcedureName = "echo", ServiceRevision = 3 };
 
     private static readonly RequestDependencies<string, string> Text = new() { Serializer = new TextPayloads() };
+
+    [Fact]
+    public async Task Authenticates_the_first_call_with_the_facades_access_token()
+    {
+        await using var server = new HttpServer<string>(new HttpServerOptions
+        {
+            Server = new ServerOptions
+            {
+                Credentials = new Credentials
+                {
+                    Audiences = ["api"],
+                    VerifyAccessToken = (token, _) =>
+                    {
+                        return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                        {
+                            aud = "api",
+                            exp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600,
+                            iss = "https://issuer.example",
+                            sub = token,
+                        }));
+                    },
+                },
+            },
+        });
+        var serializer = new TextPayloads();
+        server.Services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = serializer })((request, response) =>
+        {
+            var subject = request.Session?.Data is JsonElement claims ? claims.GetProperty("sub").GetString() : null;
+
+            return response.Answer(subject ?? "anonymous");
+        });
+        var bound = await server.Transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled });
+        await using var client = new BeadHttpClient(new BeadHttpClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                return ValueTask.FromResult<string?>("ada");
+            },
+        });
+
+        await client.Connect(new HttpTransportClientConnectOptions { Host = "127.0.0.1", Port = bound.Port, CancellationToken = Cancelled });
+
+        var ask = client.Services.GetRequest(Echo, new RequestDependencies<string, string> { Serializer = serializer });
+
+        Assert.Equal("ada", await ask("").WaitAsync(Patience, Cancelled));
+    }
 
     // helpers
 
@@ -96,7 +143,7 @@ public sealed class BeadHttpClientTests
     }
 
     /// <summary>UTF-8 text both ways.</summary>
-    private sealed class TextPayloads : IRequestSerializerClient<string, string>
+    private sealed class TextPayloads : IRequestSerializerClient<string, string>, IRequestSerializerServer<string, string>
     {
         public ReadOnlyMemory<byte> Encode(string request)
         {

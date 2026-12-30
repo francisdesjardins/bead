@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- C# WebSocket and HTTP clients take an `AccessToken` provider to authenticate each Bead connection.
+
 ### Changed
 
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build

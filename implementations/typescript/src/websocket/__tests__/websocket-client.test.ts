@@ -667,3 +667,37 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
     });
   });
 }
+
+test("authenticates the first call with the facade's access token", async () => {
+  await using server = createWebSocketServer({
+    transport: { WebSocketServer: WsServer },
+    credentials: {
+      audiences: ['api'],
+      verifyAccessToken: (token) => {
+        return {
+          aud: 'api',
+          exp: Math.floor(Date.now() / 1000) + 600,
+          iss: 'https://issuer.example',
+          sub: token,
+        };
+      },
+    },
+  });
+  server.services.getRequestResolver(echo, { serializer: serializer })((request, response) => {
+    const claims = request.session?.data as { sub?: string } | undefined;
+
+    return response(claims?.sub ?? 'anonymous');
+  });
+  const { port } = await server.transport.start({ address: '127.0.0.1', findOpenPort: true });
+  await using client = createWebSocketClient({
+    accessToken: () => {
+      return 'ada';
+    },
+  });
+
+  await client.connect({ host: '127.0.0.1', port });
+
+  await expect(client.services.getRequest(echo, { serializer: serializer })('')).resolves.toBe(
+    'ada'
+  );
+});

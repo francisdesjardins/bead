@@ -1,1 +1,3 @@
 #nullable enable
+Bead.Transport.WebSockets.WebSocketClientOptions.AccessToken.get -> System.Func<Bead.AccessTokenAsk!, System.Threading.Tasks.ValueTask<string?>>?
+Bead.Transport.WebSockets.WebSocketClientOptions.AccessToken.init -> void

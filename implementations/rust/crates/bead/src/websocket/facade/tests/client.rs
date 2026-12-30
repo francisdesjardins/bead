@@ -1282,3 +1282,73 @@ async fn answers_the_server_s_command_over_the_socket() {
     client.dispose().await.expect("disposed");
     server.dispose().await.unwrap();
 }
+
+#[tokio::test]
+async fn authenticates_the_first_call_with_the_facades_access_token() {
+    use crate::client::ClientOptions;
+    use crate::credentials::authenticating::AccessTokenProvider;
+    use crate::credentials::{AccessTokenVerifier, Credentials};
+    use crate::testing::wall_now;
+
+    let expires = wall_now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a wall time")
+        .as_secs()
+        .saturating_add(600);
+    let server = WebSocketServer::new(&WebSocketServerOptions {
+        server: Some(ServerOptions {
+            credentials: Some(Credentials {
+                audiences: vec!["api".to_owned()],
+                verify_access_token: Some(AccessTokenVerifier::new(move |token, _| async move {
+                    Ok(Some(serde_json::json!({
+                        "aud": "api",
+                        "exp": expires,
+                        "iss": "https://issuer.example",
+                        "sub": token,
+                    })))
+                })),
+                ..Credentials::default()
+            }),
+            ..ServerOptions::default()
+        }),
+        ..WebSocketServerOptions::default()
+    })
+    .expect("a server");
+    server
+        .services()
+        .get_request_resolver(&echo(), text())
+        .expect("a resolver")
+        .on(Arc::new(|request, response| {
+            let subject = request
+                .session
+                .as_ref()
+                .and_then(|session| session.data.as_ref())
+                .and_then(|claims| claims["sub"].as_str())
+                .unwrap_or("anonymous");
+            response.answer(subject.to_owned())
+        }))
+        .expect("registered");
+    let port = port_of(&server).await;
+    let client = WebSocketClient::new(&WebSocketClientOptions {
+        client: Some(ClientOptions {
+            access_token: Some(AccessTokenProvider::new(|_| async {
+                Ok(Some("ada".to_owned()))
+            })),
+            ..ClientOptions::default()
+        }),
+        ..WebSocketClientOptions::default()
+    })
+    .expect("a client");
+
+    connect(&client, port).await;
+
+    let answer = patience(
+        PATIENCE,
+        call_of(&client, (&echo(), ""), &RequestOptions::default()),
+    )
+    .await;
+    assert_eq!(answer.expect("an answer in time").expect("a result"), "ada");
+
+    client.dispose().await.expect("client disposed");
+    server.dispose().await.expect("server disposed");
+}
