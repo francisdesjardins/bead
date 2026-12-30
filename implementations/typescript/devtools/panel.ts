@@ -10,7 +10,7 @@
 
 import type { IParticipantInspection } from '../src/debug/participant';
 import { brokerViewOf } from './views/broker';
-import type { IHarEntry, IHostPort, IPanelHost } from './host';
+import type { IHarEntry, IHostPort, IPanelHost, IServerTarget } from './host';
 import type {
   ActivityRecord,
   BackgroundMessage,
@@ -184,6 +184,11 @@ export const startPanel = (host: IPanelHost): void => {
     preserve: elementOf('preserve') as HTMLInputElement,
     range: elementOf('range'),
     record: elementOf('record') as HTMLButtonElement,
+    server: elementOf('server') as HTMLDetailsElement,
+    serverForm: elementOf('server-form') as HTMLFormElement,
+    serverLeave: elementOf('server-leave') as HTMLButtonElement,
+    serverPort: elementOf('server-port') as HTMLInputElement,
+    serverToken: elementOf('server-token') as HTMLInputElement,
     source: elementOf('source') as HTMLSelectElement,
     splitter: elementOf('splitter'),
     state: elementOf('state'),
@@ -227,6 +232,10 @@ export const startPanel = (host: IPanelHost): void => {
     participantAnswered: false,
   };
   let port: IHostPort | undefined;
+  // the server the panel is turned to, its token held here alone; none for the inspected page
+  let server: IServerTarget | undefined;
+  let failure = '';
+  let reconnection: ReturnType<typeof setTimeout> | undefined;
   let isDrawing = false;
   let envelopeAt: number | undefined;
 
@@ -469,7 +478,13 @@ export const startPanel = (host: IPanelHost): void => {
   };
 
   const clientOf = (source: number): string => {
-    return `Client ${String(source)}`;
+    const found = state.sources.find(({ id }) => {
+      return id === source;
+    });
+
+    return (
+      (found?.name === undefined ? undefined : shownOf(found.name)) ?? `Client ${String(source)}`
+    );
   };
 
   const drawEmpty = (visible: readonly ICall[]): void => {
@@ -502,6 +517,14 @@ export const startPanel = (host: IPanelHost): void => {
     if (state.sources.length > 0) {
       shown.empty.replaceChildren(
         noteOf('No call yet: the panel shows the calls made after it opened.')
+      );
+
+      return;
+    }
+
+    if (server !== undefined) {
+      shown.empty.replaceChildren(
+        noteOf('No call yet: the panel shows what the server tells once it is connected.')
       );
 
       return;
@@ -961,6 +984,7 @@ export const startPanel = (host: IPanelHost): void => {
   const metricsOfView = (): Node[] => {
     return metricsViewOf({
       expositions: state.expositions,
+      nameOf: clientOf,
       keeper: state.keeper,
       history: state.history,
       onProcedure: (procedure) => {
@@ -980,11 +1004,11 @@ export const startPanel = (host: IPanelHost): void => {
   const drawSources = (): void => {
     const chosen = shown.source.value;
     const options = [
-      new Option('All clients', 'all'),
-      ...state.sources.map(({ id, protocol, side }) => {
+      new Option(server === undefined ? 'All clients' : 'All sources', 'all'),
+      ...state.sources.map(({ id, name, protocol, side }) => {
         return new Option(
           PROTOCOLS.includes(protocol)
-            ? side === 'participant'
+            ? side === 'participant' && name === undefined
               ? `Participant ${String(id)}`
               : clientOf(id)
             : `${clientOf(id)}, protocol ${String(protocol)}, unknown`,
@@ -1087,7 +1111,7 @@ export const startPanel = (host: IPanelHost): void => {
         state.participantAnswered = false;
         state.wasGone = false;
         state.isGone = false;
-        setStatus('connected to the page', true);
+        setStatus(server === undefined ? 'connected to the page' : 'connected to the server', true);
         tell({ type: 'read-expositions' });
         requestParticipants();
         break;
@@ -1139,7 +1163,14 @@ export const startPanel = (host: IPanelHost): void => {
   };
 
   const connect = (): void => {
-    const opened = host.connect();
+    const opened =
+      server === undefined || host.connectServer === undefined
+        ? host.connect()
+        : host.connectServer(server, {
+            onFailure: (reason) => {
+              failure = reason;
+            },
+          });
     const greeting: IPanelGreeting = { tabId: host.tabId, type: 'panel' };
 
     opened.onMessage((message) => {
@@ -1148,11 +1179,31 @@ export const startPanel = (host: IPanelHost): void => {
     // the background, a service worker, may stop: the panel reaches it again
     opened.onDisconnect(() => {
       port = undefined;
-      setStatus('reconnecting…', false);
-      setTimeout(connect, RECONNECT_MILLISECONDS);
+      state.wasGone ||= server !== undefined;
+      setStatus(server === undefined ? 'reconnecting…' : `${failure}: trying again…`, false);
+      reconnection = setTimeout(connect, RECONNECT_MILLISECONDS);
     });
     opened.postMessage(greeting);
     port = opened;
+  };
+
+  /** Turns the panel to a server's debugging point, or back to its page: what it showed goes. */
+  const turnTo = (target: IServerTarget | undefined): void => {
+    clearTimeout(reconnection);
+    port?.disconnect();
+    port = undefined;
+    server = target;
+    state.wasGone = false;
+    state.isGone = false;
+    state.sources = [];
+    state.sourceArchive.clear();
+    state.inspections.clear();
+    state.expositions.clear();
+    state.history.clear();
+    clear();
+    drawSources();
+    setStatus(target === undefined ? 'waiting for the page…' : 'waiting for the server…', false);
+    connect();
   };
 
   const takeExchange = (entry: IHarEntry): void => {
@@ -1837,6 +1888,19 @@ export const startPanel = (host: IPanelHost): void => {
     }
   }, TICK_MILLISECONDS);
 
+  shown.server.hidden = host.connectServer === undefined;
+  shown.serverForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    turnTo({ port: shown.serverPort.valueAsNumber, token: shown.serverToken.value });
+    shown.serverToken.value = '';
+    shown.serverLeave.hidden = false;
+    shown.server.open = false;
+  });
+  shown.serverLeave.addEventListener('click', () => {
+    turnTo(undefined);
+    shown.serverLeave.hidden = true;
+    shown.server.open = false;
+  });
   host.onExchange?.(takeExchange);
   connect();
   draw();

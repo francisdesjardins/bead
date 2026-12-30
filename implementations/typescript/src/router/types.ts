@@ -1429,7 +1429,7 @@ export interface IDebugEvent {
   options: IResolvedRequestOptions | undefined;
   procedureId: ProcedureId;
   procedureName: string;
-  /** What came in, decoded; a copy. */
+  /** What came in, decoded: the call's own value, which a listener never changes. */
   rx: unknown;
   serviceId: ServiceId;
   serviceRevision: ServiceRevision;
@@ -1439,7 +1439,7 @@ export interface IDebugEvent {
    * `Activity.StartTimeUtc` and an OpenTelemetry span's start time carry it.
    */
   startedAt: number;
-  /** What went out, decoded; a copy. */
+  /** What went out, decoded: the call's own value, which a listener never changes. */
   tx: unknown;
   type: DebugType;
 }

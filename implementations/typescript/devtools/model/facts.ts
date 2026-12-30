@@ -8,7 +8,7 @@
 // dependencies
 
 import { CredentialScheme, EnvelopeKind } from '../../src/envelope/constants';
-import type { ICallRecord, IEnvelopeRecord } from '../messages';
+import type { ICallRecord, IConnectionRecord, IEnvelopeRecord } from '../messages';
 import type { PreviewNode } from '../preview';
 import type { ICall } from './calls';
 import { failureWordsOf, spanOf } from './words';
@@ -34,8 +34,11 @@ export interface ITransferProgress {
 export interface ISubscription {
   /** The notifications credited so far, for one paced: its request credits the first. */
   credited: number | undefined;
-  /** Who ended it: the page, by a cancel; the server, by a failure; none while it is open. */
-  endedBy?: 'the page' | 'the server' | undefined;
+  /**
+   * What ended it: its caller, by a cancel, the page or a server's client; the server, by a failure;
+   * its connection, closed under it; none while it is open.
+   */
+  endedBy?: "its connection's close" | 'the client' | 'the page' | 'the server' | undefined;
   /** The notifications heard so far, those let go among them. */
   heard: number;
   isAnswered: boolean;
@@ -63,6 +66,10 @@ const LIVE = Number.POSITIVE_INFINITY;
 
 const before = (envelope: IEnvelopeRecord | undefined, at: number): IEnvelopeRecord | undefined => {
   return envelope !== undefined && envelope.at <= at ? envelope : undefined;
+};
+
+const closingOf = (call: ICall, at: number): IConnectionRecord | undefined => {
+  return call.closing !== undefined && call.closing.at <= at ? call.closing : undefined;
 };
 
 const kindOf = (envelope: IEnvelopeRecord): number => {
@@ -185,6 +192,7 @@ export const subscriptionOf = (call: ICall, at = LIVE): ISubscription | undefine
   const failure =
     before(call.endEnvelope, at) ??
     (answered !== undefined && kindOf(answered) === EnvelopeKind.FAILURE ? answered : undefined);
+  const closing = closingOf(call, at);
   const heard = call.notifications.filter((notification) => {
     return notification.at <= at;
   }).length;
@@ -198,10 +206,19 @@ export const subscriptionOf = (call: ICall, at = LIVE): ISubscription | undefine
 
   return {
     credited: isPaced ? Math.max(1, ...credits) : undefined,
-    endedBy: cancel !== undefined ? 'the page' : failure !== undefined ? 'the server' : undefined,
+    endedBy:
+      cancel !== undefined
+        ? call.isIncoming
+          ? 'the client'
+          : 'the page'
+        : failure !== undefined
+          ? 'the server'
+          : closing !== undefined
+            ? "its connection's close"
+            : undefined,
     heard: heard + (heard > 0 ? call.notificationsLetGo : 0),
     isAnswered,
-    isOpen: isAnswered && cancel === undefined && failure === undefined,
+    isOpen: isAnswered && cancel === undefined && failure === undefined && closing === undefined,
     isPaced,
   };
 };
@@ -279,6 +296,16 @@ export const statusOf = (call: ICall, at = LIVE): CallStatus => {
   const isAnswered = answeredAt !== undefined && (at === LIVE || answeredAt <= at);
   const error = errorOf(call);
 
+  // ! a resolver told of a cancel may answer all the same: a cancel with no answer on the wire ended
+  // the call, whatever its step says
+  if (
+    before(call.cancel, at) !== undefined &&
+    call.answerEnvelope === undefined &&
+    error?.code === undefined
+  ) {
+    return 'ended';
+  }
+
   if (isAnswered && error !== undefined) {
     return UNANSWERED.includes(error.name) ? 'ended' : 'failed';
   }
@@ -289,7 +316,9 @@ export const statusOf = (call: ICall, at = LIVE): CallStatus => {
     return answer !== undefined && kindOf(answer) === EnvelopeKind.FAILURE ? 'failed' : 'answered';
   }
 
-  return before(call.cancel, at) === undefined ? 'flight' : 'ended';
+  return before(call.cancel, at) === undefined && closingOf(call, at) === undefined
+    ? 'flight'
+    : 'ended';
 };
 
 /** When a call ended `at` the latest: its answer, a subscription's end, its cancel; none while open. */
@@ -297,10 +326,12 @@ export const endOf = (call: ICall): number | undefined => {
   const subscription = subscriptionOf(call);
 
   if (subscription?.isAnswered === true) {
-    return subscription.isOpen ? undefined : (call.cancel?.at ?? call.endEnvelope?.at);
+    return subscription.isOpen
+      ? undefined
+      : (call.cancel?.at ?? call.endEnvelope?.at ?? call.closing?.at);
   }
 
-  return answeredAtOf(call) ?? call.cancel?.at;
+  return answeredAtOf(call) ?? call.cancel?.at ?? call.closing?.at;
 };
 
 /** What a call came to, in words. */
@@ -328,7 +359,7 @@ export const outcomeOf = (call: ICall): string => {
       return typeof timeout === 'number' ? `timed out after ${spanOf(timeout)}` : 'timed out';
     }
 
-    if (error?.name === 'DisconnectError') {
+    if (error?.name === 'DisconnectError' || (error === undefined && call.cancel === undefined)) {
       return 'its connection closed';
     }
 

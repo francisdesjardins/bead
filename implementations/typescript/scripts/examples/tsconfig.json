@@ -45,6 +45,7 @@
         "../../src/broker/broker-transport-server.ts"
       ],
       "@francisdesjardins/bead/client": ["../../src/client.ts"],
+      "@francisdesjardins/bead/debugging-point": ["../../src/debug/debugging-point.ts"],
       "@francisdesjardins/bead/http-client": ["../../src/http/http-client.ts"],
       "@francisdesjardins/bead/http-gateway": ["../../src/transcoding/http-gateway.ts"],
       "@francisdesjardins/bead/http-server": ["../../src/http/http-server.ts"],

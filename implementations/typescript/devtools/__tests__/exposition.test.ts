@@ -149,6 +149,16 @@ test.describe('metricsOf', () => {
       })
     ).toEqual(['clock made', 'read made', 'read answered']);
   });
+
+  test("reads no row from an application's own families, whatever name one has", () => {
+    const text = ['constructor', 'hasOwnProperty', 'toString', 'valueOf']
+      .map((name) => {
+        return `# HELP ${name} A name every object has.\n# TYPE ${name} gauge\n${name} 1\n`;
+      })
+      .join('');
+
+    expect(metricsOf(text, [])).toEqual([]);
+  });
 });
 
 test.describe('answeredOf', () => {
@@ -184,5 +194,8 @@ test('tells the text of a registry of another release, whose series carry no rpc
     true
   );
   expect(isOfAnotherRelease(answeredExposition())).toBe(false);
+  expect(isOfAnotherRelease('bead_exposition_samples_left_out{family="app_waiting"} 0')).toBe(
+    false
+  );
   expect(isOfAnotherRelease('')).toBe(false);
 });

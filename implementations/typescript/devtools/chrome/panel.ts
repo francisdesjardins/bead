@@ -10,6 +10,7 @@
 import type { IPanelHost } from '../host';
 import { PORTS } from '../messages';
 import { startPanel } from '../panel';
+import { createServerPort } from '../server-port';
 import { chromeOf, lastErrorOf } from './api';
 
 // definition
@@ -22,6 +23,9 @@ const host: IPanelHost = {
     const port = chrome.runtime.connect({ name: PORTS.panel });
 
     return {
+      disconnect: () => {
+        port.disconnect();
+      },
       onDisconnect: (listener) => {
         port.onDisconnect.addListener(() => {
           lastErrorOf();
@@ -36,6 +40,7 @@ const host: IPanelHost = {
       },
     };
   },
+  connectServer: createServerPort,
   onExchange:
     devtools === undefined
       ? undefined

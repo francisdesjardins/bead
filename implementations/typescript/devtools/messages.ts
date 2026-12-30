@@ -20,6 +20,8 @@ export interface ISourceRecord {
   /** The hook's protocol it speaks; the extension watches the ones it knows alone. */
   protocol: number;
   side: string;
+  /** The name a debugging point's application gives it; none for a page's. */
+  name?: string | undefined;
   /** The levels at the start of the watch, recorded independently of its events. */
   inspection?: IParticipantInspection | undefined;
 }
@@ -107,6 +109,15 @@ export interface IEnvelopeRecord {
   source: number;
 }
 
+/** A connection of a source, opened or closed, as a debugging point tells it. */
+export interface IConnectionRecord {
+  at: number;
+  connectionHandle: string;
+  isOpen: boolean;
+  kind: 'connection';
+  source: number;
+}
+
 /** Section 13's fields, mapped by the extension's allowlist. */
 export interface IParticipantRecord extends Omit<IParticipantDebugEvent, 'kind'> {
   at: number;
@@ -115,7 +126,7 @@ export interface IParticipantRecord extends Omit<IParticipantDebugEvent, 'kind'>
   parcelKind?: string | undefined;
 }
 
-export type ActivityRecord = ICallRecord | IEnvelopeRecord | IParticipantRecord;
+export type ActivityRecord = ICallRecord | IConnectionRecord | IEnvelopeRecord | IParticipantRecord;
 
 /** What the hook says, through the bridge and the background, to the panel. */
 export type PageMessage =

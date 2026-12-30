@@ -46,7 +46,8 @@ const isRecord = (value: unknown): value is ActivityRecord => {
   const { kind, source } = value as Partial<ActivityRecord>;
 
   return (
-    (kind === 'call' || kind === 'envelope' || kind === 'participant') && typeof source === 'number'
+    (kind === 'call' || kind === 'connection' || kind === 'envelope' || kind === 'participant') &&
+    typeof source === 'number'
   );
 };
 
@@ -79,7 +80,7 @@ export const logOf = (
     savedAt: savedAt.toISOString(),
     sources,
     version: records.some((record) => {
-      return record.kind === 'participant';
+      return record.kind === 'participant' || record.kind === 'connection';
     })
       ? 2
       : 1,
@@ -124,7 +125,7 @@ export const readLog = (text: string): ILog => {
   const rawRecords: unknown[] = log.records;
   for (const record of rawRecords) {
     if (isRecord(record)) {
-      if (log.version === 1 && record.kind === 'participant') {
+      if (log.version === 1 && (record.kind === 'participant' || record.kind === 'connection')) {
         throw new Error('its records do not read');
       }
       if (record.kind === 'participant') {
@@ -139,7 +140,7 @@ export const readLog = (text: string): ILog => {
       typeof record === 'object' &&
       record !== null &&
       typeof (record as { kind?: unknown }).kind === 'string' &&
-      !['call', 'envelope', 'participant'].includes((record as { kind: string }).kind)
+      !['call', 'connection', 'envelope', 'participant'].includes((record as { kind: string }).kind)
     ) {
       skipped += 1;
     } else {

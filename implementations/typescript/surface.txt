@@ -112,6 +112,17 @@
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
   reporterOf	src/failures/reports.ts
+./debugging-point
+  DEVTOOLS_EXTENSION_ORIGIN	src/debug/debugging-point.ts
+  IDebugSource	src/debug/debug-sources.ts
+  IDebugSourceOptions	src/debug/debug-sources.ts
+  IDebugSources	src/debug/debug-sources.ts
+  IDebuggingPointOptions	src/debug/debugging-point.ts
+  clientDebugSourceOf	src/debug/debug-sources.ts
+  createDebugSources	src/debug/debug-sources.ts
+  createDebuggingPoint	src/debug/debugging-point.ts
+  participantDebugSourceOf	src/debug/debug-sources.ts
+  serverDebugSourceOf	src/debug/debug-sources.ts
 ./http-client
   AccessTokenProvider	src/credentials/authenticating.ts
   CLIENT_FAILURES	src/envelope/constants.ts
@@ -1591,6 +1602,33 @@ src/credentials/session-manager.ts DEFAULTS
   type DEFAULTS = typeof DEFAULTS
 src/credentials/session-manager.ts createSessionManager
   const createSessionManager<Data>(options?: ISessionManagerOptions): ISessionManager<Data>
+src/debug/debug-sources.ts IDebugSource
+  interface IDebugSource
+    readonly [debugSourceBrand]: 'DebugSource'
+src/debug/debug-sources.ts IDebugSourceOptions
+  interface IDebugSourceOptions
+    exposition?: (() => string | undefined) | undefined
+    name: string
+src/debug/debug-sources.ts IDebugSources
+  interface IDebugSources
+    register(source: IDebugSource): () => void
+    readonly [debugSourcesBrand]: 'DebugSources'
+src/debug/debug-sources.ts clientDebugSourceOf
+  const clientDebugSourceOf(client: Pick<IClient, 'router' | 'services' | 'transport'>, options: IDebugSourceOptions): IDebugSource
+src/debug/debug-sources.ts createDebugSources
+  const createDebugSources(): IDebugSources
+src/debug/debug-sources.ts participantDebugSourceOf
+  const participantDebugSourceOf(participant: Pick<IBrokerParticipant, 'clock' | 'off' | 'on'>, {name}: Pick<IDebugSourceOptions, 'name'>): IDebugSource
+src/debug/debug-sources.ts serverDebugSourceOf
+  const serverDebugSourceOf(server: Pick<IServer, 'router' | 'services' | 'transport'>, options: IDebugSourceOptions): IDebugSource
+src/debug/debugging-point.ts DEVTOOLS_EXTENSION_ORIGIN
+  const DEVTOOLS_EXTENSION_ORIGIN: "chrome-extension://pdlhlgpjgmcckfahnhmankffnpjkgplc"
+src/debug/debugging-point.ts IDebuggingPointOptions
+  interface IDebuggingPointOptions
+    origins?: readonly string[] | undefined
+    token: string
+src/debug/debugging-point.ts createDebuggingPoint
+  const createDebuggingPoint(sources: IDebugSources, {origins = [], token}: IDebuggingPointOptions): WebSocketServer
 src/debug/devtools-hook.ts DEVTOOLS_HOOK_KEY
   const DEVTOOLS_HOOK_KEY: typeof DEVTOOLS_HOOK_KEY
 src/debug/devtools-hook.ts IDevtoolsHook
@@ -1600,6 +1638,7 @@ src/debug/devtools-hook.ts IDevtoolsListeners
   interface IDevtoolsListeners
     call: (error: unknown, event: IDebugEvent) => void
     envelope: (info: IRouterDebugInfo) => void
+    disconnected?: (() => void) | undefined
     participant?: ((event: IParticipantDebugEvent) => void) | undefined
 src/debug/devtools-hook.ts IDevtoolsSource
   interface IDevtoolsSource

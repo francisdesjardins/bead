@@ -12,6 +12,7 @@ import {
   type IDevtoolsHook,
   type IDevtoolsSource,
 } from '../src/debug/devtools-hook';
+import { SERVER_CONNECTION_HANDLE } from '../src/envelope/constants';
 import {
   type ActivityRecord,
   CHANNEL,
@@ -170,6 +171,17 @@ const watch = (id: number, entry: IHeld): void => {
           }
 
           return record;
+        });
+      },
+      disconnected: () => {
+        hold(() => {
+          return {
+            at: nowOf(),
+            connectionHandle: SERVER_CONNECTION_HANDLE,
+            isOpen: false,
+            kind: 'connection',
+            source: id,
+          };
         });
       },
       envelope: (info) => {

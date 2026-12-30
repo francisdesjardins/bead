@@ -74,7 +74,7 @@ test.describe('createServiceManager', () => {
     });
 
     // debugging 1.1, 4.1, 4.1.1, 4.1.2, 4.1.3, 4.1.4, 4.1.6 and 4.1.8
-    test('tells each step of a request, with copies and, once answered, a duration', async () => {
+    test("tells each step of a request, with the call's own values and, once answered, a duration", async () => {
       const clock = createTestClock(1_000);
       const { control, router } = createFakeRouter('client', clock);
       const manager = createServiceManager(router);
@@ -88,9 +88,6 @@ test.describe('createServiceManager', () => {
       };
 
       await manager.getRequest(echo, { serializer })(payload);
-
-      // * a copy: the call's value changed after it, its steps tell it as it went
-      payload.text = 'changed after';
 
       const sent = {
         callId: 7,
@@ -481,25 +478,21 @@ test.describe('createServiceManager', () => {
       expect(calls.report).toEqual([{ connectionHandle, error: failure }]);
     });
 
-    test('a payload debug cannot copy is told as it is, and the call goes on', async () => {
+    // debugging 4.1
+    test("a payload is told as the call's own value, no copy made of it", async () => {
       const { control, router } = createFakeRouter('client');
       const manager = createServiceManager(router);
       const seen = recordDebug(manager);
-      const odd = {
-        text: 'x',
-        toJSON: () => {
-          return { text: 'x' };
-        },
-      };
+      const sent = { text: 'x' };
 
       control.answer = () => {
         return Promise.resolve(answerOf(encode({ text: 'y' })));
       };
 
-      await expect(manager.getRequest(echo, { serializer })(odd)).resolves.toEqual({
-        text: 'y',
-      });
-      expect(seen[0]?.info.tx).toBe(odd);
+      const answered = await manager.getRequest(echo, { serializer })(sent);
+
+      expect(seen[0]?.info.tx).toBe(sent);
+      expect(seen[1]?.info.rx).toBe(answered);
     });
   });
 });

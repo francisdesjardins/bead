@@ -128,15 +128,6 @@ export const tracedCallOf = <Handle extends string>(
   return traced;
 };
 
-/** A copy for `debug`, or the value itself when it cannot be cloned: a trace never fails a call. */
-const snapshot = (value: unknown): unknown => {
-  try {
-    return structuredClone(value);
-  } catch {
-    return value;
-  }
-};
-
 // definition
 
 /**
@@ -190,11 +181,11 @@ export const createServiceTrace = <Handle extends string>(
         options: options === undefined ? undefined : (told as IResolvedRequestOptions),
         procedureId: procedure.procedureId,
         procedureName: procedure.procedureName,
-        rx: snapshot(rx),
+        rx,
         serviceId: procedure.serviceId,
         serviceRevision: procedure.serviceRevision,
         startedAt: started.instant,
-        tx: snapshot(tx),
+        tx,
         type,
       },
     });

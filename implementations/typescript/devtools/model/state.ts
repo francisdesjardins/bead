@@ -91,7 +91,9 @@ export const stateAt = (calls: readonly ICall[], at: number): IStateAt => {
   const made = started.filter((call) => {
     return !call.isIncoming;
   });
-  const announcing = started.filter((call) => {
+  // * a client holds one session; a server holds one for each connection, which its calls answered
+  // announce, and none of its own
+  const announcing = made.filter((call) => {
     const answeredAt = answeredAtOf(call);
 
     return announcedOf(call) !== undefined && answeredAt !== undefined && answeredAt <= at;

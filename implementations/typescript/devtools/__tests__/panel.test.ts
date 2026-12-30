@@ -1160,7 +1160,7 @@ test.describe('the panel', () => {
 
     const bar = await page.locator('.statusbar').evaluate((statusbar) => {
       const counts = statusbar.querySelector('#footer') as HTMLElement;
-      const choice = statusbar.querySelector('label') as HTMLElement;
+      const choice = statusbar.querySelector(':scope > label') as HTMLElement;
 
       return {
         isCut: counts.scrollWidth > counts.clientWidth,
@@ -1926,9 +1926,7 @@ test.describe('the panel', () => {
     await expect(page.locator('#metrics tr[data-procedure="read"]')).toContainText('made');
     await expect(page.locator('#metrics tr[data-procedure="read"] .spark')).toBeVisible();
     await expect(page.locator('#metrics .chip.failure')).toHaveText('1 SESSION_REQUIRED');
-    await expect(page.locator('#metrics')).toContainText(
-      'This client was given no metrics registry'
-    );
+    await expect(page.locator('#metrics')).toContainText('No metrics to read here');
 
     await page.locator('#metrics tr[data-procedure="read"] button').click();
     await expect(page.locator('[data-tab="calls"]')).toHaveAttribute('aria-selected', 'true');

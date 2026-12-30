@@ -251,6 +251,42 @@ test.describe('announceToDevtools', () => {
     await client[Symbol.asyncDispose]();
   });
 
+  test("tells a watch that asks for it the connection's end, by its close or a reconnection, and one that does not nothing", async () => {
+    const { sources } = defineHook();
+    const events = createEmitter<{ close: [boolean, boolean]; reconnect: [] }>();
+    const transport = createEchoTransport();
+    const client = createClient({
+      transport: { ...transport, off: events.off, on: events.on },
+    });
+    // the client's own layers listen too: a watch adds to what they do
+    const listening = (): number => {
+      return events.listenerCount('close') + events.listenerCount('reconnect');
+    };
+    const unwatched = listening();
+    let ends = 0;
+    const silent = watchOf(sources[0]);
+
+    expect(listening()).toBe(unwatched);
+    silent.stop?.();
+
+    const stop = sources[0]?.watch({
+      call: () => {},
+      disconnected: () => {
+        ends += 1;
+      },
+      envelope: () => {},
+    });
+
+    events.emit('reconnect');
+    events.emit('close', true, false);
+    expect(ends).toBe(2);
+    stop?.();
+    expect(listening()).toBe(unwatched);
+    events.emit('close', true, false);
+    expect(ends).toBe(2);
+    await client[Symbol.asyncDispose]();
+  });
+
   test("gives its registry's exposition, and undefined when the client was given none", async () => {
     const { sources } = defineHook();
     const metricsRegistry = createMetricsRegistry();
@@ -315,7 +351,12 @@ test.describe('announceToDevtools', () => {
     const layers = () => {
       const client = createClient({ transport: createEchoTransport() }, { devtools: false });
 
-      return { metricsRegistry: undefined, router: client.router, services: client.services };
+      return {
+        metricsRegistry: undefined,
+        router: client.router,
+        services: client.services,
+        transport: client.transport,
+      };
     };
 
     for (const hook of [undefined, null, 42, {}, { register: 'no' }]) {

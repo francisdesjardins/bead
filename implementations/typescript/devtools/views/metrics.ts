@@ -31,6 +31,8 @@ export interface IMetricsView {
   expositions: ReadonlyMap<number, string | null>;
   /** Each client's readings, kept. */
   history: ReadonlyMap<number, readonly IReading[]>;
+  /** A source's name; `Client` and its number when the view is given none. */
+  nameOf?: (source: number) => string;
   /** Shows a procedure's calls alone, in the Calls view. */
   onProcedure: (procedure: string) => void;
   sources: readonly number[];
@@ -154,7 +156,7 @@ export const metricsViewOf = (view: IMetricsView): Node[] => {
       children: [
         make('h2', {
           children: [
-            `Client ${String(source)}`,
+            view.nameOf?.(source) ?? `Client ${String(source)}`,
             make('span', { className: 'count', text: 'read each second while shown' }),
           ],
         }),
@@ -173,7 +175,7 @@ export const metricsViewOf = (view: IMetricsView): Node[] => {
       section.append(
         make('p', {
           className: 'note',
-          text: 'This client was given no metrics registry: give it one, as its metricsRegistry, to see what it counts.',
+          text: "No metrics to read here: give a page's client a metricsRegistry, or a debugging point's source an exposition.",
         })
       );
 
@@ -194,7 +196,7 @@ export const metricsViewOf = (view: IMetricsView): Node[] => {
       section.append(
         make('p', {
           className: 'note',
-          text: 'This page runs another release of Bead, whose metrics this extension does not read.',
+          text: 'This source runs another release of Bead, whose metrics this extension does not read.',
         }),
         raw(text)
       );

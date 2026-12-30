@@ -13,7 +13,7 @@
 // dependencies
 
 import { EnvelopeKind } from '../../src/envelope/constants';
-import type { ActivityRecord, ICallRecord, IEnvelopeRecord } from '../messages';
+import type { ActivityRecord, ICallRecord, IConnectionRecord, IEnvelopeRecord } from '../messages';
 
 // interfaces
 
@@ -34,6 +34,8 @@ export interface ICall {
   callId?: number | undefined;
   /** The CANCEL that ended it. */
   cancel?: IEnvelopeRecord | undefined;
+  /** The close of its connection, while its id was still its own: what is told of it later is past. */
+  closing?: IConnectionRecord | undefined;
   connectionHandle?: string | undefined;
   /** A subscription's FAILURE, once its answer came. */
   endEnvelope?: IEnvelopeRecord | undefined;
@@ -41,7 +43,7 @@ export interface ICall {
   envelopes: IEnvelopeRecord[];
   /** The envelopes left out of {@link ICall.envelopes}, its first ones. */
   envelopesLetGo: number;
-  /** Whether the page's client answered it, a command its server made. */
+  /** Whether the source answered it: a command its server made, or a request on a server. */
   isIncoming: boolean;
   /** Whether it is a notification heard with no subscription the panel holds, alone. */
   isNotification: boolean;
@@ -117,6 +119,9 @@ const PENDING_KEPT = 100;
 /** The calls refused before their id was drawn, held while their answer may yet come. */
 const UNNUMBERED_KEPT = 50;
 
+/** The closes of a server's connections, held while what came before each may yet be told. */
+const CLOSES_KEPT = 100;
+
 // helpers
 
 const kindOf = (envelope: IEnvelopeRecord): number => {
@@ -127,6 +132,19 @@ const isSameProcedure = (call: ICall, step: ICallRecord): boolean => {
   return (
     call.serviceId === undefined ||
     (call.serviceId === step.serviceId && call.procedureId === step.procedureId)
+  );
+};
+
+/** Whether its answer crossed whole: in one envelope, or down to its last chunk. */
+const hasAnswerCrossed = ({ answerEnvelope, envelopes }: ICall): boolean => {
+  return (
+    answerEnvelope !== undefined &&
+    (answerEnvelope.header['total'] === undefined ||
+      envelopes.some((envelope) => {
+        return (
+          envelope.direction === answerEnvelope.direction && envelope.header['isLast'] === true
+        );
+      }))
   );
 };
 
@@ -155,6 +173,9 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
   // each source's notification envelopes, waiting for their step
   const pending = new Map<number, { call: ICall; heard: INotificationHeard }[]>();
   const unnumbered: ICall[] = [];
+  // the close of each of a server's connections, until its handle opens again: a server started again
+  // numbers its connections from 1
+  const closes = new Map<string, IConnectionRecord>();
   const names = new Map<string, string>();
   const order = new WeakMap<ActivityRecord, number>();
   let nextKey = 1;
@@ -212,6 +233,32 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
     return call;
   };
 
+  // ! a side tells a close as it hears it, and what came just before it in its router's turn, which can
+  // be later (debugging 14.6): a call of a server's connection already closed starts closed
+  const startAt = ({
+    callId,
+    connectionHandle,
+    isIncoming,
+    source,
+  }: {
+    callId: number;
+    connectionHandle: string | undefined;
+    isIncoming: boolean;
+    source: number;
+  }): ICall => {
+    const call = startCall({
+      callId,
+      closing: closes.get(`${String(source)}/${connectionHandle ?? ''}/`),
+      connectionHandle,
+      isIncoming,
+      source,
+    });
+
+    open.set(addressOf({ callId, connectionHandle, source }), call);
+
+    return call;
+  };
+
   const procedureOf = (step: ICallRecord): Partial<ICall> => {
     return {
       procedureId: step.procedureId,
@@ -222,11 +269,21 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
   };
 
   // * a call made is a request on a client and a command on a server; one answered, the other way
+  const isServer = (source: number): boolean => {
+    return sideOf?.(source) === 'server';
+  };
+
   const isMadeStep = (step: ICallRecord): boolean => {
-    return ((sideOf?.(step.source) ?? 'client') === 'client') === (step.type === 'request');
+    return isServer(step.source) === (step.type === 'command');
   };
 
   const takeNotification = (step: ICallRecord): void => {
+    // * a server's step tells one notification sent to every subscriber, whose envelopes each open
+    // or join a row of their own; it stands as a row when it failed alone
+    if (step.direction === 'tx' && step.error === undefined) {
+      return;
+    }
+
     const waiting = pending.get(step.source) ?? [];
     const index = waiting.findIndex(({ call }) => {
       return call.serviceId === step.serviceId && call.procedureId === step.procedureId;
@@ -302,12 +359,12 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
       // its REQUEST, heard first, opened it; any other record under its id was an earlier call's
       if (
         call === undefined ||
+        (call.closing !== undefined && call.request === undefined) ||
         call.opening !== undefined ||
         call.answer !== undefined ||
         !isSameProcedure(call, step)
       ) {
-        call = startCall({ callId, connectionHandle, isIncoming: !isMade, source });
-        open.set(address, call);
+        call = startAt({ callId, connectionHandle, isIncoming: !isMade, source });
       }
 
       Object.assign(call, procedureOf(step));
@@ -316,9 +373,15 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
       return;
     }
 
+    // ! a call under way as its connection closed settles after the close is told: a call made by its
+    // failure, a call answered by an answer that went nowhere, whole or in chunks; one whose answer
+    // crossed keeps its step
+    if (call?.closing !== undefined && !hasAnswerCrossed(call)) {
+      return;
+    }
+
     if (call === undefined || call.answer !== undefined) {
-      call = startCall({ callId, connectionHandle, isIncoming: !isMade, source });
-      open.set(address, call);
+      call = startAt({ callId, connectionHandle, isIncoming: !isMade, source });
     }
 
     Object.assign(call, procedureOf(step));
@@ -337,12 +400,12 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
 
       if (
         call === undefined ||
+        (call.closing !== undefined && call.opening === undefined) ||
         call.request !== undefined ||
         call.answer !== undefined ||
         call.isIncoming !== isIncoming
       ) {
-        call = startCall({ callId, connectionHandle, isIncoming, source });
-        open.set(address, call);
+        call = startAt({ callId, connectionHandle, isIncoming, source });
       }
 
       call.request = envelope;
@@ -350,8 +413,14 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
       call.procedureId ??= Number(envelope.header['procedureId']);
     } else if (call === undefined) {
       // * an envelope of a call the panel did not see open: a server opens even call ids (spec 3.5)
-      call = startCall({ callId, connectionHandle, isIncoming: callId % 2 === 0, source });
-      open.set(address, call);
+      const isServerCall = callId % 2 === 0;
+
+      call = startAt({
+        callId,
+        connectionHandle,
+        isIncoming: isServerCall !== isServer(source),
+        source,
+      });
     }
 
     call.envelopesLetGo += pushKept(call.envelopes, { item: envelope, kept: ENVELOPES_KEPT });
@@ -381,6 +450,48 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
     }
   };
 
+  // a server started again gives the handles and the ids of its ended calls to others
+  const forgetEnded = (prefix = ''): void => {
+    for (const [address, call] of open) {
+      if (call.closing !== undefined && address.startsWith(prefix)) {
+        open.delete(address);
+      }
+    }
+  };
+
+  // the calls of a connection that closed are over, their ids drawn again by another alone
+  const takeConnection = (record: IConnectionRecord): void => {
+    const prefix = `${String(record.source)}/${record.connectionHandle}/`;
+
+    if (record.isOpen) {
+      closes.delete(prefix);
+
+      if (isServer(record.source)) {
+        forgetEnded(prefix);
+      }
+
+      return;
+    }
+
+    if (isServer(record.source)) {
+      closes.set(prefix, record);
+
+      for (const [first] of closes) {
+        if (closes.size <= CLOSES_KEPT) {
+          break;
+        }
+
+        closes.delete(first);
+      }
+    }
+
+    for (const [address, call] of open) {
+      if (address.startsWith(prefix)) {
+        call.closing ??= record;
+      }
+    }
+  };
+
   return {
     get calls() {
       return calls;
@@ -389,6 +500,11 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
       return callsLetGo;
     },
     mark: (marker) => {
+      if (marker.kind === 'reload') {
+        closes.clear();
+        forgetEnded();
+      }
+
       markers.push({ ...marker, key: nextKey });
       nextKey += 1;
     },
@@ -425,6 +541,7 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
           ...call.notifications.flatMap(({ step }) => {
             return step === undefined ? [] : [step];
           }),
+          ...(call.closing === undefined ? [] : [call.closing]),
         ];
       });
 
@@ -439,10 +556,16 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
       taken += 1;
       order.set(record, taken);
 
-      if (record.kind === 'call') {
-        takeStep(record);
-      } else {
-        takeEnvelope(record);
+      switch (record.kind) {
+        case 'call':
+          takeStep(record);
+          break;
+        case 'connection':
+          takeConnection(record);
+          break;
+        case 'envelope':
+          takeEnvelope(record);
+          break;
       }
     },
   };

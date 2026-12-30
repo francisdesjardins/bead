@@ -65,7 +65,34 @@ test('says that the page runs another release of Bead, and draws no row, for a t
 
   await expect(page.locator('tbody tr')).toHaveCount(0);
   await expect(page.locator('.note:not(.filter-count)')).toHaveText(
-    'This page runs another release of Bead, whose metrics this extension does not read.'
+    'This source runs another release of Bead, whose metrics this extension does not read.'
   );
   await expect(page.locator('pre')).toHaveText(text);
+});
+
+test('names a source as the panel does, and says what gives it metrics when it has none', async ({
+  page,
+}) => {
+  await loadView(page, 'metrics');
+  await page.evaluate(() => {
+    const { view } = globalThis as unknown as {
+      view: { metricsViewOf: typeof metricsViewOf };
+    };
+    document.getElementById('root')?.replaceChildren(
+      ...view.metricsViewOf({
+        sources: [1],
+        expositions: new Map([[1, null]]),
+        history: new Map(),
+        nameOf: () => {
+          return 'greeter';
+        },
+        onProcedure: () => {},
+      })
+    );
+  });
+
+  await expect(page.locator('h2')).toContainText('greeter');
+  await expect(page.locator('.note:not(.filter-count)')).toHaveText(
+    "No metrics to read here: give a page's client a metricsRegistry, or a debugging point's source an exposition."
+  );
 });

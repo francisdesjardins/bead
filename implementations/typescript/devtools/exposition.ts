@@ -84,6 +84,9 @@ const DROPPED_FAMILIES: Readonly<Record<string, CallRole>> = Object.freeze({
   bead_server_subscriptions_dropped_total: 'answered',
 });
 
+/** The one family of Bead's that is of the exposition, and of no procedure: it carries no `rpc_method`. */
+const EXPOSITION_FAMILY = 'bead_exposition_samples_left_out';
+
 // helpers
 
 const unescaped = (value: string): string => {
@@ -131,7 +134,9 @@ export const samplesOf = (text: string): ISample[] => {
  */
 export const isOfAnotherRelease = (text: string): boolean => {
   return samplesOf(text).some(({ labels, name }) => {
-    return name.startsWith('bead_') && labels['rpc_method'] === undefined;
+    return (
+      name.startsWith('bead_') && name !== EXPOSITION_FAMILY && labels['rpc_method'] === undefined
+    );
   });
 };
 
@@ -201,7 +206,8 @@ export const metricsOf = (text: string, left: readonly string[]): IProcedureMetr
   };
 
   for (const { labels, name, value } of samplesOf(text)) {
-    const [role, part] = CALL_FAMILIES[name] ?? [];
+    // ! by its own members: an application names its families as it likes, `constructor` among them
+    const [role, part] = Object.hasOwn(CALL_FAMILIES, name) ? (CALL_FAMILIES[name] ?? []) : [];
 
     if (left.includes(methodOf(labels['rpc_method'] ?? '').procedure)) {
       continue;

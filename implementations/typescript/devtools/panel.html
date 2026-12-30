@@ -1565,6 +1565,36 @@
         margin-left: auto;
       }
 
+      #server {
+        position: relative;
+        flex-shrink: 0;
+      }
+
+      #server summary {
+        cursor: pointer;
+      }
+
+      /* above the status bar, which stays one line */
+      #server-form {
+        position: absolute;
+        right: 0;
+        bottom: 100%;
+        z-index: 10;
+        display: grid;
+        gap: var(--app-space-2);
+        margin-bottom: var(--app-space-2);
+        padding: var(--app-space-2);
+        /* a one-pixel hairline separates the surfaces */
+        border: 1px solid var(--app-control-border);
+        border-radius: var(--app-radius-md);
+        background: var(--app-paper);
+      }
+
+      #server-form label {
+        display: grid;
+        gap: var(--app-space-1);
+      }
+
       #layout {
         min-width: 0;
         font-size: var(--app-text-sm);
@@ -2250,6 +2280,21 @@
     </main>
     <footer class="statusbar">
       <div id="footer" aria-live="polite"></div>
+      <details id="server" hidden>
+        <summary>Server</summary>
+        <form id="server-form" autocomplete="off">
+          <label
+            >Port on this machine
+            <input id="server-port" type="number" min="1" max="65535" required />
+          </label>
+          <label
+            >Token
+            <input id="server-token" type="password" minlength="32" required />
+          </label>
+          <button type="submit">Connect</button>
+          <button type="button" id="server-leave" hidden>Back to the page</button>
+        </form>
+      </details>
       <label
         >Detail
         <select id="layout">

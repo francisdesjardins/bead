@@ -121,7 +121,12 @@ export const createClient = <Transport extends IClientTransportLike>(
   const withdraw =
     options?.devtools === false
       ? undefined
-      : announceToDevtools({ metricsRegistry: options?.metricsRegistry, router, services });
+      : announceToDevtools({
+          metricsRegistry: options?.metricsRegistry,
+          router,
+          services,
+          transport,
+        });
   // what its dispose gives, kept for a second
   let disposed: Promise<void> | undefined;
 

@@ -10,6 +10,7 @@ import type {
   IRouterDebugInfo,
   RouterClientConnectionHandle,
 } from '../router/client-types';
+import type { IClientTransportLike } from '../client-types';
 import type { IMetricsExposition, IMetricsRegistry } from './metrics-registry';
 import type { IDebugEvent, IServiceManagerClient } from '../router/types';
 import type { IParticipantDebugEvent, IParticipantInspection } from './participant';
@@ -42,6 +43,11 @@ export interface IDevtoolsSource {
 export interface IDevtoolsListeners {
   call: (error: unknown, event: IDebugEvent) => void;
   envelope: (info: IRouterDebugInfo) => void;
+  /**
+   * The client's connection over, closed or replaced by a reconnection; an extension that passes none
+   * attaches nothing for it.
+   */
+  disconnected?: (() => void) | undefined;
   /** The participant's own events; an extension that passes none attaches nothing to it. */
   participant?: ((event: IParticipantDebugEvent) => void) | undefined;
 }
@@ -51,6 +57,7 @@ export interface IDevtoolsLayers {
   metricsRegistry: IMetricsRegistry | undefined;
   router: IRouterClient;
   services: IServiceManagerClient<RouterClientConnectionHandle>;
+  transport: Pick<IClientTransportLike, 'off' | 'on'>;
 }
 
 // constants
@@ -94,6 +101,7 @@ export const announceToDevtools = ({
   metricsRegistry,
   router,
   services,
+  transport,
 }: IDevtoolsLayers): (() => void) => {
   const hook = hookOf();
 
@@ -116,12 +124,24 @@ export const announceToDevtools = ({
         listeners.envelope(info);
       };
 
+      const { disconnected } = listeners;
+      const ended = (): void => {
+        disconnected?.();
+      };
+
       services.on('debug', call);
       router.on('debug', envelope);
+
+      if (disconnected !== undefined) {
+        transport.on('close', ended);
+        transport.on('reconnect', ended);
+      }
 
       return () => {
         services.off('debug', call);
         router.off('debug', envelope);
+        transport.off('close', ended);
+        transport.off('reconnect', ended);
       };
     },
   } as const);
