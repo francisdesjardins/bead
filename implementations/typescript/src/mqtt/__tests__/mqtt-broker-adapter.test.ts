@@ -5692,7 +5692,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(kept, 'the packets that left it a link').toEqual([]);
   });
 
-  test('ends its stop at once, no DISCONNECT and no down, on a packet its client cannot read, an acknowledgement under 0x80 its table does not name or of a count other than one among it (spec 15.26, 15.29)', async () => {
+  test('ends its stop at once without DISCONNECT on an unreadable packet and tells its loss while an acknowledgement is pending (spec 15.26, 15.29)', async () => {
     test.setTimeout(60_000);
 
     const adapter = adapterOf(script, { connectTimeout: 5_000 });
@@ -5708,20 +5708,24 @@ test.describe('createMqttBrokerAdapter', () => {
         await subscribing;
       }
     };
-    // * `bytes` written once its stop is under way, then its stop settled within half its
-    // connectTimeout, its link closed with no DISCONNECT and no down told
+    // * a packet read during stop ends the link without DISCONNECT
     const endsAtOnce = async (
       link: IScriptedLink,
-      { bytes, stopping }: { bytes: number[]; stopping: Promise<void> }
+      {
+        bytes,
+        stopping,
+        tellsLoss,
+      }: { bytes: number[]; stopping: Promise<void>; tellsLoss?: boolean }
     ): Promise<void> => {
       const writtenAt = Date.now();
+      const before = downs.length;
 
       link.write(Uint8Array.from(bytes));
       await stopping;
       expect(Date.now() - writtenAt, 'its stop settled at once').toBeLessThan(2_500);
       expect(await closedWithin(link)).toBe(true);
       expect(cmdsOf(link)).not.toContain('disconnect');
-      expect(downs).toEqual([]);
+      expect(downs.slice(before)).toEqual(tellsLoss === true ? [{ isTakenOver: false }] : []);
       expect(adapter.isLinked).toBe(false);
     };
 
@@ -5761,7 +5765,11 @@ test.describe('createMqttBrokerAdapter', () => {
       const stopping = adapter.stop();
 
       await sleep(50);
-      await endsAtOnce(link, { bytes: pubackBytes(publish.messageId ?? 0, 0x01), stopping });
+      await endsAtOnce(link, {
+        bytes: pubackBytes(publish.messageId ?? 0, 0x01),
+        stopping,
+        tellsLoss: true,
+      });
       expect(await publishing).toMatchObject({
         message: expect.stringContaining(`${lost} a PUBACK of 0x01`),
       });
@@ -5778,8 +5786,9 @@ test.describe('createMqttBrokerAdapter', () => {
       await endsAtOnce(link, {
         bytes: ackBytes(9, { codes: [0x01, 0x01], identifier: subscribe.messageId ?? 0 }),
         stopping,
+        tellsLoss: true,
       });
-      expect(await subscribing).toBeInstanceOf(Error);
+      expect(await subscribing).toMatchObject({ message: expect.stringContaining(lost) });
     }
   });
 
@@ -8181,6 +8190,46 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(order.slice(1).sort()).toEqual(['publish', 'subscribe']);
   });
 
+  test('tells its MQTT link lost while stopping before pending operations fail and the stop settles (spec 15.24)', async () => {
+    await using script = await createMqttScript();
+    const adapter = adapterOf(script);
+    const link = await linkUp({ adapter, script });
+    const order: string[] = [];
+    adapter.on('down', () => {
+      order.push('down');
+    });
+
+    const subscribing = failureOf(adapter.subscribe(NAME)).then((failure) => {
+      order.push('subscribe');
+      return failure;
+    });
+    await link.next('subscribe');
+    const publishing = failureOf(adapter.publish({ payload: Uint8Array.of(1), topic: INBOX })).then(
+      (failure) => {
+        order.push('publish');
+        return failure;
+      }
+    );
+    await link.next('publish');
+
+    const stopping = adapter.stop().then(() => {
+      order.push('stop');
+    });
+
+    link.cut();
+    const [subscriptionFailure, publicationFailure] = await Promise.all([
+      subscribing,
+      publishing,
+      stopping,
+    ]);
+
+    expect(subscriptionFailure).toMatchObject({ message: expect.stringContaining('went down') });
+    expect(publicationFailure).toMatchObject({ message: expect.stringContaining('went down') });
+    expect(order[0], JSON.stringify(order)).toBe('down');
+    expect(order.slice(1, 3).sort()).toEqual(['publish', 'subscribe']);
+    expect(order[3]).toBe('stop');
+  });
+
   test('ends its MQTT stop at once where its link is lost while it waits for a PUBACK, what it awaited failing with that loss', async () => {
     await Promise.all(
       [
@@ -8229,8 +8278,7 @@ test.describe('createMqttBrokerAdapter', () => {
         expect(await publishing).toMatchObject({
           message: expect.stringContaining(`the link of ada ${said}`),
         });
-        await sleep(NO_DOWN_WAIT);
-        expect(downs).toEqual([]);
+        expect(downs).toEqual([{ isTakenOver: said === 'was taken over' }]);
         expect(cmdsOf(link)).not.toContain('disconnect');
       })
     );
