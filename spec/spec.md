@@ -3715,15 +3715,17 @@ its session waits is let go at once, nothing begun for it. A subscription asked 
 under way waits for it, and one asked while its receiver is attached again is held at once (section
 15.33). A name is let go once each message its receiver handed on was settled and then its DETACH
 came, none handed on after it is asked, all within one `connectTimeout`, past which its link is
-lost: a message detached unsettled goes back to its queue, and an OPEN whose connection its server
-took and has since closed
-would be answered anew, its pair gone. A name whose receiver is attached again is let go at once
-(section 15.33). A name whose subscription is under way as it is let go is never held: that
+lost. A stop that asks for the let-go reports the bound once when that let-go causes the loss.
+A message detached unsettled goes back to its queue, and an OPEN whose connection its server took
+and has since closed would be answered anew, its pair gone. A name whose receiver is attached again
+is let go at once (section 15.33). A name whose subscription is under way as it is let go is never
+held: that
 subscription fails once its ATTACH is answered, or once its bound ended its session, and the name is
 let go then, nothing held where that session ended, its receiver given no
 credit, so that its broker sends it nothing
-before its DETACH. A link that ends before that ATTACH is answered, lost or stopped, fails that
-let-go with it. An inbox is let go once its broker's management deleted it, answered within
+before its DETACH. If the link is lost or stopped before that ATTACH is answered, its let-go fails
+with the link. A held name's let-go fails with the link if it ends before its broker's DETACH of
+the receiver or END of its session. An inbox is let go once its broker's management deleted it, answered within
 `connectTimeout`, what comes to it meanwhile handed on and credited.
 
 15.35. A participant publishes each parcel as one message of format 0, unsettled where its adapter

@@ -41,6 +41,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The C# AMQP adapter drains delivery callbacks within its connect timeout before telling Down.
+  A callback that runs past the bound cannot hand the delivery to later listeners.
+  A server stop reports the name release timeout that caused its link to end once.
 - On the Rust side, an `unsubscribe` that panics fails the leave with what it said, and the next registration asks
   anew. The leave said that the router was disposed, and every later registration of that notification waited for ever.
 - On the TypeScript and C# sides, where two callbacks of a notification register around the leave of the last

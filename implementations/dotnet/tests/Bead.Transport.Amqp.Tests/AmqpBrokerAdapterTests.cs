@@ -1862,20 +1862,35 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Hands_a_message_to_a_listener_behind_its_links_down_where_one_ahead_of_it_still_runs_spec_15_33()
+    public Task Hands_a_message_to_each_of_its_listeners_ahead_of_its_links_down_though_the_first_still_runs_as_that_link_is_cut_spec_15_33()
+    {
+        return EndBehindMessage(false);
+    }
+
+    [Fact]
+    public Task Tells_its_down_past_its_delivery_bound_and_hands_nothing_more_to_its_listeners_spec_15_33()
+    {
+        return EndBehindMessage(true);
+    }
+
+    private static async Task EndBehindMessage(bool expires)
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var bound = TimeSpan.FromSeconds(4);
         await using var script = AmqpScript.Start();
-        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = TimeSpan.FromSeconds(4), Platform = clock });
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = bound, Platform = clock });
         await using var adapterEnd = AdapterEnd.Of(adapter);
-        using var isDown = new ManualResetEventSlim();
-        var isHandedOn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var heard = new ConcurrentQueue<string>();
+        var down = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         adapter.Message += (_) =>
         {
-            isHandedOn.SetResult();
-            isDown.Wait(Patience);
+            entered.SetResult();
+            release.Wait(Patience);
+
+            throw new InvalidOperationException("a message listener that throws");
         };
         adapter.Message += (_) =>
         {
@@ -1884,7 +1899,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         adapter.Down += (_) =>
         {
             heard.Enqueue("down");
-            isDown.Set();
+            down.SetResult();
         };
 
         var link = await LinkUp((adapter, script));
@@ -1906,19 +1921,100 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             },
             from: from);
         await link.Deliver((link.LinkOf(NameQueue), ParcelOf([1])));
-        await isHandedOn.Task.WaitAsync(Patience, Cancelled);
+        await entered.Task.WaitAsync(Patience, Cancelled);
 
-        // * its link lost by the other name's bound, no thread of its connection's in it
-        await clock.Advance(TimeSpan.FromSeconds(4));
+        try
+        {
+            await clock.Advance(bound);
+            await Until(() =>
+            {
+                return clock.Dues().Contains(bound) || !heard.IsEmpty;
+            });
+
+            if (expires)
+            {
+                Assert.Empty(heard);
+                await clock.Advance(bound);
+                await Until(() =>
+                {
+                    return !heard.IsEmpty;
+                });
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+
         Assert.IsType<IOException>(await FailureOf(() =>
         {
             return leaving;
         }));
+        await down.Task.WaitAsync(Patience, Cancelled);
+        await link.Closed.WaitAsync(Patience, Cancelled);
+        Assert.Equal(expires ? ["down"] : ["message", "down"], heard);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reports_once_as_a_server_of_two_names_stops_that_its_broker_let_neither_go_spec_15_21(bool holdsClose)
+    {
+        var clock = holdsClose ? null : new SteppingClock(DateTimeOffset.UnixEpoch);
+        var bound = TimeSpan.FromMilliseconds(500);
+        await using var script = AmqpScript.Start();
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = bound, Platform = clock });
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+        var heard = new ConcurrentQueue<string>();
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        participant.Error += (reason) =>
+        {
+            heard.Enqueue(reason.Message);
+        };
+        adapter.Down += (_) =>
+        {
+            lost.TrySetResult();
+        };
+
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["one", "two"] });
+
+        await participant.Start().WaitAsync(Patience, Cancelled);
+        await server.Start().WaitAsync(Patience, Cancelled);
+        var link = await script.Connection();
+        var from = link.Mark;
+
+        script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach || (holdsClose && frame.Performative is AmqpClose);
+        };
+
+        var stopping = server.Stop();
+
+        await link.Next((frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach || (holdsClose && frame.Performative is AmqpClose);
+        }, from: from);
         await Until(() =>
         {
-            return heard.Count == 2;
+            return link.Frames.Skip(from).Count((frame) =>
+            {
+                return frame.Performative is global::Amqp.Framing.Detach || (holdsClose && frame.Performative is AmqpClose);
+            }) == 2;
         });
-        Assert.Equal(["down", "message"], heard);
+
+        if (clock is not null)
+        {
+            await clock.Advance(bound);
+        }
+
+        await lost.Task.WaitAsync(Patience, Cancelled);
+        await stopping.WaitAsync(Patience, Cancelled);
+
+        link.Cut();
+
+        var report = Assert.Single(heard);
+        Assert.Matches("it let the name bead[.]s[.](one|two) go", report);
     }
 
     [Fact]

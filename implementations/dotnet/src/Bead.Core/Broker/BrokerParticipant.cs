@@ -1663,8 +1663,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
             failure = reason;
         }
 
-        // * released as its link ended: no answer to judge, its name held no more with that link
-        if (asked.IsReleased)
+        // * released as its link ended: only the let-go whose own bound ended it still has a report
+        if (asked.IsReleased && failure?.InnerException is not NameReleaseTimeout)
         {
             return;
         }
@@ -1710,7 +1710,15 @@ public sealed class BrokerParticipant : IAsyncDisposable
             record.LetGo = null;
         }
 
-        if (IsOnLink(asked.Link))
+        var isOnLink = IsOnLink(asked.Link);
+        // * the causal timeout is reported once even if the loss has already released its name
+        if (asked.IsReported && failure is not null and not InvalidOperationException &&
+            (isOnLink || failure.InnerException is NameReleaseTimeout))
+        {
+            Report(failure);
+        }
+
+        if (isOnLink)
         {
             if (failure is null)
             {
@@ -1718,12 +1726,6 @@ public sealed class BrokerParticipant : IAsyncDisposable
             }
             else
             {
-                // * an adapter's refusal of a misuse is no word of its broker's
-                if (asked.IsReported && failure is not InvalidOperationException)
-                {
-                    Report(failure);
-                }
-
                 if (asked.Met is not { } met)
                 {
                     record.IsResidual = IsHeld(name);
@@ -1745,6 +1747,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         Waited((name, record));
     }
+
+    // the failure of the let-go that ends the link, carried in that call's IOException alone
+    internal sealed class NameReleaseTimeout(string message, Exception cause) : TimeoutException(message, cause);
 
     // in its turn: a subscription waiting behind what was under way on its link, asked once nothing
     // is, where the name is wanted still and not held, or held only as a residual; settled at once

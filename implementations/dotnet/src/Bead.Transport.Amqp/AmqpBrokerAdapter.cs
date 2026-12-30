@@ -799,17 +799,26 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             receiving.End.Close(receiving.Receiver);
             await detached.WaitAsync(linked.Token);
         }
-        catch (OperationCanceledException reason) when (!link.IsEnded)
+        catch (OperationCanceledException reason)
         {
-            var lost = new IOException(string.Create(CultureInfo.InvariantCulture, $"the link of {Id} was lost: it let the name {receiving.Queue} go within no {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
+            if (receiving.End.Said is null)
+            {
+                lock (_gate)
+                {
+                    // ! one let-go owns the bound. Its result settles before End tells that loss.
+                    if (!link.IsEnded && link.LetGoLoss is null)
+                    {
+                        var words = string.Create(CultureInfo.InvariantCulture, $"the link of {Id} was lost: it let the name {receiving.Queue} go within no {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout");
+                        var lost = new IOException(words, reason);
+                        link.LetGoLoss = lost;
+                        losing.Lost = (link, lost);
 
-            losing.Lost = (link, lost);
+                        throw new IOException(words, new BrokerParticipant.NameReleaseTimeout(words, reason));
+                    }
+                }
 
-            throw lost;
-        }
-        catch (OperationCanceledException)
-        {
-            // its link ended first: judged below, its own bound passed since or not
+                await link.Told.Task;
+            }
         }
 
         // ! ended with its link, no DETACH nor END of its broker's read: this let-go fails with that link, once its
@@ -2441,6 +2450,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 receiving.Unsettled += 1;
                 Interlocked.Increment(ref _unsettled);
             }
+
+            link.Handing += 1;
         }
 
         var payload = message.BodySection is Data data && data.GetType() == typeof(Data) ? data.Binary : null;
@@ -2450,7 +2461,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             payload = [];
         }
 
-        Message?.Invoke(new BrokerMessage(
+        var delivery = new BrokerMessage(
             new BrokerPublication { Topic = receiving.Topic, Payload = payload },
             new BrokerMessageOptions
             {
@@ -2458,7 +2469,35 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 {
                     Settle((link, receiving), (message, isAcknowledged));
                 },
-            }));
+            });
+
+        try
+        {
+            foreach (var listener in Delegate.EnumerateInvocationList(Message))
+            {
+                lock (_gate)
+                {
+                    if (link.IsHandingSealed)
+                    {
+                        break;
+                    }
+                }
+
+                ListenerGuard.Dropping.Tell(listener, delivery);
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                link.Handing -= 1;
+
+                if (link.Handing == 0)
+                {
+                    link.HandedOn?.TrySetResult();
+                }
+            }
+        }
     }
 
     // a message settled accepted, never released or modified, and one more credit on its receiver
@@ -2532,7 +2571,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         lock (_gate)
         {
-            if (link.IsEnded)
+            if (link.IsEnded || (link.LetGoLoss is { } letGo && letGo != reason))
             {
                 return;
             }
@@ -2546,6 +2585,11 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             link.Refusals.Clear();
 
             Interlocked.Exchange(ref _unsettled, 0);
+
+            if (down is null || !wasUp || link.IsStopping)
+            {
+                link.IsHandingSealed = true;
+            }
         }
 
         var ended = (link, wasUp && !link.IsStopping ? down : null);
@@ -2588,6 +2632,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             if (down is not null)
             {
+                AwaitHandingOn(link);
                 ListenerGuard.Dropping.Tell(Down, down);
             }
         }
@@ -2605,6 +2650,37 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             }
 
             link.Tls?.Dispose();
+        }
+    }
+
+    // * let admitted deliveries finish handing on within one bound, then admit no further listener
+    private void AwaitHandingOn(Incarnation link)
+    {
+        Task? handing = null;
+
+        lock (_gate)
+        {
+            if (link.Handing != 0)
+            {
+                link.HandedOn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                handing = link.HandedOn.Task;
+            }
+        }
+
+        try
+        {
+            handing?.WaitAsync(_options.ConnectTimeout, _platform).GetAwaiter().GetResult();
+        }
+        catch (TimeoutException)
+        {
+            // a listener still runs: leave it to return on its own
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                link.IsHandingSealed = true;
+            }
         }
     }
 
@@ -2898,6 +2974,16 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         private TaskCompletionSource? _answered;
 
         public CancellationTokenSource Life { get; } = new();
+
+        // delivery admission and draining belong to the adapter's gate
+        public int Handing { get; set; }
+
+        public TaskCompletionSource? HandedOn { get; set; }
+
+        public bool IsHandingSealed { get; set; }
+
+        // the first name's timed-out let-go owns this loss
+        public IOException? LetGoLoss { get; set; }
 
         // its end told, its down first where it was up
         public TaskCompletionSource Told { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
