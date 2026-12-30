@@ -1244,7 +1244,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             };
             var from = link.Frames.Count;
 
-            script.Holding = isAsked;
+            // ! the ATTACH that follows an answered BEGIN is held with it: answered before the END, it grants the name
+            script.Holding = (frame) =>
+            {
+                return isAsked(frame) || (path > 3 && frame.Performative is Attach);
+            };
 
             var refused = path is 0 or 4
                 ? participant.Server(new BrokerTransportServerOptions { Names = ["denied"] }).Start()
@@ -1422,6 +1426,575 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             await adapter.Stop().WaitAsync(Patience, Cancelled);
             Assert.Empty(downs);
         }
+    }
+
+    [Theory]
+    [InlineData("400")]
+    [InlineData("400, CLOSE")]
+    [InlineData("400, END, CLOSE")]
+    [InlineData("END")]
+    [InlineData("END, CLOSE")]
+    [InlineData("DETACH")]
+    [InlineData("ATTACH")]
+    public async Task Tells_its_link_lost_behind_its_brokers_refusal_of_an_inbox_asked_again_while_it_is_up_spec_15_24_15_33(string way)
+    {
+        for (var attempt = 0; attempt < 12; attempt++)
+        {
+            await using var script = AmqpScript.Start();
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var link = await LinkUp((adapter, script));
+
+            await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+
+            var error = new Error(new Symbol("amqp:unauthorized-access"));
+            var from = link.Mark;
+
+            script.Holding = (frame) =>
+            {
+                return way == "ATTACH" ? IsAttachOf(frame, InboxQueue) : IsRequestOf(frame, "PUT");
+            };
+
+            Task? subscribing = null;
+            var downs = new ConcurrentQueue<bool>();
+
+            // * whether its refusal was told by then
+            adapter.Down += (_) =>
+            {
+                downs.Enqueue(Volatile.Read(ref subscribing)?.IsFaulted == true);
+            };
+            Volatile.Write(ref subscribing, adapter.Subscribe(Inbox));
+
+            if (way == "ATTACH")
+            {
+                var asked = await link.Next(
+                    (frame) =>
+                    {
+                        return IsAttachOf(frame, InboxQueue);
+                    },
+                    from: from);
+
+                await link.End(asked.Channel, error);
+            }
+            else
+            {
+                var (_, asked) = await link.NextRequest(3);
+                var sender = link.Links.Last((each) =>
+                {
+                    return each.Address == AmqpManagement.Node && !each.IsReceiver;
+                });
+
+                if (way.StartsWith("400", StringComparison.Ordinal))
+                {
+                    await link.Answer(asked, ("400", "refused"));
+                }
+
+                if (way == "DETACH")
+                {
+                    await link.Detach(sender, error);
+                }
+
+                if (way.Contains("END", StringComparison.Ordinal))
+                {
+                    await link.End(asked.Channel, error);
+                }
+
+                if (way.EndsWith("CLOSE", StringComparison.Ordinal))
+                {
+                    await link.Close();
+                }
+            }
+
+            var refusal = Assert.IsType<BrokerDeniedException>(await FailureOf(() =>
+            {
+                return subscribing;
+            }));
+
+            // * by the first refusal it read, whatever its session's end says behind it
+            Assert.Equal(way.StartsWith("400", StringComparison.Ordinal), refusal.Message.Contains("400", StringComparison.Ordinal));
+            await Until(() =>
+            {
+                return !downs.IsEmpty;
+            });
+            Assert.False(adapter.IsLinked);
+
+            // * its stop settles once what its link's end tells was told
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            Assert.True(Assert.Single(downs));
+        }
+    }
+
+    [Theory]
+    [InlineData("ATTACH")]
+    [InlineData("PUT")]
+    public async Task Fails_an_inbox_asked_again_by_its_callers_cancel_never_as_refused_by_the_END_that_answers_its_own_spec_15_24(string unanswered)
+    {
+        for (var attempt = 0; attempt < 24; attempt++)
+        {
+            await using var script = AmqpScript.Start();
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var link = await LinkUp((adapter, script));
+
+            await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+
+            var from = link.Mark;
+            bool IsUnanswered(ScriptedFrame frame)
+            {
+                return unanswered == "PUT" ? IsRequestOf(frame, "PUT") : IsAttachOf(frame, AmqpManagement.Node);
+            }
+
+            script.Holding = IsUnanswered;
+
+            using var cancel = new CancellationTokenSource();
+            var subscribing = adapter.Subscribe(Inbox, new BrokerSubscription { CancellationToken = cancel.Token });
+
+            await link.Next(IsUnanswered, from: from);
+            await cancel.CancelAsync();
+            Assert.IsType<OperationCanceledException>(await FailureOf(() =>
+            {
+                return subscribing;
+            }));
+        }
+    }
+
+    [Fact]
+    public async Task Fails_an_inbox_asked_again_as_lost_never_as_refused_its_managements_session_and_its_connection_ended_behind_its_bindings_answer_spec_15_24_15_33()
+    {
+        for (var attempt = 0; attempt < 24; attempt++)
+        {
+            await using var script = AmqpScript.Start();
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+            var link = await LinkUp((adapter, script));
+
+            await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+            script.Holding = (frame) =>
+            {
+                // ! its receiver never attached, and its own END unanswered: the END below is the one its management's
+                // session ends by, never one that a session begun on the same channel meets, however late it goes
+                return IsRequestOf(frame, "POST") || IsAttachOf(frame, InboxQueue) || frame.Performative is AmqpEnd;
+            };
+
+            var subscribing = adapter.Subscribe(Inbox);
+            var (_, asked) = await link.NextRequest(4);
+
+            await link.Answer(asked, ("204", null));
+            await link.End(asked.Channel, new Error(new Symbol("amqp:unauthorized-access")));
+            await link.Close();
+
+            Assert.IsNotType<BrokerDeniedException>(await FailureOf(() =>
+            {
+                return subscribing;
+            }));
+
+            // * its link heard down by then, as by its twin
+            Assert.Single(downs);
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            Assert.Single(downs);
+        }
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("silence")]
+    [InlineData("CLOSE")]
+    public async Task Fails_an_inbox_its_broker_did_not_refuse_once_its_links_loss_was_told_spec_15_24(string way)
+    {
+        await using var script = AmqpScript.Start();
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
+        {
+            Id = Id,
+            Password = Password,
+            Uri = script.Uri,
+            ConnectTimeout = way == "silence" ? TimeSpan.FromSeconds(1) : Patience,
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await LinkUp((adapter, script));
+
+        await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+        script.Holding = (frame) =>
+        {
+            return IsRequestOf(frame, "PUT");
+        };
+
+        using var cancel = new CancellationTokenSource();
+        var asked = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settled = new ConcurrentQueue<bool>();
+
+        adapter.Down += (_) =>
+        {
+            // * long enough for a call that does not wait for this listener
+            settled.Enqueue(Task.WaitAny([asked.Task.GetAwaiter().GetResult()], 250) == 0);
+        };
+
+        var subscribing = adapter.Subscribe(Inbox, new BrokerSubscription { CancellationToken = cancel.Token });
+
+        asked.SetResult(subscribing);
+        await link.NextRequest(3);
+
+        if (way == "cancel")
+        {
+            await cancel.CancelAsync();
+        }
+
+        if (way == "CLOSE")
+        {
+            await link.Close();
+        }
+
+        var failure = await FailureOf(() =>
+        {
+            return subscribing;
+        });
+
+        Assert.IsNotType<BrokerDeniedException>(failure);
+
+        if (way == "CLOSE")
+        {
+            // * in the words of that loss, never in those its library ends the request with
+            Assert.StartsWith($"the link of {Id} was lost", failure.Message, StringComparison.Ordinal);
+        }
+
+        Assert.False(Assert.Single(settled));
+    }
+
+    [Theory]
+    [InlineData("400")]
+    [InlineData("END")]
+    [InlineData("CLOSE")]
+    [InlineData("cut")]
+    [InlineData("stop")]
+    [InlineData("bound")]
+    public async Task Fails_the_let_go_of_a_name_once_its_links_loss_was_told_its_DETACH_unanswered_spec_15_24_15_34(string way)
+    {
+        await using var script = AmqpScript.Start();
+        var clock = way == "bound" ? new SteppingClock(DateTimeOffset.UnixEpoch) : null;
+
+        // * a let-go's bound under the 5 seconds that a connection its broker does not close is kept
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = clock is null ? RelayedPatience : TimeSpan.FromSeconds(4), Platform = clock });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await LinkUp((adapter, script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+
+        if (way == "400")
+        {
+            await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+        }
+
+        script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach || IsRequestOf(frame, "PUT") || (way == "bound" && frame.Performative is AmqpClose);
+        };
+
+        var from = link.Mark;
+        var leaving = adapter.Unsubscribe(Name);
+        var settled = new ConcurrentQueue<bool>();
+
+        adapter.Down += (_) =>
+        {
+            // * its own bound, passed while its loss is told
+            Task.WaitAll(clock?.Advance(TimeSpan.FromSeconds(4)) ?? Task.CompletedTask);
+
+            // * long enough for a let-go that does not wait for this listener
+            settled.Enqueue(Task.WaitAny([leaving], 250) == 0);
+        };
+        await link.Next(
+            (frame) =>
+            {
+                return frame.Performative is global::Amqp.Framing.Detach;
+            },
+            from: from);
+
+        if (way == "400")
+        {
+            var refused = adapter.Subscribe(Inbox);
+            var (_, asked) = await link.NextRequest(3);
+
+            await link.Answer(asked, ("400", "refused"));
+            Assert.IsType<BrokerDeniedException>(await FailureOf(() =>
+            {
+                return refused;
+            }));
+        }
+
+        if (way is "END" or "bound")
+        {
+            await link.End(link.LinkOf(InboxQueue).Channel, new Error(new Symbol("amqp:resource-deleted")));
+        }
+
+        if (way == "CLOSE")
+        {
+            await link.Close();
+        }
+
+        if (way == "cut")
+        {
+            link.Cut();
+        }
+
+        if (way == "stop")
+        {
+            await adapter.Stop().WaitAsync(Patience * 2, Cancelled);
+        }
+
+        Assert.IsType<IOException>(await FailureOf(() =>
+        {
+            return leaving;
+        }));
+
+        // * a stop tells no loss
+        Assert.Equal(way == "stop" ? [] : [false], settled);
+    }
+
+    [Fact]
+    public async Task Lets_a_name_go_by_its_DETACH_though_its_connection_ends_right_behind_it_spec_15_24_15_34()
+    {
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await LinkUp((adapter, _script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach;
+        };
+
+        var from = link.Mark;
+        var context = SynchronizationContext.Current;
+        Task leaving;
+
+        // * what its let-go does once its DETACH came, held until its connection's end was read too
+        SynchronizationContext.SetSynchronizationContext(new Behind(AmqpEndpoints.EndOf(LibrarysOf(adapter))));
+
+        try
+        {
+            leaving = adapter.Unsubscribe(Name);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
+
+        await link.Next(
+            (frame) =>
+            {
+                return frame.Performative is global::Amqp.Framing.Detach;
+            },
+            from: from);
+        await link.Detach(link.LinkOf(NameQueue));
+        await link.Close();
+        await leaving.WaitAsync(Patience, Cancelled);
+        Assert.False(adapter.IsLinked);
+    }
+
+    [Fact]
+    public async Task Fails_an_inbox_by_its_links_loss_never_by_a_refusal_read_behind_it_spec_15_24()
+    {
+        // ! again and again: that refusal is read behind the loss only where it comes before its link's own CLOSE
+        for (var attempt = 0; attempt < 24; attempt++)
+        {
+            await using var script = AmqpScript.Start();
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var link = await LinkUp((adapter, script));
+
+            script.Holding = (frame) =>
+            {
+                return IsRequestOf(frame, "PUT");
+            };
+
+            // * a second inbox, whose link is lost by the end of the first one's session
+            var subscribing = adapter.Subscribe(["bead", "i", "other"]);
+            var (_, asked) = await link.NextRequest(2);
+
+            await link.End(link.LinkOf(InboxQueue).Channel, new Error(new Symbol("amqp:resource-deleted")));
+            await link.Answer(asked, ("400", "refused"));
+
+            var lost = Assert.IsType<IOException>(await FailureOf(() =>
+            {
+                return subscribing;
+            }));
+
+            Assert.StartsWith($"the link of {Id} lost its inbox", lost.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Closes_the_connection_of_a_link_that_ended_while_a_listener_of_its_down_still_runs_spec_15_33()
+    {
+        await using var script = AmqpScript.Start();
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await LinkUp((adapter, script));
+        var closed = new ConcurrentQueue<bool>();
+
+        adapter.Down += (_) =>
+        {
+            var closing = link.Next((frame) =>
+            {
+                return frame.Performative is AmqpClose;
+            });
+
+            Task.WaitAny([closing], Patience);
+            closed.Enqueue(closing.IsCompletedSuccessfully);
+        };
+
+        await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+        script.Holding = (frame) =>
+        {
+            return IsRequestOf(frame, "PUT");
+        };
+
+        var subscribing = adapter.Subscribe(Inbox);
+        var (_, asked) = await link.NextRequest(3);
+
+        // ! a connection its broker leaves open, whose names it would hand their messages until it is closed
+        await link.Answer(asked, ("400", "refused"));
+        Assert.IsType<BrokerDeniedException>(await FailureOf(() =>
+        {
+            return subscribing;
+        }));
+        await adapter.Stop().WaitAsync(Patience * 2, Cancelled);
+        Assert.True(Assert.Single(closed));
+    }
+
+    [Fact]
+    public async Task Hands_a_message_to_a_listener_behind_its_links_down_where_one_ahead_of_it_still_runs_spec_15_33()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await using var script = AmqpScript.Start();
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = TimeSpan.FromSeconds(4), Platform = clock });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        using var isDown = new ManualResetEventSlim();
+        var isHandedOn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var heard = new ConcurrentQueue<string>();
+
+        adapter.Message += (_) =>
+        {
+            isHandedOn.SetResult();
+            isDown.Wait(Patience);
+        };
+        adapter.Message += (_) =>
+        {
+            heard.Enqueue("message");
+        };
+        adapter.Down += (_) =>
+        {
+            heard.Enqueue("down");
+            isDown.Set();
+        };
+
+        var link = await LinkUp((adapter, script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+        await adapter.Subscribe(NameOf("other")).WaitAsync(Patience, Cancelled);
+        script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach;
+        };
+
+        var from = link.Mark;
+        var leaving = adapter.Unsubscribe(NameOf("other"));
+
+        await link.Next(
+            (frame) =>
+            {
+                return frame.Performative is global::Amqp.Framing.Detach;
+            },
+            from: from);
+        await link.Deliver((link.LinkOf(NameQueue), ParcelOf([1])));
+        await isHandedOn.Task.WaitAsync(Patience, Cancelled);
+
+        // * its link lost by the other name's bound, no thread of its connection's in it
+        await clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.IsType<IOException>(await FailureOf(() =>
+        {
+            return leaving;
+        }));
+        await Until(() =>
+        {
+            return heard.Count == 2;
+        });
+        Assert.Equal(["down", "message"], heard);
+    }
+
+    [Fact]
+    public async Task Tells_the_down_of_a_link_its_refused_inbox_ended_though_the_next_is_up_where_a_start_was_asked_right_behind_that_refusal_spec_15_24()
+    {
+        await using var script = AmqpScript.Start();
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        using var isUpAgain = new ManualResetEventSlim();
+        var linked = new ConcurrentQueue<bool>();
+
+        adapter.Down += (_) =>
+        {
+            isUpAgain.Wait(Patience);
+            linked.Enqueue(adapter.IsLinked);
+        };
+
+        var link = await LinkUp((adapter, script));
+
+        await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+        script.Holding = (frame) =>
+        {
+            return IsRequestOf(frame, "PUT");
+        };
+
+        var subscribing = adapter.Subscribe(Inbox);
+        var (_, asked) = await link.NextRequest(3);
+
+        await link.Answer(asked, ("400", "refused"));
+        Assert.IsType<BrokerDeniedException>(await FailureOf(() =>
+        {
+            return subscribing;
+        }));
+        script.Holding = (_) =>
+        {
+            return false;
+        };
+        await LinkUp((adapter, script));
+        isUpAgain.Set();
+        await Until(() =>
+        {
+            return !linked.IsEmpty;
+        });
+        Assert.True(Assert.Single(linked));
+    }
+
+    [Fact]
+    public async Task Fails_an_inbox_by_its_callers_cancel_never_as_refused_by_an_END_read_behind_it_spec_15_24()
+    {
+        await using var script = AmqpScript.Start();
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await Started((adapter, script));
+        using var cancel = new CancellationTokenSource();
+
+        // ! that END read, its answer come, while what asks the inbox has not unwound yet
+        adapter.InboxDeclared = async (token) =>
+        {
+            var channel = link.Links.Last((each) =>
+            {
+                return each.Address == AmqpManagement.Node;
+            }).Channel;
+
+            await cancel.CancelAsync();
+            await link.End(channel, new Error(new Symbol("amqp:unauthorized-access")));
+            await link.Next((frame) =>
+            {
+                return frame.Channel == channel && frame.Performative is AmqpEnd;
+            });
+            token.ThrowIfCancellationRequested();
+        };
+
+        Assert.IsType<OperationCanceledException>(await FailureOf(() =>
+        {
+            return adapter.Subscribe(Inbox, new BrokerSubscription { CancellationToken = cancel.Token });
+        }));
     }
 
     [Theory]
@@ -1830,6 +2403,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var isEnded = false;
+
+        // ! its inbox's own credit read first, or the session ended below is its inbox's
+        await Until(() =>
+        {
+            return connection.LinkOf(InboxQueue).Credit > 0;
+        });
 
         // * that session ended as its first credit is read, once: its name is attached again
         _script.Holding = (frame) =>
@@ -5695,6 +6274,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return leaving;
         })).Message);
         await connection.Closed.WaitAsync(Patience, Cancelled);
+
+        // * its connection ends before its down is told
+        await Until(() =>
+        {
+            return told.Count == 2;
+        });
         Assert.Equal((1, false, 0), (downs.Count, adapter.IsLinked, adapter.Unsettled));
         Assert.Equal(["failed", "down"], told);
         Assert.DoesNotContain(connection.Frames, (frame) =>
@@ -5723,6 +6308,10 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return frame.Performative is global::Amqp.Framing.Detach;
         });
         await unanswered.Closed.WaitAsync(Patience, Cancelled);
+        await Until(() =>
+        {
+            return downs.Count == 2;
+        });
         Assert.Equal((2, false), (downs.Count, adapter.IsLinked));
 
         // * its link lost as it lets a name go: its let-go fails, naming that loss
@@ -8218,6 +8807,22 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         finally
         {
             await AmqpFixture.Purge("bead.s.interop");
+        }
+    }
+
+    // a caller's context that runs what is posted to it once a task ended
+    private sealed class Behind(Task ended) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            _ = ended.ContinueWith(
+                (_) =>
+                {
+                    d(state);
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default);
         }
     }
 }

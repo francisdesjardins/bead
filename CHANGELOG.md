@@ -29,6 +29,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
   at the former path and names any files it leaves because they differ.
 
+## [0.22.1] - 2026-12-29
+
+### Changed
+
+- The guides use 0.22.1's image, tarball and packages. Their scenario is built and run again against them.
+
+### Fixed
+
+- On the C# side, `Down` tells the loss of an AMQP link that ends because its inbox, let go and asked again, is
+  not held. The call failed and the link closed without it. A call the broker did not refuse now fails once that
+  loss was told, and in its words where the loss is what failed it.
+- On the C# side, an AMQP link that ends closes its connection before its `Down` is told. A listener that took
+  its time kept that connection open, and the broker handed it what came to the names the link served. At most
+  once, those messages were lost.
+- On the C# side, letting an AMQP name go fails when its link ends before the broker answered, once `Down` told
+  that loss, as on the TypeScript side. It settled as if the broker had let the name go, or failed ahead of
+  `Down` where its own `connectTimeout` passed while that loss was being told.
+
 ## [0.22.0] - 2026-12-29
 
 ### Added
@@ -5671,7 +5689,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.22.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.22.1...develop
+[0.22.1]: https://github.com/francisdesjardins/bead/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/francisdesjardins/bead/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0

@@ -2,7 +2,7 @@
 
 Start here if you have never used Bead. You go from an empty folder to a server and a client that talk,
 then add a call of your own. Allow about ten minutes, and a little more for the first download, 110 MB.
-This guide uses Bead 0.22.0. Its files and outputs come from a project built and run this way.
+This guide uses Bead 0.22.1. Its files and outputs come from a project built and run this way.
 
 > Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
 > on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). Bead has not run in production, and
@@ -18,14 +18,14 @@ TypeScript that carries them. It comes as a Docker image, which a small script r
 
 ```sh
 mkdir greeter && cd greeter
-docker run --rm ghcr.io/francisdesjardins/beadc:0.22.0 wrapper beadc.sh > beadc.sh
+docker run --rm ghcr.io/francisdesjardins/beadc:0.22.1 wrapper beadc.sh > beadc.sh
 bash beadc.sh init greeter --language typescript --server websocket --client websocket
 ```
 
 ```powershell
 # in PowerShell 7.6 (pwsh), not Windows PowerShell
 mkdir greeter; cd greeter
-docker run --rm ghcr.io/francisdesjardins/beadc:0.22.0 wrapper beadc.ps1 > beadc.ps1
+docker run --rm ghcr.io/francisdesjardins/beadc:0.22.1 wrapper beadc.ps1 > beadc.ps1
 ./beadc.ps1 init greeter --language typescript --server websocket --client websocket
 ```
 
