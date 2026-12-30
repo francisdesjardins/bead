@@ -2078,7 +2078,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             failWith(new GenericError(`the link of ${id} ended before its CONNACK: ${what}`));
           },
           // * in every phase: its start failed where no CONNACK put its link up, its link lost once
-          // one did, its stop ended once it began, while its DISCONNECT is unwritten, no down told
+          // one did, its stop ended once it began, while its DISCONNECT is unwritten, its down told
+          // where it awaits a SUBACK or a PUBACK
           lost: (what) => {
             held.isRefused = true;
             endAfterRead(held, () => {
@@ -2129,6 +2130,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
             if (
               code === REASON.NOT_AUTHORIZED &&
+              // * at its stop each fails with its link, its down told first (spec 15.27)
+              held.ending === undefined &&
               !held.isRefusalTold &&
               [held.firstUnanswerable, ...held.publishing.values()].every((place) => {
                 return place > first;
