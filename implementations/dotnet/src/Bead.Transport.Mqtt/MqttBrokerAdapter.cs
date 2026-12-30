@@ -1779,6 +1779,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             return;
         }
 
+        DeliveryAcknowledgement? acknowledgement = null;
+
         // ! handed on under its link's hand-on, which its end awaits before it tells its down
         lock (link.Handing)
         {
@@ -1794,10 +1796,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 {
                     Interlocked.Increment(ref _unsettled);
                     link.Unsettled += 1;
+                    acknowledgement = new DeliveryAcknowledgement(received);
+                    link.Acknowledgements.Enqueue(acknowledgement);
                 }
             }
 
-            HandOn((link, received), isAcknowledged);
+            HandOn((link, received), acknowledgement);
         }
     }
 
@@ -1919,26 +1923,37 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         }
     }
 
-    // a message's PUBACK, asked of MQTTnet, and the waits of its link's stop that it completes
     private async Task Acknowledge((Link Link, MqttApplicationMessageReceivedEventArgs Received) acknowledged, CancellationToken life)
     {
+        await WriteAcknowledgement(acknowledged, life).ConfigureAwait(false);
+        FinishAcknowledging(acknowledged.Link);
+    }
+
+    private async Task<bool> WriteAcknowledgement((Link Link, MqttApplicationMessageReceivedEventArgs Received) acknowledged, CancellationToken life)
+    {
         var (link, received) = acknowledged;
-        var isFailed = false;
 
         try
         {
             // ! off its caller's context, which a stop never waits on
             await received.AcknowledgeAsync(life).ConfigureAwait(false);
+
+            return true;
         }
         catch (Exception reason) when (IsFailedWrite(reason))
         {
-            isFailed = true;
+            await Unwritten(link).ConfigureAwait(false);
         }
         catch (Exception reason) when (reason is not OutOfMemoryException)
         {
             // its link's end tells what failed
         }
 
+        return false;
+    }
+
+    private void FinishAcknowledging(Link link)
+    {
         TaskCompletionSource? done;
         TaskCompletionSource? settled;
 
@@ -1951,16 +1966,69 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         done?.TrySetResult();
         settled?.TrySetResult();
+    }
 
-        // * a write of it that fails ends its link, as a PUBCOMP's does
-        if (isFailed)
+    // * one drain per link writes the settled prefix in receive order (MQTT 5.0 §4.6)
+    private async Task AcknowledgeInOrder(Link link, CancellationToken life)
+    {
+        while (true)
         {
-            await Unwritten(link).ConfigureAwait(false);
+            DeliveryAcknowledgement next;
+
+            lock (_gate)
+            {
+                if (link.IsEnded || !link.Acknowledgements.TryPeek(out var first) || !first.IsSettled)
+                {
+                    link.IsAcknowledgingInOrder = false;
+                    FinishAcknowledging(link);
+
+                    return;
+                }
+
+                next = link.Acknowledgements.Dequeue();
+            }
+
+            if (!await WriteAcknowledgement((link, next.Received), life).ConfigureAwait(false))
+            {
+                // ! a later PUBACK cannot pass a write whose outcome is unknown
+                FinishAcknowledging(link);
+
+                return;
+            }
         }
     }
 
+    private void Settle(Link link, DeliveryAcknowledgement acknowledgement)
+    {
+        CancellationToken life;
+
+        lock (_gate)
+        {
+            // ! the delivery belongs to this link, up to its DISCONNECT
+            if (link.IsEnded || link.IsDisconnecting)
+            {
+                return;
+            }
+
+            acknowledgement.IsSettled = true;
+            Interlocked.Decrement(ref _unsettled);
+            link.Unsettled -= 1;
+
+            if (link.IsAcknowledgingInOrder || !link.Acknowledgements.Peek().IsSettled)
+            {
+                return;
+            }
+
+            link.IsAcknowledgingInOrder = true;
+            link.Acknowledging += 1;
+            life = link.Life.Token;
+        }
+
+        _ = AcknowledgeInOrder(link, life);
+    }
+
     // a message taken, to its participant
-    private void HandOn((Link Link, MqttApplicationMessageReceivedEventArgs Received) taken, bool isAcknowledged)
+    private void HandOn((Link Link, MqttApplicationMessageReceivedEventArgs Received) taken, DeliveryAcknowledgement? acknowledgement)
     {
         var (link, received) = taken;
         var message = received.ApplicationMessage;
@@ -1972,31 +2040,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 IsRetained = message.Retain,
                 Settle = () =>
                 {
-                    if (!isAcknowledged)
+                    if (acknowledgement is not null)
                     {
-                        return;
+                        Settle(link, acknowledgement);
                     }
-
-                    CancellationToken life;
-
-                    lock (_gate)
-                    {
-                        // ! a message of a lost link is never acknowledged on the next, nor one once its
-                        // stop asked for its DISCONNECT
-                        if (link.IsEnded || link.IsDisconnecting)
-                        {
-                            return;
-                        }
-
-                        Interlocked.Decrement(ref _unsettled);
-                        link.Unsettled -= 1;
-                        link.Acknowledging += 1;
-
-                        // ! read under its gate while it has not ended: its end disposes its source
-                        life = link.Life.Token;
-                    }
-
-                    _ = Acknowledge((link, received), life);
                 },
             }));
     }
@@ -2150,6 +2197,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             // * nor does its stop wait for a settle or an acknowledgement any more
             behind.AddRange(new[] { link.Settling, link.Acknowledged }.OfType<TaskCompletionSource>());
+            link.Acknowledgements.Clear();
 
             Interlocked.Exchange(ref _unsettled, 0);
         }
@@ -2240,6 +2288,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         // its SUBSCRIBE's place among its link's requests, once sent
         public long Place { get; set; }
+    }
+
+    private sealed class DeliveryAcknowledgement(MqttApplicationMessageReceivedEventArgs received)
+    {
+        public MqttApplicationMessageReceivedEventArgs Received { get; } = received;
+
+        public bool IsSettled { get; set; }
     }
 
     // one incarnation: its client, what ends with it, its quota and bounds, and the filters it
@@ -2335,6 +2390,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         public int Unsettled { get; set; }
 
         public int Acknowledging { get; set; }
+
+        public Queue<DeliveryAcknowledgement> Acknowledgements { get; } = new();
+
+        public bool IsAcknowledgingInOrder { get; set; }
 
         // its stop's wait for both to come to 0, and that for the acknowledgements alone
         public TaskCompletionSource? Settling { get; set; }

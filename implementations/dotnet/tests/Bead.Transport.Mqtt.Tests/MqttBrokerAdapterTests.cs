@@ -7533,22 +7533,22 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    // docs/support.md, Differences, "The order of an MQTT 5 link's PUBACKs"
     [Fact]
-    public async Task Acknowledges_each_message_as_it_is_settled_whatever_order_they_came_in()
+    public async Task Acknowledges_its_messages_in_the_order_they_came_whatever_order_they_are_settled_in()
     {
         await using var own = await LinkedTo();
 
-        await own.Link.Write([.. new ushort[] { 9, 10 }.SelectMany((identifier) => { return EncodedOf(PublishOf((string.Join('/', Inbox), [7], identifier))); })]);
-        await Until(() => { return own.Messages.Count == 2; });
+        await own.Link.Write([.. new ushort[] { 9, 10, 11 }.SelectMany((identifier) => { return EncodedOf(PublishOf((string.Join('/', Inbox), [7], identifier))); })]);
+        await Until(() => { return own.Messages.Count == 3; });
 
-        foreach (var (index, identifier) in new[] { (1, 10), (0, 9) })
-        {
-            own.Messages.ElementAt(index).Settle();
-            await Until(() => { return own.Link.PacketsOf<MqttPubAckPacket>().Any((puback) => { return puback.PacketIdentifier == identifier; }); });
-        }
+        var messages = own.Messages.ToArray();
 
-        Assert.Equal([10, 9], own.Link.PacketsOf<MqttPubAckPacket>().Select((puback) => { return (int)puback.PacketIdentifier; }));
+        messages[2].Settle();
+        messages[1].Settle();
+        messages[0].Settle();
+        await Until(() => { return own.Link.PacketsOf<MqttPubAckPacket>().Count == 3; });
+        Assert.Equal([9, 10, 11], own.Link.PacketsOf<MqttPubAckPacket>().Select((puback) => { return (int)puback.PacketIdentifier; }));
+        Assert.Equal(0, own.Adapter.Unsettled);
         await own.Adapter.Stop();
     }
 
