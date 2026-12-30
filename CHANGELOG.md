@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- An application's own gauges and counters go in the metrics registry's text, among Bead's families. Declare
+  each with `declareGauge` or `declareCounter` on the TypeScript side, `DeclareGauge` or
+  `DeclareCounter` on the C# side, or `declare_gauge` or `declare_counter` on the Rust side, and hand
+  its samples to `exposition(readings)`, `Exposition(readings)` or `exposition_with(&readings)`. A name
+  the format cannot carry is refused as it is declared. A sample at fault is left out alone and counted in
+  `bead_exposition_samples_left_out` (debugging 7.8, 12.8, 12.9).
+
 ### Changed
 
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build

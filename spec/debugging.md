@@ -42,13 +42,14 @@ patch when one that conforms passes unchanged. **Status: every section is writte
 
 1.1. A side that carries the protocol whole, built with neither of section 3.5's switches, MUST
 trace its calls and its envelopes, filter both, and count its calls and its notifications, as this
-document states, and trace the parcels of its participants where it carries a broker transport.
+document states, take the families its application declares (7.8), and trace the parcels of its
+participants where it carries a broker transport.
 
 1.2. A constrained profile MAY leave out, at build time, the trace and the filter, or the metrics,
-or both, as section 3.5's switches do. It conforms to `spec.md` either way, and to this document
-for what it builds: what it leaves out is a row of the support matrix, not a difference of the
-protocol. A side built without the metrics plays `spec/debug-filters.json` alone, one built without
-the trace `spec/metrics.json` alone.
+or both, as section 3.5's switches do; the application's families go with the metrics. It conforms
+to `spec.md` either way, and to this document for what it builds: what it leaves out is a row of the
+support matrix, not a difference of the protocol. A side built without the metrics plays
+`spec/debug-filters.json` alone, one built without the trace `spec/metrics.json` alone.
 
 1.3. This document names what `spec.md` states by its number after that document's name, "`spec.md`
 13.4", or "`spec.md` section 8" for a whole section, and what it states itself by its own, "section
@@ -335,17 +336,44 @@ families of the side that notifies, 2 sent and 26 dropped, its 25 codes and a cl
 of the side that hears, 1 heard and 26 dropped, the same 26. `_OTHER` writes 51 series in the server
 families of a registry given to a router and 52 in its client families, 639 and 661 at most.
 
+7.8. An application declares families of its own to its registry, each a gauge or a counter, through
+`declareGauge` and `declareCounter`, in its platform's case: a name, a help and the names of its
+labels, none by default. The declaration gives back the family, under which the application hands
+its samples (12.8). A registry holds a family once, whatever the routers it is given to. A side MUST
+refuse a declaration as it is made, for the first of these reasons that applies, in their order:
+
+| Reason                     | A family declared                                                                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not a family name`        | by a name that is not an ASCII letter, then ASCII letters, digits and `_` alone                                                                |
+| `a name kept`              | by a name that begins with `bead_` or `rpc_`, which are Bead's, or with `scrape_`, or by `up`, which Prometheus writes for each target         |
+| `a suffix of another type` | as a counter, by a name that does not end in `_total`; or as a gauge, by one that ends in `_total`, `_sum`, `_count`, `_bucket` or `_created`  |
+| `a name held`              | by the name of a family the registry holds, a `_total` at the end of either left aside                                                         |
+| `no help`                  | with a help that is empty, or spaces and tabs alone                                                                                            |
+| `not a label name`         | with a label whose name is not an ASCII letter or `_`, then ASCII letters, digits and `_` alone, or begins with `__`, or is `le` or `quantile` |
+| `a label named twice`      | with two labels of one name                                                                                                                    |
+
+A declaration refused declares nothing. The names a registry keeps are those Bead and Prometheus
+write. The suffixes are those
+[OpenMetrics 1.0](https://prometheus.io/docs/specs/om/open_metrics_spec/) gives the series of a
+counter, a histogram and a summary, and its family names leave out a counter's `_total`. A gauge may
+end in `_info`, `_gcount` or `_gsum`, which OpenMetrics gives to types that 0.0.4 has not. Names
+compare case-sensitively.
+
+7.9. A registry keeps no sample of an application's family, and bounds none: the application chooses
+its labels' values and how many there are. Prometheus's `sample_limit` bounds them for a target, and
+past it the scrape fails whole.
+
 ## 8. The families
 
 _Metrics: `spec/metrics.json`._
 
-8.1. A registry writes ten families. Two are OpenTelemetry's, its semantic conventions for RPC,
-Stable at
+8.1. A registry writes eleven families of its own. Two are OpenTelemetry's, its semantic
+conventions for RPC, Stable at
 [1.46.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.46.0/docs/rpc/rpc-metrics.md):
 `rpc.client.call.duration` and `rpc.server.call.duration`. Their names, their labels and their help
 are what OpenTelemetry's
 [Prometheus compatibility](https://github.com/open-telemetry/opentelemetry-specification/blob/v1.64.0/specification/compatibility/prometheus_and_openmetrics.md)
-makes of the conventions' names, attributes and descriptions. The eight others are counters of
+makes of the conventions' names, attributes and descriptions. Eight are counters of
 Bead's own, since the conventions define none for RPC. They begin with `bead`, the value of
 `rpc.system.name`, as the conventions name a system's own metrics, and their `rpc_method`, their
 `error_type` and their `rpc_status_code` are the histograms'. The started counters follow gRPC's
@@ -360,14 +388,16 @@ two places. The conventions ask the client's for `server.address` where it is av
 has none: it is given a transport, never an address. They also put `error.type` on every operation
 that failed, and a result its requester cannot decode carries `rpc_status_code="OK"` and no
 `error_type`, though its caller's call fails: a router counts a call as its answer comes, before its
-requester decodes it (section 9.8). Each family has its type, the unit it counts, its labels and its
-help:
+requester decodes it (section 9.8). The last, `bead_exposition_samples_left_out`, is a gauge of the
+exposition itself: the samples of an application's family it left out (12.9). Each family has its
+type, the unit it counts, its labels and its help:
 
 | Family                                    | Type      | Unit          | Labels                                                           | Help                                                                           |
 | ----------------------------------------- | --------- | ------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `bead_client_call_handled_total`          | counter   | calls         | `rpc_method`, `error_type`, `rpc_status_code`                    | Each call this side made, as it ended, by its outcome.                         |
 | `bead_client_call_started_total`          | counter   | calls         | `rpc_method`                                                     | Each call this side made, as its router took it.                               |
 | `bead_client_subscriptions_dropped_total` | counter   | subscriptions | `rpc_method`, `error_type`, `rpc_status_code`                    | Each subscription this side opened, ended other than by its own cancel.        |
+| `bead_exposition_samples_left_out`        | gauge     | samples       | `family`                                                         | Samples handed for a family that this exposition leaves out.                   |
 | `bead_notifications_heard_total`          | counter   | notifications | `rpc_method`                                                     | Each notification heard under a subscription this side holds.                  |
 | `bead_notifications_sent_total`           | counter   | notifications | `rpc_method`, `error_type`                                       | Each notification for one subscription, handed to its transport or not.        |
 | `bead_server_call_handled_total`          | counter   | calls         | `rpc_method`, `error_type`, `rpc_status_code`                    | Each call this side answered, as it ended, by its outcome.                     |
@@ -647,27 +677,54 @@ and gives its media type with it: `text/plain; version=0.0.4; charset=utf-8`.
 their end: a result, or a notification sent, first; a failure by its code, by its number in
 `spec.md` section 8, `application` and `_OTHER` last; then `timeout`, `cancelled`, `closed`, and an
 `error`, or a notification failed, last. A histogram's series writes its buckets rising
-to `+Inf`, then its `_sum`, then its `_count`.
+to `+Inf`, then its `_sum`, then its `_count`. An application's samples come in the order they are
+handed.
 
 12.4. A series' labels come in the order `rpc_system_name`, `rpc_method`, `error_type`,
-`rpc_status_code`, `le`, each written `name="value"`, a comma between, none around. A label's value
+`rpc_status_code`, `le`, and an application's in the order its family declares them, each written
+`name="value"`, a comma between, none around; a series with no label has no braces. A label's value
 is written with `\`, `"` and line feed escaped as `\\`, `\"` and `\n`, and a help with `\` and line
-feed escaped, as 0.0.4 escapes them; a lone surrogate in a name is written U+FFFD, as `spec.md` 7.4
+feed escaped, as 0.0.4 escapes them; a lone surrogate in either is written U+FFFD, as `spec.md` 7.4
 writes a detail.
 
 12.5. A count, and a `_count`, is written in decimal; a `le` from 11.3's table; and a `_sum` from
 its whole microseconds, held exactly past 2⁵³ µs, where a double stops being exact. A `_sum` is
 written as its whole seconds, then, when microseconds remain, a point and their six digits less
 their trailing zeros, never with an exponent: 10 µs `0.00001`, 2,500,000 µs `2.5`, 3,000,000 µs `3`.
+An application's value is a double, written as ECMAScript's
+[Number::toString](https://tc39.es/ecma262/#sec-numeric-types-number-tostring) writes it, so either
+zero is `0`; one that is not finite is `NaN`, `+Inf` or `-Inf`.
 
 12.6. A line holds no timestamp, and ends with a line feed, the last one too.
 
-12.7. An application serves the text at a path of its own, a scrape target of its own: 0.0.4 takes
-one `# TYPE` line a name, and its lines as one group, and a library that follows the conventions
-writes `rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds` from its first call,
-which can come long after the application starts. One that knows nothing else writes either family
-into its own 0.0.4 exposition can append the text to it instead. `rpc_system_name` tells the
-systems' series apart in one query. Bead opens no port.
+12.7. An application serves the text at a path of its own, its own families in it (12.8). The text
+is a scrape target of its own beside another library's: 0.0.4 takes one `# TYPE` line a name, and
+its lines as one group, and a library that follows the conventions writes
+`rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds` from its first call, which
+can come long after the application starts. One that knows nothing else writes either family into
+its own 0.0.4 exposition can append the text to it instead. `rpc_system_name` tells the systems'
+series apart in one query. Bead opens no port.
+
+12.8. An application hands its samples to the exposition it asks for, as readings: each a family it
+declared and that family's samples, each sample a value, and a string for each of the family's
+labels by the label's name. A sample that gives no labels has none. One pass over what the
+application knows can give the readings of several families, which then agree with each other in the
+text. A reading holds its samples as a list, made whole in that pass: a query or an iterator would
+read the application's state again as the text is written. The families are written with Bead's, by
+12.2; two readings of one family are one group. An exposition handed no reading writes Bead's
+families alone. A side MUST refuse a reading of a family its registry did not declare, and that
+exposition writes nothing.
+
+12.9. An exposition leaves out a sample, and no other sample with it, for any of these:
+
+1. its labels are not its family's, each once and no other, or the value of one is no string;
+2. the sample has no value that is a number, or is a counter's and has NaN or a value under 0;
+3. a sample written before it for the same family has the same value for each label, as 12.4 writes
+   them.
+
+`bead_exposition_samples_left_out` writes how many it left out of each family handed, by the
+families' names, in their order: 0 where it left out none, so a family that has no series there was
+not handed.
 
 ## 13. The trace of parcels
 

@@ -768,6 +768,7 @@ export const PARTS = Object.freeze([
       "Nothing traced, filtered or counted on the wire; a listener's error, reported and never changing a call; what a listener of an `error` event throws, dropped, the listeners after it told",
       'The debug filter',
       'The metrics registry: its declarations, its ceiling and its exposition',
+      "An application's own gauges and counters: declared on its registry, their samples handed to its exposition, a sample at fault left out alone and counted",
       "The metrics' gates: every exit of a call, the notifications and the durations",
       'Debugging costs nothing while off',
       'Debugging left out at build time, the trace and the filter or the registry, as a constrained profile builds it',

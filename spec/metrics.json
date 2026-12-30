@@ -6,6 +6,7 @@
     "An exposition is a registry played on its own. maximumProcedures, where given, is its ceiling (7.4), else its default. routers are the routers it is given, each by its side, client or server, in their order; a declaration or a count names its router by its index among them.",
     "declarations are made in their order (7.2): as is how the procedure is declared, resolver, its resolver registered, notifies true when its procedure notifies; requester, a requester made; notification, a notification registered, on the side that hears. refused, where given, is the reason the declaration is refused (7.3), which declares nothing. serviceRevision, where given, is its service's revision; left out, it is 1.",
     "counts are counted in their order, each on its router. A call, answered or made, is counted whole, from its start to its end, by its outcome, its code when it has one, which 8.4 writes as its rpc_status_code, and as its error_type where its role makes it an error, and its microseconds; one with no outcome started, and is under way. A notification sent or failed counts at the side that notifies, heard at the side that hears; dropped is a subscription dropped at that end, notifies or hears, in the family of its role, by its code when it has one. A count with no serviceId and procedureId is _OTHER's.",
+    "families, where given, are the families the application declares on the registry (7.8), in their order: as is gauge or counter, through declareGauge or declareCounter; labelNames, left out, is none; refused, where given, is the reason the declaration is refused, which declares nothing. readings are what it hands to the exposition (12.8), in their order: the family by its name and its samples, each its value, NaN, +Inf or -Inf as a string, and its labels, left out where it has none.",
     "exposition is the text the registry writes then: these lines, each ended by a line feed.",
     "An exit is a conversation of the interop service's server (conversations.json), played as it is, its steps, its limits, its pacing and its relay those of conversations.json, its server given a registry of its own, with its default ceiling, through the option its router takes, metricsRegistry, MetricsRegistry. The server declares to it as it is built: each procedure it offers as a resolver, ticks as one that notifies, and clock, the command it calls, as a requester.",
     "counted is the series that moved since the case began, or since the last counted, and those a histogram's first count writes: each by the line the exposition writes for it, with its value, in the exposition's order; every other series is unmoved, and none is gone. It follows a step the server takes, an expect, a report, an advance or a close, and a player reads the exposition on its core's scheduler once the step before it settled. As the case begins, once the server is built, every series written is at 0.",
@@ -3209,13 +3210,13 @@
         "8.1.1",
         "8.1.2",
         "8.1.3",
-        "8.1.4",
         "8.1.5",
         "8.1.6",
         "8.1.7",
         "8.1.8",
         "8.1.9",
         "8.1.10",
+        "8.1.11",
         "12.3"
       ],
       "routers": [
@@ -6179,6 +6180,1184 @@
         "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"+Inf\"} 0",
         "rpc_server_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\"} 0",
         "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0001\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.00025\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0005\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.001\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0025\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.005\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.01\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.025\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.05\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.1\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.25\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.5\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"1.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"2.5\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"5.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"10.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"30.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"60.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"+Inf\"} 0",
+        "rpc_server_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0"
+      ]
+    },
+    {
+      "name": "an application's families are written with Bead's, by their names, two of them from one reading",
+      "clauses": [
+        "7.1",
+        "7.8",
+        "8.1",
+        "12.2",
+        "12.3",
+        "12.4",
+        "12.5",
+        "12.6",
+        "12.8"
+      ],
+      "routers": [
+        "server"
+      ],
+      "declarations": [
+        {
+          "router": 0,
+          "as": "resolver",
+          "serviceId": 1,
+          "procedureId": 1,
+          "procedureName": "echo"
+        }
+      ],
+      "counts": [
+        {
+          "router": 0,
+          "call": "answered",
+          "serviceId": 1,
+          "procedureId": 1,
+          "outcome": "result",
+          "microseconds": 20
+        }
+      ],
+      "families": [
+        {
+          "as": "gauge",
+          "name": "sector_reachable",
+          "help": "Whether the sector answers.",
+          "labelNames": [
+            "sector"
+          ]
+        },
+        {
+          "as": "counter",
+          "name": "commands_ended_total",
+          "help": "The commands, by how they ended.",
+          "labelNames": [
+            "command",
+            "outcome"
+          ]
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "How many entries wait."
+        },
+        {
+          "as": "gauge",
+          "name": "sector_humidity_ratio",
+          "help": "The humidity the sector reads.",
+          "labelNames": [
+            "sector"
+          ]
+        }
+      ],
+      "readings": [
+        {
+          "family": "sector_reachable",
+          "samples": [
+            {
+              "value": 1.0,
+              "labels": {
+                "sector": "south"
+              }
+            },
+            {
+              "value": 0.0,
+              "labels": {
+                "sector": "north"
+              }
+            }
+          ]
+        },
+        {
+          "family": "sector_humidity_ratio",
+          "samples": [
+            {
+              "value": 0.625,
+              "labels": {
+                "sector": "south"
+              }
+            }
+          ]
+        },
+        {
+          "family": "app_waiting",
+          "samples": [
+            {
+              "value": 3.0
+            }
+          ]
+        },
+        {
+          "family": "commands_ended_total",
+          "samples": [
+            {
+              "value": 7.0,
+              "labels": {
+                "command": "open",
+                "outcome": "done"
+              }
+            },
+            {
+              "value": 0.0,
+              "labels": {
+                "command": "open",
+                "outcome": "refused"
+              }
+            }
+          ]
+        }
+      ],
+      "exposition": [
+        "# HELP app_waiting How many entries wait.",
+        "# TYPE app_waiting gauge",
+        "app_waiting 3",
+        "# HELP bead_client_call_handled_total Each call this side made, as it ended, by its outcome.",
+        "# TYPE bead_client_call_handled_total counter",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"ENVELOPE_MALFORMED\",rpc_status_code=\"ENVELOPE_MALFORMED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"LAYOUT_UNSUPPORTED\",rpc_status_code=\"LAYOUT_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"KIND_UNSUPPORTED\",rpc_status_code=\"KIND_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"ENVELOPE_TOO_LARGE\",rpc_status_code=\"ENVELOPE_TOO_LARGE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNKNOWN\",rpc_status_code=\"DESTINATION_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SERVICE_UNKNOWN\",rpc_status_code=\"SERVICE_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_UNKNOWN\",rpc_status_code=\"PROCEDURE_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CALL_UNKNOWN\",rpc_status_code=\"CALL_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SUBSCRIPTION_UNKNOWN\",rpc_status_code=\"SUBSCRIPTION_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SUBSCRIPTION_UNSUPPORTED\",rpc_status_code=\"SUBSCRIPTION_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"ACCESS_DENIED\",rpc_status_code=\"ACCESS_DENIED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CREDENTIAL_UNSUPPORTED\",rpc_status_code=\"CREDENTIAL_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CHUNK_INVALID\",rpc_status_code=\"CHUNK_INVALID\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CREDIT_EXCEEDED\",rpc_status_code=\"CREDIT_EXCEEDED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PAYLOAD_UNDECODABLE\",rpc_status_code=\"PAYLOAD_UNDECODABLE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"TRANSFER_STALLED\",rpc_status_code=\"TRANSFER_STALLED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_LOST\",rpc_status_code=\"DESTINATION_LOST\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"application\",rpc_status_code=\"application\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"_OTHER\",rpc_status_code=\"_OTHER\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"timeout\",rpc_status_code=\"timeout\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"closed\",rpc_status_code=\"closed\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 0",
+        "# HELP bead_client_call_started_total Each call this side made, as its router took it.",
+        "# TYPE bead_client_call_started_total counter",
+        "bead_client_call_started_total{rpc_method=\"_OTHER\"} 0",
+        "# HELP bead_exposition_samples_left_out Samples handed for a family that this exposition leaves out.",
+        "# TYPE bead_exposition_samples_left_out gauge",
+        "bead_exposition_samples_left_out{family=\"app_waiting\"} 0",
+        "bead_exposition_samples_left_out{family=\"commands_ended_total\"} 0",
+        "bead_exposition_samples_left_out{family=\"sector_humidity_ratio\"} 0",
+        "bead_exposition_samples_left_out{family=\"sector_reachable\"} 0",
+        "# HELP bead_server_call_handled_total Each call this side answered, as it ended, by its outcome.",
+        "# TYPE bead_server_call_handled_total counter",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"SERVICE_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"PROCEDURE_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"SUBSCRIPTION_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"SESSION_REQUIRED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"ACCESS_DENIED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"CREDENTIAL_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"CHUNK_INVALID\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"CREDIT_EXCEEDED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"PAYLOAD_UNDECODABLE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"TRANSFER_STALLED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"PAYLOAD_INVALID\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"application\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"cancelled\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"closed\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"1/echo\",error_type=\"error\",rpc_status_code=\"error\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_MALFORMED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"LAYOUT_UNSUPPORTED\",rpc_status_code=\"LAYOUT_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"KIND_UNSUPPORTED\",rpc_status_code=\"KIND_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_TOO_LARGE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNKNOWN\",rpc_status_code=\"DESTINATION_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SERVICE_UNKNOWN\",rpc_status_code=\"SERVICE_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_UNKNOWN\",rpc_status_code=\"PROCEDURE_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CALL_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"SUBSCRIPTION_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SUBSCRIPTION_UNSUPPORTED\",rpc_status_code=\"SUBSCRIPTION_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"SESSION_REQUIRED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"ACCESS_DENIED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CREDENTIAL_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CHUNK_INVALID\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CREDIT_EXCEEDED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"PAYLOAD_UNDECODABLE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"TRANSFER_STALLED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"PAYLOAD_INVALID\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_LOST\",rpc_status_code=\"DESTINATION_LOST\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"application\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"_OTHER\",rpc_status_code=\"_OTHER\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"cancelled\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"closed\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 0",
+        "# HELP bead_server_call_started_total Each call this side answered, as its request opened it.",
+        "# TYPE bead_server_call_started_total counter",
+        "bead_server_call_started_total{rpc_method=\"1/echo\"} 1",
+        "bead_server_call_started_total{rpc_method=\"_OTHER\"} 0",
+        "# HELP commands_ended_total The commands, by how they ended.",
+        "# TYPE commands_ended_total counter",
+        "commands_ended_total{command=\"open\",outcome=\"done\"} 7",
+        "commands_ended_total{command=\"open\",outcome=\"refused\"} 0",
+        "# HELP rpc_client_call_duration_seconds Measures the duration of an outgoing Remote Procedure Call (RPC).",
+        "# TYPE rpc_client_call_duration_seconds histogram",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0001\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.00025\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0005\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.001\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0025\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.005\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.01\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.025\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.05\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.1\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.25\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.5\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"1.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"2.5\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"5.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"10.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"30.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"60.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"+Inf\"} 0",
+        "rpc_client_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "# HELP rpc_server_call_duration_seconds Measures the duration of an incoming Remote Procedure Call (RPC).",
+        "# TYPE rpc_server_call_duration_seconds histogram",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.0001\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.00025\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.0005\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.001\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.0025\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.005\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.01\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.025\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.05\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.1\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.25\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.5\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"1.0\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"2.5\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"5.0\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"10.0\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"30.0\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"60.0\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"+Inf\"} 1",
+        "rpc_server_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 0.00002",
+        "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0001\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.00025\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0005\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.001\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0025\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.005\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.01\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.025\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.05\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.1\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.25\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.5\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"1.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"2.5\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"5.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"10.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"30.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"60.0\"} 0",
+        "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"+Inf\"} 0",
+        "rpc_server_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "# HELP sector_humidity_ratio The humidity the sector reads.",
+        "# TYPE sector_humidity_ratio gauge",
+        "sector_humidity_ratio{sector=\"south\"} 0.625",
+        "# HELP sector_reachable Whether the sector answers.",
+        "# TYPE sector_reachable gauge",
+        "sector_reachable{sector=\"south\"} 1",
+        "sector_reachable{sector=\"north\"} 0"
+      ]
+    },
+    {
+      "name": "a family declared and handed no sample is not written, and two readings of one family are one group, in their order",
+      "clauses": [
+        "7.8",
+        "12.2",
+        "12.3",
+        "12.8",
+        "12.9"
+      ],
+      "routers": [],
+      "declarations": [],
+      "counts": [],
+      "families": [
+        {
+          "as": "gauge",
+          "name": "app_idle",
+          "help": "Never handed."
+        },
+        {
+          "as": "gauge",
+          "name": "app_empty",
+          "help": "Handed no sample."
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "How many entries wait.",
+          "labelNames": [
+            "queue"
+          ]
+        }
+      ],
+      "readings": [
+        {
+          "family": "app_waiting",
+          "samples": [
+            {
+              "value": 2.0,
+              "labels": {
+                "queue": "second"
+              }
+            }
+          ]
+        },
+        {
+          "family": "app_empty",
+          "samples": []
+        },
+        {
+          "family": "app_waiting",
+          "samples": [
+            {
+              "value": 1.0,
+              "labels": {
+                "queue": "first"
+              }
+            }
+          ]
+        }
+      ],
+      "exposition": [
+        "# HELP app_waiting How many entries wait.",
+        "# TYPE app_waiting gauge",
+        "app_waiting{queue=\"second\"} 2",
+        "app_waiting{queue=\"first\"} 1",
+        "# HELP bead_exposition_samples_left_out Samples handed for a family that this exposition leaves out.",
+        "# TYPE bead_exposition_samples_left_out gauge",
+        "bead_exposition_samples_left_out{family=\"app_empty\"} 0",
+        "bead_exposition_samples_left_out{family=\"app_waiting\"} 0"
+      ]
+    },
+    {
+      "name": "an application's labels are written in the order its family declares them, whatever order a sample gives, their values and the help escaped",
+      "clauses": [
+        "12.4",
+        "12.8"
+      ],
+      "routers": [],
+      "declarations": [],
+      "counts": [],
+      "families": [
+        {
+          "as": "gauge",
+          "name": "app_reading",
+          "help": "A back\\slash, a \"quote\" and\na line feed.",
+          "labelNames": [
+            "zone",
+            "device"
+          ]
+        }
+      ],
+      "readings": [
+        {
+          "family": "app_reading",
+          "samples": [
+            {
+              "value": 1.0,
+              "labels": {
+                "device": "a\\b",
+                "zone": "say \"hi\""
+              }
+            },
+            {
+              "value": 2.0,
+              "labels": {
+                "zone": "two\nlines",
+                "device": "café"
+              }
+            },
+            {
+              "value": 3.0,
+              "labels": {
+                "zone": "",
+                "device": ""
+              }
+            },
+            {
+              "value": 4.0,
+              "labels": {
+                "zone": "say \"hi\"",
+                "device": "a\\b"
+              }
+            }
+          ]
+        }
+      ],
+      "exposition": [
+        "# HELP app_reading A back\\\\slash, a \"quote\" and\\na line feed.",
+        "# TYPE app_reading gauge",
+        "app_reading{zone=\"say \\\"hi\\\"\",device=\"a\\\\b\"} 1",
+        "app_reading{zone=\"two\\nlines\",device=\"café\"} 2",
+        "app_reading{zone=\"\",device=\"\"} 3",
+        "# HELP bead_exposition_samples_left_out Samples handed for a family that this exposition leaves out.",
+        "# TYPE bead_exposition_samples_left_out gauge",
+        "bead_exposition_samples_left_out{family=\"app_reading\"} 1"
+      ]
+    },
+    {
+      "name": "an application's value is written as ECMAScript writes its double, and one that is not finite as NaN, +Inf or -Inf",
+      "clauses": [
+        "12.5"
+      ],
+      "routers": [],
+      "declarations": [],
+      "counts": [],
+      "families": [
+        {
+          "as": "gauge",
+          "name": "app_value",
+          "help": "A value.",
+          "labelNames": [
+            "at"
+          ]
+        },
+        {
+          "as": "counter",
+          "name": "app_grown_total",
+          "help": "A count."
+        }
+      ],
+      "readings": [
+        {
+          "family": "app_value",
+          "samples": [
+            {
+              "value": 0.1,
+              "labels": {
+                "at": "0"
+              }
+            },
+            {
+              "value": -2.5,
+              "labels": {
+                "at": "1"
+              }
+            },
+            {
+              "value": -0.0,
+              "labels": {
+                "at": "2"
+              }
+            },
+            {
+              "value": 1e+20,
+              "labels": {
+                "at": "3"
+              }
+            },
+            {
+              "value": 1e+21,
+              "labels": {
+                "at": "4"
+              }
+            },
+            {
+              "value": 1.2345678901234568e+20,
+              "labels": {
+                "at": "5"
+              }
+            },
+            {
+              "value": 1e-06,
+              "labels": {
+                "at": "6"
+              }
+            },
+            {
+              "value": 1e-07,
+              "labels": {
+                "at": "7"
+              }
+            },
+            {
+              "value": 5e-324,
+              "labels": {
+                "at": "8"
+              }
+            },
+            {
+              "value": 1.7976931348623157e+308,
+              "labels": {
+                "at": "9"
+              }
+            },
+            {
+              "value": 9007199254740992.0,
+              "labels": {
+                "at": "10"
+              }
+            },
+            {
+              "value": "NaN",
+              "labels": {
+                "at": "11"
+              }
+            },
+            {
+              "value": "+Inf",
+              "labels": {
+                "at": "12"
+              }
+            },
+            {
+              "value": "-Inf",
+              "labels": {
+                "at": "13"
+              }
+            }
+          ]
+        },
+        {
+          "family": "app_grown_total",
+          "samples": [
+            {
+              "value": "+Inf"
+            }
+          ]
+        }
+      ],
+      "exposition": [
+        "# HELP app_grown_total A count.",
+        "# TYPE app_grown_total counter",
+        "app_grown_total +Inf",
+        "# HELP app_value A value.",
+        "# TYPE app_value gauge",
+        "app_value{at=\"0\"} 0.1",
+        "app_value{at=\"1\"} -2.5",
+        "app_value{at=\"2\"} 0",
+        "app_value{at=\"3\"} 100000000000000000000",
+        "app_value{at=\"4\"} 1e+21",
+        "app_value{at=\"5\"} 123456789012345680000",
+        "app_value{at=\"6\"} 0.000001",
+        "app_value{at=\"7\"} 1e-7",
+        "app_value{at=\"8\"} 5e-324",
+        "app_value{at=\"9\"} 1.7976931348623157e+308",
+        "app_value{at=\"10\"} 9007199254740992",
+        "app_value{at=\"11\"} NaN",
+        "app_value{at=\"12\"} +Inf",
+        "app_value{at=\"13\"} -Inf",
+        "# HELP bead_exposition_samples_left_out Samples handed for a family that this exposition leaves out.",
+        "# TYPE bead_exposition_samples_left_out gauge",
+        "bead_exposition_samples_left_out{family=\"app_grown_total\"} 0",
+        "bead_exposition_samples_left_out{family=\"app_value\"} 0"
+      ]
+    },
+    {
+      "name": "a sample at fault is left out alone and counted under its family: a label not its family's, one of them missing, a counter's value NaN or under 0, or a series its family holds",
+      "clauses": [
+        "8.1",
+        "8.1.4",
+        "12.8",
+        "12.9",
+        "12.9.1",
+        "12.9.2",
+        "12.9.3"
+      ],
+      "routers": [],
+      "declarations": [],
+      "counts": [],
+      "families": [
+        {
+          "as": "gauge",
+          "name": "sector_reachable",
+          "help": "Whether the sector answers.",
+          "labelNames": [
+            "sector"
+          ]
+        },
+        {
+          "as": "counter",
+          "name": "app_lost_total",
+          "help": "What found no room.",
+          "labelNames": [
+            "queue"
+          ]
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "How many entries wait."
+        },
+        {
+          "as": "gauge",
+          "name": "app_misnamed",
+          "help": "Every sample at fault.",
+          "labelNames": [
+            "queue"
+          ]
+        }
+      ],
+      "readings": [
+        {
+          "family": "sector_reachable",
+          "samples": [
+            {
+              "value": 1.0,
+              "labels": {
+                "sector": "north"
+              }
+            },
+            {
+              "value": 0.0,
+              "labels": {
+                "sector": "north"
+              }
+            },
+            {
+              "value": 1.0,
+              "labels": {
+                "sector": "south"
+              }
+            },
+            {
+              "value": 1.0,
+              "labels": {
+                "zone": "east"
+              }
+            },
+            {
+              "value": 1.0
+            },
+            {
+              "value": 1.0,
+              "labels": {
+                "sector": "west",
+                "zone": "west"
+              }
+            }
+          ]
+        },
+        {
+          "family": "app_lost_total",
+          "samples": [
+            {
+              "value": "NaN",
+              "labels": {
+                "queue": "a"
+              }
+            },
+            {
+              "value": -1.0,
+              "labels": {
+                "queue": "b"
+              }
+            },
+            {
+              "value": 4.0,
+              "labels": {
+                "queue": "c"
+              }
+            },
+            {
+              "value": -0.0,
+              "labels": {
+                "queue": "d"
+              }
+            },
+            {
+              "value": 2.0,
+              "labels": {
+                "queue": "a"
+              }
+            }
+          ]
+        },
+        {
+          "family": "app_waiting",
+          "samples": [
+            {
+              "value": "NaN"
+            },
+            {
+              "value": 7.0
+            }
+          ]
+        },
+        {
+          "family": "app_waiting",
+          "samples": [
+            {
+              "value": 5.0
+            }
+          ]
+        },
+        {
+          "family": "app_misnamed",
+          "samples": [
+            {
+              "value": 1.0,
+              "labels": {
+                "Queue": "a"
+              }
+            }
+          ]
+        }
+      ],
+      "exposition": [
+        "# HELP app_lost_total What found no room.",
+        "# TYPE app_lost_total counter",
+        "app_lost_total{queue=\"c\"} 4",
+        "app_lost_total{queue=\"d\"} 0",
+        "app_lost_total{queue=\"a\"} 2",
+        "# HELP app_waiting How many entries wait.",
+        "# TYPE app_waiting gauge",
+        "app_waiting NaN",
+        "# HELP bead_exposition_samples_left_out Samples handed for a family that this exposition leaves out.",
+        "# TYPE bead_exposition_samples_left_out gauge",
+        "bead_exposition_samples_left_out{family=\"app_lost_total\"} 2",
+        "bead_exposition_samples_left_out{family=\"app_misnamed\"} 1",
+        "bead_exposition_samples_left_out{family=\"app_waiting\"} 2",
+        "bead_exposition_samples_left_out{family=\"sector_reachable\"} 4",
+        "# HELP sector_reachable Whether the sector answers.",
+        "# TYPE sector_reachable gauge",
+        "sector_reachable{sector=\"north\"} 1",
+        "sector_reachable{sector=\"south\"} 1"
+      ]
+    },
+    {
+      "name": "an application's family is refused as it is declared, for the first reason that applies, and declares nothing",
+      "clauses": [
+        "7.8",
+        "7.8.1",
+        "7.8.2",
+        "7.8.3",
+        "7.8.4",
+        "7.8.5",
+        "7.8.6",
+        "7.8.7"
+      ],
+      "routers": [
+        "server",
+        "client"
+      ],
+      "declarations": [],
+      "counts": [],
+      "families": [
+        {
+          "as": "gauge",
+          "name": "",
+          "help": "Read.",
+          "refused": "not a family name"
+        },
+        {
+          "as": "gauge",
+          "name": "1st",
+          "help": "Read.",
+          "refused": "not a family name"
+        },
+        {
+          "as": "gauge",
+          "name": "_waiting",
+          "help": "Read.",
+          "refused": "not a family name"
+        },
+        {
+          "as": "gauge",
+          "name": "app:waiting",
+          "help": "Read.",
+          "refused": "not a family name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_café",
+          "help": "Read.",
+          "refused": "not a family name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting\n",
+          "help": "Read.",
+          "refused": "not a family name"
+        },
+        {
+          "as": "gauge",
+          "name": "bead_café",
+          "help": "Read.",
+          "refused": "not a family name"
+        },
+        {
+          "as": "counter",
+          "name": "bead_waiting",
+          "help": "",
+          "refused": "a name kept"
+        },
+        {
+          "as": "gauge",
+          "name": "rpc_waiting",
+          "help": "Read.",
+          "refused": "a name kept"
+        },
+        {
+          "as": "gauge",
+          "name": "scrape_waiting",
+          "help": "Read.",
+          "refused": "a name kept"
+        },
+        {
+          "as": "gauge",
+          "name": "up",
+          "help": "Read.",
+          "refused": "a name kept"
+        },
+        {
+          "as": "counter",
+          "name": "app_waiting",
+          "help": "",
+          "refused": "a suffix of another type"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting_total",
+          "help": "Read.",
+          "refused": "a suffix of another type"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting_sum",
+          "help": "Read.",
+          "refused": "a suffix of another type"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting_count",
+          "help": "Read.",
+          "refused": "a suffix of another type"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting_bucket",
+          "help": "Read.",
+          "refused": "a suffix of another type"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting_created",
+          "help": "Read.",
+          "refused": "a suffix of another type"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "",
+          "refused": "no help"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": " \t ",
+          "refused": "no help"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "",
+          "labelNames": [
+            "le"
+          ],
+          "refused": "no help"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            "le",
+            "le"
+          ],
+          "refused": "not a label name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            "quantile"
+          ],
+          "refused": "not a label name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            "__name__"
+          ],
+          "refused": "not a label name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            "1st"
+          ],
+          "refused": "not a label name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            ""
+          ],
+          "refused": "not a label name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            "café"
+          ],
+          "refused": "not a label name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            "a:b"
+          ],
+          "refused": "not a label name"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "Read.",
+          "labelNames": [
+            "queue",
+            "at",
+            "queue"
+          ],
+          "refused": "a label named twice"
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "How many entries wait.",
+          "labelNames": [
+            "queue",
+            "_at",
+            "Queue"
+          ]
+        },
+        {
+          "as": "gauge",
+          "name": "app_waiting",
+          "help": "",
+          "refused": "a name held"
+        },
+        {
+          "as": "counter",
+          "name": "app_waiting_total",
+          "help": "Read.",
+          "refused": "a name held"
+        },
+        {
+          "as": "counter",
+          "name": "app_waiting",
+          "help": "Read.",
+          "refused": "a suffix of another type"
+        },
+        {
+          "as": "counter",
+          "name": "upper_total",
+          "help": "Read."
+        },
+        {
+          "as": "gauge",
+          "name": "upper",
+          "help": "Read.",
+          "refused": "a name held"
+        },
+        {
+          "as": "gauge",
+          "name": "App_waiting",
+          "help": "In another case."
+        },
+        {
+          "as": "gauge",
+          "name": "app_info",
+          "help": "Of a type 0.0.4 has not."
+        }
+      ],
+      "readings": [
+        {
+          "family": "app_waiting",
+          "samples": [
+            {
+              "value": 1.0,
+              "labels": {
+                "queue": "a",
+                "_at": "b",
+                "Queue": "c"
+              }
+            }
+          ]
+        },
+        {
+          "family": "App_waiting",
+          "samples": [
+            {
+              "value": 2.0
+            }
+          ]
+        }
+      ],
+      "exposition": [
+        "# HELP App_waiting In another case.",
+        "# TYPE App_waiting gauge",
+        "App_waiting 2",
+        "# HELP app_waiting How many entries wait.",
+        "# TYPE app_waiting gauge",
+        "app_waiting{queue=\"a\",_at=\"b\",Queue=\"c\"} 1",
+        "# HELP bead_client_call_handled_total Each call this side made, as it ended, by its outcome.",
+        "# TYPE bead_client_call_handled_total counter",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"ENVELOPE_MALFORMED\",rpc_status_code=\"ENVELOPE_MALFORMED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"LAYOUT_UNSUPPORTED\",rpc_status_code=\"LAYOUT_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"KIND_UNSUPPORTED\",rpc_status_code=\"KIND_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"ENVELOPE_TOO_LARGE\",rpc_status_code=\"ENVELOPE_TOO_LARGE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNKNOWN\",rpc_status_code=\"DESTINATION_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SERVICE_UNKNOWN\",rpc_status_code=\"SERVICE_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_UNKNOWN\",rpc_status_code=\"PROCEDURE_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CALL_UNKNOWN\",rpc_status_code=\"CALL_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SUBSCRIPTION_UNKNOWN\",rpc_status_code=\"SUBSCRIPTION_UNKNOWN\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SUBSCRIPTION_UNSUPPORTED\",rpc_status_code=\"SUBSCRIPTION_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"ACCESS_DENIED\",rpc_status_code=\"ACCESS_DENIED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CREDENTIAL_UNSUPPORTED\",rpc_status_code=\"CREDENTIAL_UNSUPPORTED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CHUNK_INVALID\",rpc_status_code=\"CHUNK_INVALID\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"CREDIT_EXCEEDED\",rpc_status_code=\"CREDIT_EXCEEDED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PAYLOAD_UNDECODABLE\",rpc_status_code=\"PAYLOAD_UNDECODABLE\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"TRANSFER_STALLED\",rpc_status_code=\"TRANSFER_STALLED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_LOST\",rpc_status_code=\"DESTINATION_LOST\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"application\",rpc_status_code=\"application\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"_OTHER\",rpc_status_code=\"_OTHER\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"timeout\",rpc_status_code=\"timeout\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"closed\",rpc_status_code=\"closed\"} 0",
+        "bead_client_call_handled_total{rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 0",
+        "# HELP bead_client_call_started_total Each call this side made, as its router took it.",
+        "# TYPE bead_client_call_started_total counter",
+        "bead_client_call_started_total{rpc_method=\"_OTHER\"} 0",
+        "# HELP bead_exposition_samples_left_out Samples handed for a family that this exposition leaves out.",
+        "# TYPE bead_exposition_samples_left_out gauge",
+        "bead_exposition_samples_left_out{family=\"App_waiting\"} 0",
+        "bead_exposition_samples_left_out{family=\"app_waiting\"} 0",
+        "# HELP bead_server_call_handled_total Each call this side answered, as it ended, by its outcome.",
+        "# TYPE bead_server_call_handled_total counter",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_MALFORMED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"LAYOUT_UNSUPPORTED\",rpc_status_code=\"LAYOUT_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"KIND_UNSUPPORTED\",rpc_status_code=\"KIND_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_TOO_LARGE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNKNOWN\",rpc_status_code=\"DESTINATION_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SERVICE_UNKNOWN\",rpc_status_code=\"SERVICE_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_UNKNOWN\",rpc_status_code=\"PROCEDURE_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CALL_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"SUBSCRIPTION_UNKNOWN\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"SUBSCRIPTION_UNSUPPORTED\",rpc_status_code=\"SUBSCRIPTION_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"SESSION_REQUIRED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"ACCESS_DENIED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CREDENTIAL_UNSUPPORTED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CHUNK_INVALID\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"CREDIT_EXCEEDED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"PAYLOAD_UNDECODABLE\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"TRANSFER_STALLED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"PAYLOAD_INVALID\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"DESTINATION_LOST\",rpc_status_code=\"DESTINATION_LOST\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"application\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"_OTHER\",rpc_status_code=\"_OTHER\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"cancelled\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",rpc_status_code=\"closed\"} 0",
+        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 0",
+        "# HELP bead_server_call_started_total Each call this side answered, as its request opened it.",
+        "# TYPE bead_server_call_started_total counter",
+        "bead_server_call_started_total{rpc_method=\"_OTHER\"} 0",
+        "# HELP rpc_client_call_duration_seconds Measures the duration of an outgoing Remote Procedure Call (RPC).",
+        "# TYPE rpc_client_call_duration_seconds histogram",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0001\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.00025\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0005\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.001\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0025\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.005\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.01\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.025\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.05\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.1\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.25\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.5\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"1.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"2.5\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"5.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"10.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"30.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"60.0\"} 0",
+        "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"+Inf\"} 0",
+        "rpc_client_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0",
+        "# HELP rpc_server_call_duration_seconds Measures the duration of an incoming Remote Procedure Call (RPC).",
+        "# TYPE rpc_server_call_duration_seconds histogram",
         "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0001\"} 0",
         "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.00025\"} 0",
         "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\",le=\"0.0005\"} 0",

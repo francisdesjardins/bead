@@ -3,8 +3,12 @@ what each exit of a call or a notification the interop service's server reaches 
 (spec/debugging.md, sections 7 to 12; decision 0013). The registry is written here a third time,
 beside the two sides, by the companion's rules."""
 
+import math
+import re
+
 import make_conversations as talk
 from conformance import CODES, write_json
+from details import es
 from make_identities import folded
 from spec_version import debugging_version
 
@@ -63,6 +67,7 @@ FAMILIES = {
     'bead_client_call_handled_total': ('counter', 'Each call this side made, as it ended, by its outcome.'),
     'bead_client_call_started_total': ('counter', 'Each call this side made, as its router took it.'),
     'bead_client_subscriptions_dropped_total': ('counter', 'Each subscription this side opened, ended other than by its own cancel.'),
+    'bead_exposition_samples_left_out': ('gauge', 'Samples handed for a family that this exposition leaves out.'),
     'bead_notifications_heard_total': ('counter', 'Each notification heard under a subscription this side holds.'),
     'bead_notifications_sent_total': ('counter', 'Each notification for one subscription, handed to its transport or not.'),
     'bead_server_call_handled_total': ('counter', 'Each call this side answered, as it ended, by its outcome.'),
@@ -71,6 +76,8 @@ FAMILIES = {
     'rpc_client_call_duration_seconds': ('histogram', 'Measures the duration of an outgoing Remote Procedure Call (RPC).'),
     'rpc_server_call_duration_seconds': ('histogram', 'Measures the duration of an incoming Remote Procedure Call (RPC).'),
 }
+
+LEFT_OUT = 'bead_exposition_samples_left_out'
 
 MEDIA_TYPE = 'text/plain; version=0.0.4; charset=utf-8'
 
@@ -88,6 +95,15 @@ def escaped(value):
     return value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
 
 
+def number(value):
+    """An application's value as 12.5 writes it: a finite double by ECMAScript's Number::toString."""
+    return es(value) if math.isfinite(value) else 'NaN' if math.isnan(value) else '+Inf' if value > 0 else '-Inf'
+
+
+def helped(text):
+    return text.replace('\\', '\\\\').replace('\n', '\\n')
+
+
 def seconds(microseconds):
     """A _sum as 12.5 writes it: whole seconds, and the microseconds under one, their trailing zeros
     dropped, never an exponent."""
@@ -102,6 +118,8 @@ class Registry:
     def __init__(self, maximum=1000):
         self.maximum = maximum
         self.names = {}
+        # the application's families, by name: its type, its help and its labels (7.8)
+        self.own = {}
         # the addresses each group of families names, for its ceiling (7.4)
         self.declared = {'client': set(), 'server': set(), 'notification': set()}
         # (role, address) -> {'started', 'ended': {(outcome, code): {'buckets', 'sum'}}}
@@ -153,6 +171,55 @@ class Registry:
         if way == 'notification':
             self.heard.setdefault(address, 0)
             self.dropped_series('client', address)
+
+    def declare_family(self, kind, name, text, labels):
+        """A family of the application's own, or Refused for the first of 7.8's reasons that applies."""
+        stem = name.removesuffix('_total')
+        suffixes = ('_total', '_sum', '_count', '_bucket', '_created')
+
+        if not re.fullmatch('[A-Za-z][A-Za-z0-9_]*', name):
+            raise Refused('not a family name')
+
+        if name == 'up' or name.startswith(('bead_', 'rpc_', 'scrape_')):
+            raise Refused('a name kept')
+
+        if not name.endswith('_total') if kind == 'counter' else name.endswith(suffixes):
+            raise Refused('a suffix of another type')
+
+        if stem in {held.removesuffix('_total') for held in self.own}:
+            raise Refused('a name held')
+
+        if not text.strip('\t '):
+            raise Refused('no help')
+
+        if not all(re.fullmatch('[A-Za-z_][A-Za-z0-9_]*', label) and not label.startswith('__')
+                   and label not in ('le', 'quantile') for label in labels):
+            raise Refused('not a label name')
+
+        if len(set(labels)) != len(labels):
+            raise Refused('a label named twice')
+
+        self.own[name] = (kind, text, labels)
+
+    def hand(self, readings):
+        """What an application hands to one exposition (12.8): each family's samples, and how many each
+        family handed has left out (12.9)."""
+        handed, left_out = {}, {}
+
+        for name, samples in readings:
+            kind, _, labels = self.own[name]
+            left_out.setdefault(name, 0)
+
+            for value, given in samples:
+                series = name + (self.labels({label: given[label] for label in labels}) if labels else '') \
+                    if set(given) == set(labels) else None
+
+                if series is None or kind == 'counter' and not value >= 0 or series in handed.get(name, {}):
+                    left_out[name] += 1
+                else:
+                    handed.setdefault(name, {})[series] = value
+
+        return handed, left_out
 
     def dropped_series(self, role, address):
         dropped = self.dropped[role].setdefault(address, {})
@@ -249,18 +316,18 @@ class Registry:
         return {series: f'{series} {seconds(value) if "_sum{" in series else value}'
                 for name in sorted(FAMILIES) for series, value in self.families()[name]}
 
-    def exposition(self):
-        """The text's lines, each to be ended by a line feed (12.2 to 12.6)."""
-        lines = []
-
-        for name, series in sorted(self.families().items()):
-            if series:
-                kind, text = FAMILIES[name]
-                lines += [f'# HELP {name} {text.replace(chr(92), chr(92) * 2).replace(chr(10), chr(92) + "n")}',
-                          f'# TYPE {name} {kind}']
-                lines += [f'{key} {seconds(value) if "_sum{" in key else value}' for key, value in series]
-
-        return lines
+    def exposition(self, readings=()):
+        """The text's lines, each to be ended by a line feed (12.2 to 12.6), with what an application
+        hands (12.8)."""
+        handed, left_out = self.hand(readings)
+        groups = {name: (*FAMILIES[name], [f'{key} {seconds(value) if "_sum{" in key else value}' for key, value in series])
+                  for name, series in self.families().items()}
+        groups[LEFT_OUT] = (*FAMILIES[LEFT_OUT], [f'{LEFT_OUT}{self.labels({"family": name})} {left_out[name]}'
+                                                  for name in sorted(left_out)])
+        groups |= {name: (*self.own[name][:2], [f'{key} {number(value)}' for key, value in samples.items()])
+                   for name, samples in handed.items()}
+        return [line for name, (kind, text, series) in sorted(groups.items()) if series
+                for line in (f'# HELP {name} {helped(text)}', f'# TYPE {name} {kind}', *series)]
 
 
 def series_count(registry):
@@ -306,11 +373,18 @@ NOTIFIER_DROPS = '10.3.5'
 FAMILY_TABLE, ROLES, LABELED, OUTCOME, UNDER_WAY = '8.1', '8.2', '8.3', '8.4', '8.5'
 DURATION, OBSERVED, BUCKETS = '11.1', '11.2', '11.3'
 # the rows of a table an exposition writes whole: 7.2's items, a declaration's families by its role; 7.6's,
-# the codes of a procedure's families; 8.1's, the ten families, their help and their type; 8.4's, the
+# the codes of a procedure's families; 8.1's, the families, their help and their type; 8.4's, the
 # labels of each outcome; 11.3's, the buckets' bounds, each its le
 AS_RESOLVER, AS_REQUESTER, AS_HEARER = '7.2.1', '7.2.2', '7.2.3'
 CODES_SERVER, CODES_CLIENT, CODES_NOTIFIER, CODES_HEARER = '7.6.1', '7.6.2', '7.6.3', '7.6.4'
-FAMILY_ROWS = [f'{FAMILY_TABLE}.{row}' for row in range(1, 11)]
+# 8.1's row of the exposition's own gauge, which a count never writes, and the ten a count does
+LEFT_OUT_ROW = f'{FAMILY_TABLE}.4'
+FAMILY_ROWS = [f'{FAMILY_TABLE}.{row}' for row in range(1, 12) if row != 4]
+# 7.8's reasons, in their order, and 12.9's
+FAMILY_DECLARED, KEEPS_NONE = '7.8', '7.9'
+FAMILY_REASONS = [f'{FAMILY_DECLARED}.{row}' for row in range(1, 8)]
+HANDED, LEAVES_OUT = '12.8', '12.9'
+FAULTS = [f'{LEAVES_OUT}.{item}' for item in range(1, 4)]
 BUCKET_ROWS = [f'{BUCKETS}.{row}' for row in range(1, 20)]
 ENDING_ROWS = [f'{OUTCOME}.{row}' for row in range(1, 7)]
 EXPOSED, GROUPED, ORDERED, LABELS, NUMBERS, LINES = '12.1', '12.2', '12.3', '12.4', '12.5', '12.6'
@@ -359,6 +433,20 @@ def notified(router, outcome, service, procedure):
 def dropped(router, end, service, procedure, code=None):
     return {'router': router, 'dropped': end, 'serviceId': service, 'procedureId': procedure,
             **({'code': code} if code else {})}
+
+
+def family(way, name, text, labels=(), refused=None):
+    return {'as': way, 'name': name, 'help': text, **({'labelNames': list(labels)} if labels else {}),
+            **({'refused': refused} if refused else {})}
+
+
+def sample(value, **labels):
+    """A sample as the file writes it: a value JSON has no number for by its name in the text."""
+    return {'value': float(value) if math.isfinite(value) else number(value), **({'labels': labels} if labels else {})}
+
+
+def reading(name, *samples):
+    return {'family': name, 'samples': list(samples)}
 
 
 def play(routers, declarations, counts, maximum=None):
@@ -506,13 +594,85 @@ EXPOSITIONS = [
      [PAST_CEILING, CEILING], 1, ['client', 'server'],
      [notification(0, 1, 10, 'ticks'), resolver(1, 1, 11, 'tick', notifies=True, refused='past the ceiling'),
       resolver(1, 1, 12, 'login')], []),
+    ('an application\'s families are written with Bead\'s, by their names, two of them from one reading',
+     [REGISTRY, FAMILY_DECLARED, FAMILY_TABLE, GROUPED, ORDERED, LABELS, NUMBERS, LINES, HANDED], None, ['server'],
+     [resolver(SERVER, 1, 1, 'echo')], [answered(SERVER, 'result', microseconds=20, service=1, procedure=1)],
+     [family('gauge', 'sector_reachable', 'Whether the sector answers.', ['sector']),
+      family('counter', 'commands_ended_total', 'The commands, by how they ended.', ['command', 'outcome']),
+      family('gauge', 'app_waiting', 'How many entries wait.'),
+      family('gauge', 'sector_humidity_ratio', 'The humidity the sector reads.', ['sector'])],
+     [reading('sector_reachable', sample(1, sector='south'), sample(0, sector='north')),
+      reading('sector_humidity_ratio', sample(0.625, sector='south')),
+      reading('app_waiting', sample(3)),
+      reading('commands_ended_total', sample(7, command='open', outcome='done'), sample(0, command='open', outcome='refused'))]),
+    ('a family declared and handed no sample is not written, and two readings of one family are one group, in their order',
+     [FAMILY_DECLARED, GROUPED, ORDERED, HANDED, LEAVES_OUT], None, [], [], [],
+     [family('gauge', 'app_idle', 'Never handed.'), family('gauge', 'app_empty', 'Handed no sample.'),
+      family('gauge', 'app_waiting', 'How many entries wait.', ['queue'])],
+     [reading('app_waiting', sample(2, queue='second')), reading('app_empty'), reading('app_waiting', sample(1, queue='first'))]),
+    ('an application\'s labels are written in the order its family declares them, whatever order a sample gives, their values and the help escaped',
+     [LABELS, HANDED], None, [], [], [],
+     [family('gauge', 'app_reading', 'A back\\slash, a "quote" and\na line feed.', ['zone', 'device'])],
+     [reading('app_reading', sample(1, device='a\\b', zone='say "hi"'), sample(2, zone='two\nlines', device='caf\u00e9'),
+              sample(3, zone='', device=''), sample(4, zone='say "hi"', device='a\\b'))]),
+    ('an application\'s value is written as ECMAScript writes its double, and one that is not finite as NaN, +Inf or -Inf',
+     [NUMBERS], None, [], [], [],
+     [family('gauge', 'app_value', 'A value.', ['at']), family('counter', 'app_grown_total', 'A count.')],
+     [reading('app_value', *(sample(value, at=str(at)) for at, value in enumerate((
+         0.1, -2.5, -0.0, 1e20, 1e21, 123456789012345680000.0, 1e-6, 1e-7, 5e-324, 1.7976931348623157e308, 9007199254740993.0,
+         math.nan, math.inf, -math.inf)))),
+      reading('app_grown_total', sample(math.inf))]),
+    ('a sample at fault is left out alone and counted under its family: a label not its family\'s, one of them missing, a counter\'s value NaN or under 0, or a series its family holds',
+     [FAMILY_TABLE, LEFT_OUT_ROW, HANDED, LEAVES_OUT, *FAULTS], None, [], [], [],
+     [family('gauge', 'sector_reachable', 'Whether the sector answers.', ['sector']),
+      family('counter', 'app_lost_total', 'What found no room.', ['queue']), family('gauge', 'app_waiting', 'How many entries wait.'),
+      family('gauge', 'app_misnamed', 'Every sample at fault.', ['queue'])],
+     [reading('sector_reachable', sample(1, sector='north'), sample(0, sector='north'), sample(1, sector='south'),
+              sample(1, zone='east'), sample(1), sample(1, sector='west', zone='west')),
+      reading('app_lost_total', sample(math.nan, queue='a'), sample(-1, queue='b'), sample(4, queue='c'), sample(-0.0, queue='d'),
+              sample(2, queue='a')),
+      reading('app_waiting', sample(math.nan), sample(7)), reading('app_waiting', sample(5)),
+      reading('app_misnamed', sample(1, Queue='a'))]),
+    ('an application\'s family is refused as it is declared, for the first reason that applies, and declares nothing',
+     [FAMILY_DECLARED, *FAMILY_REASONS], None, ['server', 'client'], [], [],
+     [family(way, name, text, labels, refused) for way, name, text, labels, refused in [
+         ('gauge', '', 'Read.', [], 'not a family name'), ('gauge', '1st', 'Read.', [], 'not a family name'),
+         ('gauge', '_waiting', 'Read.', [], 'not a family name'), ('gauge', 'app:waiting', 'Read.', [], 'not a family name'),
+         ('gauge', 'app_caf\u00e9', 'Read.', [], 'not a family name'), ('gauge', 'app_waiting\n', 'Read.', [], 'not a family name'),
+         ('gauge', 'bead_caf\u00e9', 'Read.', [], 'not a family name'),
+         ('counter', 'bead_waiting', '', [], 'a name kept'), ('gauge', 'rpc_waiting', 'Read.', [], 'a name kept'),
+         ('gauge', 'scrape_waiting', 'Read.', [], 'a name kept'), ('gauge', 'up', 'Read.', [], 'a name kept'),
+         ('counter', 'app_waiting', '', [], 'a suffix of another type'),
+         *(('gauge', f'app_waiting_{suffix}', 'Read.', [], 'a suffix of another type') for suffix in ('total', 'sum', 'count', 'bucket', 'created')),
+         ('gauge', 'app_waiting', '', [], 'no help'), ('gauge', 'app_waiting', ' \t ', [], 'no help'), ('gauge', 'app_waiting', '', ['le'], 'no help'),
+         *(('gauge', 'app_waiting', 'Read.', labels, 'not a label name') for labels in (
+             ['le', 'le'], ['quantile'], ['__name__'], ['1st'], [''], ['caf\u00e9'], ['a:b'])),
+         ('gauge', 'app_waiting', 'Read.', ['queue', 'at', 'queue'], 'a label named twice'),
+         ('gauge', 'app_waiting', 'How many entries wait.', ['queue', '_at', 'Queue'], None),
+         ('gauge', 'app_waiting', '', [], 'a name held'), ('counter', 'app_waiting_total', 'Read.', [], 'a name held'),
+         ('counter', 'app_waiting', 'Read.', [], 'a suffix of another type'),
+         ('counter', 'upper_total', 'Read.', [], None), ('gauge', 'upper', 'Read.', [], 'a name held'),
+         ('gauge', 'App_waiting', 'In another case.', [], None), ('gauge', 'app_info', 'Of a type 0.0.4 has not.', [], None)]],
+     [reading('app_waiting', sample(1, queue='a', _at='b', Queue='c')), reading('App_waiting', sample(2))]),
 ]
 
 
-def exposition_entry(name, clauses, maximum, routers, declarations, counts):
+def exposition_entry(name, clauses, maximum, routers, declarations, counts, families=(), readings=()):
     registry = play(routers, declarations, counts, maximum)
+
+    for declared in families:
+        try:
+            registry.declare_family(declared['as'], declared['name'], declared['help'], declared.get('labelNames', []))
+        except Refused as refused:
+            assert declared.get('refused') == str(refused), (declared, refused)
+        else:
+            assert 'refused' not in declared, declared
+
+    handed = [(each['family'], [(float(given['value']), given.get('labels', {})) for given in each['samples']]) for each in readings]
     return {'name': name, 'clauses': clauses, **({'maximumProcedures': maximum} if maximum else {}),
-            'routers': routers, 'declarations': declarations, 'counts': counts, 'exposition': registry.exposition()}
+            'routers': routers, 'declarations': declarations, 'counts': counts,
+            **({'families': list(families), 'readings': list(readings)} if families else {}),
+            'exposition': registry.exposition(handed)}
 
 
 # ── The exits ───────────────────────────────────────────────────────────────────────────────────
@@ -903,6 +1063,7 @@ document = {
         'An exposition is a registry played on its own. maximumProcedures, where given, is its ceiling (7.4), else its default. routers are the routers it is given, each by its side, client or server, in their order; a declaration or a count names its router by its index among them.',
         'declarations are made in their order (7.2): as is how the procedure is declared, resolver, its resolver registered, notifies true when its procedure notifies; requester, a requester made; notification, a notification registered, on the side that hears. refused, where given, is the reason the declaration is refused (7.3), which declares nothing. serviceRevision, where given, is its service\'s revision; left out, it is 1.',
         'counts are counted in their order, each on its router. A call, answered or made, is counted whole, from its start to its end, by its outcome, its code when it has one, which 8.4 writes as its rpc_status_code, and as its error_type where its role makes it an error, and its microseconds; one with no outcome started, and is under way. A notification sent or failed counts at the side that notifies, heard at the side that hears; dropped is a subscription dropped at that end, notifies or hears, in the family of its role, by its code when it has one. A count with no serviceId and procedureId is _OTHER\'s.',
+        'families, where given, are the families the application declares on the registry (7.8), in their order: as is gauge or counter, through declareGauge or declareCounter; labelNames, left out, is none; refused, where given, is the reason the declaration is refused, which declares nothing. readings are what it hands to the exposition (12.8), in their order: the family by its name and its samples, each its value, NaN, +Inf or -Inf as a string, and its labels, left out where it has none.',
         'exposition is the text the registry writes then: these lines, each ended by a line feed.',
         'An exit is a conversation of the interop service\'s server (conversations.json), played as it is, its steps, its limits, its pacing and its relay those of conversations.json, its server given a registry of its own, with its default ceiling, through the option its router takes, metricsRegistry, MetricsRegistry. The server declares to it as it is built: each procedure it offers as a resolver, ticks as one that notifies, and clock, the command it calls, as a requester.',
         'counted is the series that moved since the case began, or since the last counted, and those a histogram\'s first count writes: each by the line the exposition writes for it, with its value, in the exposition\'s order; every other series is unmoved, and none is gone. It follows a step the server takes, an expect, a report, an advance or a close, and a player reads the exposition on its core\'s scheduler once the step before it settled. As the case begins, once the server is built, every series written is at 0.',

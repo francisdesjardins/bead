@@ -1969,33 +1969,71 @@ def sample_of(line, where):
     return family, name, dict(pairs), value
 
 
-def check_exposition(lines, where):
+# the exposition's own gauge (8.1), and a value as 12.5 writes an application's
+LEFT_OUT = 'bead_exposition_samples_left_out'
+VALUE = re.compile(r'NaN|[+-]Inf|0|-?(?:[1-9][0-9]*(?:\.[0-9]*[1-9])?|0\.[0-9]*[1-9])(?:e[+-][1-9][0-9]*)?')
+
+
+def own_series_of(line, where, family):
+    """The series of a line whose labels are its family's own, in the order they are declared: an
+    application's, or the exposition's own gauge."""
+    name, kind, labels = family
+    pairs = ','.join(rf'{label}="(?:[^"\\\n]|\\[\\"n])*"' for label in labels)
+    found = re.fullmatch(rf'({name}{chr(92) + "{" + pairs + chr(92) + "}" if labels else ""}) (\S+)', line)
+
+    if found is None or VALUE.fullmatch(found.group(2)) is None:
+        problems.append(f'{where}: {line!r} is not {name}, its labels {labels} and a value 12.5 writes')
+        return line
+
+    if kind == 'counter' and found.group(2).startswith(('NaN', '-')):
+        problems.append(f'{where}: {line!r} is a counter\'s, NaN or under 0 (12.9)')
+
+    return found.group(1)
+
+
+def check_exposition(lines, where, own=()):
     """An exposition read as 0.0.4: its families in the order of their names, each one group under the
-    companion's help and type, and holding a series; each histogram's buckets rising to +Inf under the
+    companion's help and type, or those the application declared it with, and holding a series; each histogram's buckets rising to +Inf under the
     companion's bounds, then its _sum and its _count, their last, its handled count's; one of a call ended
     with no result written once it counted (7.5); no started count below its calls that ended."""
     written, index = [], 0
     histograms, handled, started = {}, {}, {}
+    declared = {each['name']: each for each in own if 'refused' not in each}
+    known = {**families, **{name: (each['as'], each.get('labelNames', []), each['help'].replace('\\', '\\\\').replace('\n', '\\n'))
+                            for name, each in declared.items()}}
 
     while index < len(lines):
         found = re.fullmatch(r'# HELP (\S+) (.*)', lines[index])
 
         if found is None or index + 1 >= len(lines) or lines[index + 1] != f'# TYPE {found.group(1)} ' \
-                f'{families.get(found.group(1), ("?",))[0]}' or found.group(1) not in families:
-            problems.append(f'{where}: line {index + 1} opens no family of debugging.md 8.1 with its # HELP and its # TYPE')
+                f'{known.get(found.group(1), ("?",))[0]}' or found.group(1) not in known:
+            problems.append(f'{where}: line {index + 1} opens no family of debugging.md 8.1, nor of the application\'s, with its '
+                            '# HELP and its # TYPE')
             return
 
         family = found.group(1)
         written.append(family)
 
-        if found.group(2) != families[family][2]:
-            problems.append(f'{where}: {family}\'s help is not debugging.md 8.1\'s')
+        if found.group(2) != known[family][2]:
+            problems.append(f'{where}: {family}\'s help is not the one it is declared with')
 
         index += 2
 
         # a family that holds no series is not written (12.2)
         if index >= len(lines) or lines[index].startswith('#'):
             problems.append(f'{where}: {family} is written with no series')
+
+        if family in declared or family == LEFT_OUT:
+            series = []
+
+            while index < len(lines) and not lines[index].startswith('#'):
+                series.append(own_series_of(lines[index], where, (family, *known[family][:2])))
+                index += 1
+
+            if len(set(series)) != len(series):
+                problems.append(f'{where}: {family} writes one series twice (12.9)')
+
+            continue
 
         while index < len(lines) and not lines[index].startswith('#'):
             sample = sample_of(lines[index], where)
@@ -2044,7 +2082,7 @@ def check_exposition(lines, where):
 
 
 for entry in named['expositions']:
-    check_exposition(entry['exposition'], f'expositions: {entry["name"]!r}')
+    check_exposition(entry['exposition'], f'expositions: {entry["name"]!r}', entry.get('families', []))
 
 for entry in named['exits']:
     for number, step in enumerate(entry['steps'], 1):
