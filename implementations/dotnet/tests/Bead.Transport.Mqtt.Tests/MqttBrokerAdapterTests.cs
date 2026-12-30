@@ -7,7 +7,6 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using System.Threading.Channels;
 using Bead.Tests;
 using MQTTnet;
 using MQTTnet.Adapter;
@@ -965,35 +964,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.DoesNotContain("sentinel", written, StringComparison.Ordinal);
     }
 
-    private sealed class DispatchContinuations : SynchronizationContext
-    {
-        private readonly Channel<(SendOrPostCallback Callback, object? State)> _posted = Channel.CreateUnbounded<(SendOrPostCallback, object?)>();
-
-        public override void Post(SendOrPostCallback callback, object? state)
-        {
-            _posted.Writer.TryWrite((callback, state));
-        }
-
-        public async Task RunOne()
-        {
-            var (callback, state) = await _posted.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
-
-            callback(state);
-        }
-
-        public async Task Until(Task task)
-        {
-            while (!task.IsCompleted)
-            {
-                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(Patience, Cancelled);
-                if (_posted.Reader.TryRead(out var posted))
-                {
-                    posted.Callback(posted.State);
-                }
-            }
-        }
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1001,6 +971,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        HeldConnectedClient? held = null;
         var adapter = AdapterOf((options) =>
         {
             return options with
@@ -1012,7 +983,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                         entered.TrySetResult();
                         await released.Task.WaitAsync(Patience, Cancelled);
                     };
-                    return client;
+                    return held = new HeldConnectedClient(client);
                 },
             };
         });
@@ -1024,20 +995,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await SubAckOf((link, 1));
         await subscribing.WaitAsync(Patience, Cancelled);
         _script.IsHoldingUnsubscribes = true;
-        var continuations = new DispatchContinuations();
-        var caller = SynchronizationContext.Current;
-        Task leaving;
 
-        SynchronizationContext.SetSynchronizationContext(continuations);
-        try
-        {
-            leaving = adapter.Unsubscribe(Inbox);
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(caller);
-        }
-
+        var leaving = adapter.Unsubscribe(Inbox);
         var unsubscribe = await link.Next<MqttUnsubscribePacket>();
         var publish = new MqttPublishPacket
         {
@@ -1052,9 +1011,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             await link.Write([.. EncodedOf(publish), .. EncodedOf(ack)]);
             await entered.Task.WaitAsync(Patience, Cancelled);
-            await continuations.RunOne();
-            await continuations.RunOne();
-            Assert.False(leaving.IsCompleted);
+            await Assert.IsAssignableFrom<Task>(held?.Unsubscribing).WaitAsync(Patience, Cancelled);
+            await StillPending(leaving);
             Assert.Empty(messages);
             if (isLost)
             {
@@ -1075,7 +1033,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 released.TrySetResult();
             }
 
-            await continuations.Until(leaving);
             await leaving.WaitAsync(Patience, Cancelled);
             if (isLost)
             {
@@ -2987,10 +2944,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             }
 
             await stopping.WaitAsync(AtOnce, Cancelled);
-            Assert.StartsWith(lost.Written is [0xE0, ..] ? "the link of ada was taken over" : "the link of ada went down", Assert.IsType<IOException>(await FailureOf(() =>
+
+            // * no down told, so what is left fails by its stop, never by a loss
+            Assert.Equal("the link of ada stopped", Assert.IsType<IOException>(await FailureOf(() =>
             {
                 return unwritten;
-            })).Message, StringComparison.Ordinal);
+            })).Message);
             await ReadOn((own, taken));
 
             if (!lost.IsKept && lost.Written.Length > 0)
@@ -7536,6 +7495,35 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Acknowledges before its stop's DISCONNECT the messages settled behind one left unsettled, in the order they came.</summary>
+    [Fact]
+    public async Task Acknowledges_before_its_stop_s_DISCONNECT_the_messages_settled_behind_one_left_unsettled_in_the_order_they_came_spec_15_26()
+    {
+        await using var own = await LinkedTo((options) => { return options with { ConnectTimeout = TimeSpan.FromSeconds(1) }; });
+
+        await own.Link.Write([.. new ushort[] { 9, 10, 11, 12 }.SelectMany((identifier) => { return EncodedOf(PublishOf((string.Join('/', Inbox), [7], identifier))); })]);
+        await Until(() => { return own.Messages.Count == 4; });
+
+        var messages = own.Messages.ToArray();
+
+        messages[3].Settle();
+        messages[1].Settle();
+        await Task.Delay(Moment, Cancelled);
+        Assert.Empty(own.Link.PacketsOf<MqttPubAckPacket>());
+        Assert.Equal(2, own.Adapter.Unsettled);
+
+        var stopping = own.Adapter.Stop();
+
+        await own.Link.Next<MqttDisconnectPacket>();
+
+        // * settled once its DISCONNECT went, never acknowledged
+        messages[0].Settle();
+        own.Link.EndWriting();
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.Equal([typeof(MqttConnectPacket), typeof(MqttPubAckPacket), typeof(MqttPubAckPacket), typeof(MqttDisconnectPacket)], own.Link.Packets.Select((packet) => { return packet.GetType(); }));
+        Assert.Equal([10, 12], own.Link.PacketsOf<MqttPubAckPacket>().Select((puback) => { return (int)puback.PacketIdentifier; }));
+    }
+
     [Fact]
     public async Task Acknowledges_its_messages_in_the_order_they_came_whatever_order_they_are_settled_in()
     {
@@ -9765,6 +9753,352 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             Assert.Matches("went down|was lost", failure.Message);
         }
+    }
+
+    // a context that keeps what it is posted until it is pumped, a user interface thread that is blocked say
+    private sealed class BlockedContext : SynchronizationContext
+    {
+        private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _posted = new();
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            _posted.Enqueue((callback, state));
+        }
+
+        public T Run<T>(Func<T> asked)
+        {
+            var previous = Current;
+
+            SetSynchronizationContext(this);
+
+            try
+            {
+                return asked();
+            }
+            finally
+            {
+                SetSynchronizationContext(previous);
+            }
+        }
+    }
+
+    /// <summary>Settles its MQTT stop though the context its publication and that stop were asked under runs nothing, each publication told what became of it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Settles_its_MQTT_stop_though_the_context_its_calls_were_asked_under_runs_nothing_each_publication_told_what_became_of_it_spec_15_24_15_26(bool isStopAskedUnderIt)
+    {
+        // * its bound far off, so that no wait of its stop ends by it
+        await using var own = await LinkedTo((options) => { return options with { ConnectTimeout = TimeSpan.FromSeconds(30) }; });
+        var context = new BlockedContext();
+        var taken = context.Run(() => { return own.Adapter.Publish(PublicationOf((0, 16))); });
+        var publish = await own.Link.Next<MqttPublishPacket>();
+        var lost = context.Run(() => { return own.Adapter.Publish(PublicationOf((1, 16))); });
+
+        await own.Link.Next<MqttPublishPacket>();
+
+        var stopping = isStopAskedUnderIt ? context.Run(own.Adapter.Stop) : own.Adapter.Stop();
+
+        // * its broker took the first, and its link ends behind that word
+        await own.Link.Write([0x40, 0x02, .. IdentifierOf(publish.PacketIdentifier)]);
+        own.Link.EndWriting();
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.Equal(new BrokerDown(), Assert.Single(own.Downs));
+        Assert.Equal(BrokerPublished.Taken, await taken.WaitAsync(Patience, Cancelled));
+        Assert.Matches("^the link of ada (went down|was lost)", Assert.IsType<IOException>(await FailureOf(() => { return lost; })).Message);
+    }
+
+    private static void SealWritesOf(MqttBrokerAdapter adapter)
+    {
+        var link = FieldOf<object>(adapter, "_link");
+        var streams = Assert.IsType<RacingStreamProvider>(link.GetType().GetProperty("Streams")?.GetValue(link));
+
+        Assert.NotNull(streams.Connected);
+        streams.Connected.Seal();
+    }
+
+    /// <summary>Settles the MQTT stop of an idle link and closes that link, though the context it was asked under runs nothing.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Settles_the_MQTT_stop_of_an_idle_link_and_closes_it_though_the_context_it_was_asked_under_runs_nothing_spec_15_26(bool isWebSocket)
+    {
+        // * its bound far off, so that its broker's end alone settles its stop
+        var connectTimeout = TimeSpan.FromSeconds(30);
+        var context = new BlockedContext();
+
+        if (isWebSocket)
+        {
+            await using var web = await WebSocketLinkOf((options) => { return options with { ConnectTimeout = connectTimeout }; });
+            var closing = context.Run(web.Adapter.Stop);
+
+            Assert.Equal((byte[])[0xE0, 2, 0, 0], await FramePayloadOf(web.Stream, 2));
+            Assert.Equal((byte[])[0x03, 0xE8], await FramePayloadOf(web.Stream, 8));
+            await web.Close((1000, ""));
+            await closing.WaitAsync(AtOnce, Cancelled);
+
+            return;
+        }
+
+        await using var own = await LinkedTo((options) => { return options with { ConnectTimeout = connectTimeout }; });
+        var stopping = context.Run(own.Adapter.Stop);
+
+        await own.Link.Next<MqttDisconnectPacket>();
+        own.Link.EndWriting();
+        await stopping.WaitAsync(AtOnce, Cancelled);
+        await own.Link.Closed.WaitAsync(AtOnce, Cancelled);
+    }
+
+    /// <summary>Settles its MQTT stop within two connectTimeouts though a listener of its down does not return, whether its reads or its own let-go found that loss.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Settles_its_MQTT_stop_within_two_connectTimeouts_though_a_listener_of_its_down_does_not_return_spec_15_26(bool isFoundByItsLetGo)
+    {
+        var connectTimeout = TimeSpan.FromSeconds(1);
+        using var released = new ManualResetEventSlim();
+        await using var own = await LinkedTo((options) => { return options with { ConnectTimeout = connectTimeout }; });
+
+        own.Adapter.Down += (_) =>
+        {
+            released.Wait(Cancelled);
+        };
+
+        try
+        {
+            Task left;
+
+            if (isFoundByItsLetGo)
+            {
+                left = own.Adapter.Subscribe(Name);
+                await own.Link.Next<MqttSubscribePacket>();
+
+                // * each write of its connection fails from here, and each read goes on
+                SealWritesOf(own.Adapter);
+            }
+            else
+            {
+                left = own.Adapter.Publish(PublicationOf((0, 16)));
+                await own.Link.Next<MqttPublishPacket>();
+            }
+
+            // * off this thread, which a stop that told its down on its caller's would hold
+            var stopping = Task.Run(own.Adapter.Stop, Cancelled);
+
+            if (!isFoundByItsLetGo)
+            {
+                own.Link.Cut();
+            }
+
+            await Until(() => { return !own.Downs.IsEmpty; });
+            await stopping.WaitAsync((2 * connectTimeout) + AtOnce, Cancelled);
+
+            // * settled without them; a subscription fails at a bound of its own besides
+            Assert.True(isFoundByItsLetGo || !left.IsCompleted);
+        }
+        finally
+        {
+            released.Set();
+        }
+    }
+
+    /// <summary>Fails a subscription by its link's loss, its down told first, where a write of its stop's let-go fails and nothing it reads tells that end.</summary>
+    [Fact]
+    public async Task Fails_a_subscription_by_its_MQTT_link_s_loss_its_down_told_where_a_write_of_its_stop_s_let_go_fails_and_nothing_it_reads_tells_that_end_spec_15_24()
+    {
+        await using var own = await LinkedTo((options) => { return options with { ConnectTimeout = TimeSpan.FromSeconds(30) }; });
+        var subscribing = own.Adapter.Subscribe(Name);
+
+        await own.Link.Next<MqttSubscribePacket>();
+
+        // * each write of its connection fails from here, and each read goes on
+        SealWritesOf(own.Adapter);
+        await own.Adapter.Stop().WaitAsync(Patience, Cancelled);
+        Assert.Equal(new BrokerDown(), Assert.Single(own.Downs));
+        Assert.Equal("the link of ada went down", Assert.IsType<IOException>(await FailureOf(() => { return subscribing; })).Message);
+    }
+
+    /// <summary>Tells its down before a subscription without its SUBACK fails with its link as that link ends at its stop, refused by no DISCONNECT of 0x87.</summary>
+    [Theory]
+    [InlineData(new byte[] { 0xE0, 0x01, 0x87 }, "^the link of ada was lost: DISCONNECT 0x87, Not authorized$")]
+    [InlineData(new byte[] { 0xE0, 0x01, 0x8E }, "^the link of ada was taken over$")]
+    [InlineData(new byte[0], "^the link of ada (went down|was lost)")]
+    public async Task Tells_its_down_before_a_subscription_without_its_SUBACK_fails_with_its_link_as_that_link_ends_at_its_stop_refused_by_no_DISCONNECT_of_0x87_spec_15_24_15_27(byte[] end, string said)
+    {
+        await using var own = await LinkedTo();
+
+        // * its UNSUBACK withheld, whose coming would have its stop ask its DISCONNECT
+        own.Script.IsHoldingUnsubscribes = true;
+
+        var subscribing = own.Adapter.Subscribe(Name);
+        var settledAtDown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        own.Adapter.Down += (_) =>
+        {
+            settledAtDown.TrySetResult(subscribing.IsCompleted);
+        };
+        await own.Link.Next<MqttSubscribePacket>();
+
+        var stopping = own.Adapter.Stop();
+
+        await own.Link.Next<MqttUnsubscribePacket>();
+
+        if (end.Length > 0)
+        {
+            await own.Link.Write(end);
+        }
+        else
+        {
+            own.Link.EndWriting();
+        }
+
+        Assert.False(await settledAtDown.Task.WaitAsync(Patience, Cancelled));
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.Matches(said, Assert.IsType<IOException>(await FailureOf(() => { return subscribing; })).Message);
+        Assert.Equal(new BrokerDown { IsTakenOver = end is [.., 0x8E] }, Assert.Single(own.Downs));
+    }
+
+    /// <summary>
+    /// Fails an unsubscription without its UNSUBACK by its link's loss, behind its down, or lets it go at an UNSUBACK that comes
+    /// during its stop, beside a subscription awaited (docs/support.md, Differences, "An application's own unsubscription
+    /// without its UNSUBACK as its MQTT 5 link stops").
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fails_by_its_MQTT_link_s_loss_behind_its_down_an_unsubscription_without_its_UNSUBACK_at_its_stop_beside_a_subscription_awaited_or_lets_it_go_at_an_UNSUBACK_that_comes_by_then_spec_15_26(bool isAnswered)
+    {
+        await using var own = await LinkedTo();
+
+        own.Script.IsHoldingUnsubscribes = true;
+
+        var subscribing = own.Adapter.Subscribe(Name);
+
+        await own.Link.Next<MqttSubscribePacket>();
+
+        var leaving = own.Adapter.Unsubscribe(Inbox);
+        var unsubscribe = await own.Link.Next<MqttUnsubscribePacket>();
+        var settledAtDown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        own.Adapter.Down += (_) =>
+        {
+            settledAtDown.TrySetResult(leaving.IsCompleted);
+        };
+
+        var stopping = own.Adapter.Stop();
+
+        // * its stop's own, that of the subscription
+        await own.Link.Next<MqttUnsubscribePacket>();
+        await StillPending(leaving);
+
+        if (isAnswered)
+        {
+            await own.Link.Send(new MqttUnsubAckPacket { PacketIdentifier = unsubscribe.PacketIdentifier, ReasonCodes = [MqttUnsubscribeReasonCode.Success] });
+            await leaving.WaitAsync(Patience, Cancelled);
+        }
+
+        own.Link.Cut();
+        Assert.Equal(isAnswered, await settledAtDown.Task.WaitAsync(Patience, Cancelled));
+        await stopping.WaitAsync(Patience, Cancelled);
+
+        if (!isAnswered)
+        {
+            Assert.Matches("^the link of ada (went down|was lost)", Assert.IsType<IOException>(await FailureOf(() => { return leaving; })).Message);
+        }
+
+        Assert.IsType<IOException>(await FailureOf(() => { return subscribing; }));
+    }
+
+    /// <summary>
+    /// Sends, in any order, what it is asked to publish as soon as its link says it is up, once its library's connect returned,
+    /// though the context it was asked under runs nothing (docs/support.md, Differences, "What is asked of an MQTT 5 adapter
+    /// between its CONNACK and its start's end").
+    /// </summary>
+    [Fact]
+    public async Task Sends_what_it_is_asked_to_publish_as_soon_as_its_MQTT_link_says_it_is_up_once_its_library_s_connect_returned_though_the_context_it_was_asked_under_runs_nothing_spec_15_24()
+    {
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var script = MqttScript.Start(options: new MqttScriptOptions { IsHalfOpen = true });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+        {
+            Id = Id,
+            Password = Password,
+            Uri = script.Uri,
+            ClientOf = (client) => { return new HeldConnectedClient(client) { Connecting = released.Task }; },
+        });
+        var starting = adapter.Start();
+        var link = await script.Link();
+
+        await link.Send(ScriptedLink.ConnAck());
+        await Until(() => { return adapter.IsLinked; });
+
+        var publishing = new BlockedContext().Run(() => { return Enumerable.Range(0, 8).Select((index) => { return adapter.Publish(PublicationOf((index, 16))); }).ToArray(); });
+
+        await StillPending(Task.WhenAny(publishing));
+        Assert.Empty(link.PacketsOf<MqttPublishPacket>());
+        released.SetResult();
+        await starting.WaitAsync(Patience, Cancelled);
+        await Until(() => { return link.PacketsOf<MqttPublishPacket>().Count == 8; });
+        Assert.Equal(Enumerable.Range(0, 8), IndexesOf(link).Order());
+
+        link.Cut();
+
+        foreach (var asked in publishing)
+        {
+            Assert.IsType<IOException>(await FailureOf(() => { return asked; }));
+        }
+
+        await adapter.Stop().WaitAsync(Patience, Cancelled);
+    }
+
+    /// <summary>Fails as stopped, no down told, what is left as its link is lost at its stop with no SUBACK nor PUBACK awaited, or once its DISCONNECT is asked.</summary>
+    [Fact]
+    public async Task Fails_as_stopped_no_down_told_what_is_left_as_its_MQTT_link_is_lost_at_its_stop_with_no_SUBACK_nor_PUBACK_awaited_or_once_its_DISCONNECT_is_asked_spec_15_24_15_26()
+    {
+        // * an unsubscription without its UNSUBACK
+        async Task Unsubscribing()
+        {
+            await using var own = await LinkedTo();
+
+            own.Script.IsHoldingUnsubscribes = true;
+
+            var leaving = own.Adapter.Unsubscribe(Name);
+
+            await own.Link.Next<MqttUnsubscribePacket>();
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+            await Until(() => { return !own.Messages.IsEmpty; });
+
+            // * held by the message left unsettled
+            await IsStopped((own, own.Adapter.Stop()), leaving);
+        }
+
+        // * publications without their PUBACK, its DISCONNECT asked behind what its broker does not read
+        async Task Publishing()
+        {
+            await using var own = await LinkedTo((options) => { return options with { ConnectTimeout = TimeSpan.FromSeconds(2) }; });
+
+            own.Link.Pause();
+
+            var publishing = Enumerable.Range(0, 64).Select((index) => { return own.Adapter.Publish(PublicationOf((index, 1_048_576))); }).ToArray();
+            var stopping = own.Adapter.Stop();
+            var link = FieldOf<object>(own.Adapter, "_link");
+
+            await Until(() => { return link.GetType().GetProperty("IsDisconnecting")?.GetValue(link) is true; });
+            await IsStopped((own, stopping), publishing[^1]);
+        }
+
+        static async Task IsStopped((OwnLink Own, Task Stopping) stopped, Task left)
+        {
+            await StillPending(stopped.Stopping);
+            stopped.Own.Link.Cut();
+            await stopped.Stopping.WaitAsync(Patience, Cancelled);
+            Assert.Equal("the link of ada stopped", Assert.IsType<IOException>(await FailureOf(() => { return left; })).Message);
+
+            // * its stop settled behind any down of that link
+            Assert.Empty(stopped.Own.Downs);
+        }
+
+        await Task.WhenAll(Unsubscribing(), Publishing());
     }
 
     [Fact]

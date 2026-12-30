@@ -85,6 +85,9 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
     /// <summary>What each publication's send fails with, none written; none unless told.</summary>
     public Exception? SendFailure { get; set; }
 
+    /// <summary>What its last UNSUBSCRIBE gives, once its UNSUBACK is read; none before one is asked.</summary>
+    public Task? Unsubscribing { get; private set; }
+
     /// <summary>Run as its link lets go of it, before it does; none unless told.</summary>
     public Action? LettingGo { get; set; }
 
@@ -151,7 +154,11 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
 
     public Task<MqttClientUnsubscribeResult> UnsubscribeAsync(MqttClientUnsubscribeOptions options, CancellationToken cancellationToken = default)
     {
-        return inner.UnsubscribeAsync(options, cancellationToken);
+        var unsubscribing = inner.UnsubscribeAsync(options, cancellationToken);
+
+        Unsubscribing = unsubscribing;
+
+        return unsubscribing;
     }
 
     public void Dispose()
