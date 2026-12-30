@@ -579,10 +579,10 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         return _notifications.TryGetValue(notification.Procedure.Address, out var held) && ReferenceEquals(held, HeldOf(notification));
     }
 
-    // a notification's copies are one to its router, which holds the first
+    // a notification's handles are one to its router, which holds the first
     private static INotificationLike HeldOf(INotificationLike notification)
     {
-        return notification is INotificationCopy copy ? copy.Held : notification;
+        return notification is INotificationHandle handle ? handle.Held : notification;
     }
 
     /// <inheritdoc/>
@@ -1004,7 +1004,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                         {
                             // ! its callbacks run apart from this turn: what waits for them is this subscription's,
                             // whichever the notification has by then
-                            Trigger = notification is INotificationCopy copy ? copy.Binding : notification.Trigger,
+                            Trigger = notification is INotificationHandle handle ? handle.Binding : notification.Trigger,
                             Hearing = _hearing.GetValueOrDefault(notification.Procedure.Address),
                         };
                         _callIds[notification] = callId;
@@ -1091,7 +1091,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                 {
                     // ! what came before its subscription ended is triggered: the gateway writes the end of a stream
                     // behind it. No callback hears it once the router is disposed
-                    return _core.IsDisposed && subscription.Notification is INotificationCopy
+                    return _core.IsDisposed && subscription.Notification is INotificationHandle
                         ? Task.FromResult<IReadOnlyList<Exception>>([])
                         : subscription.Trigger(payload);
                 },

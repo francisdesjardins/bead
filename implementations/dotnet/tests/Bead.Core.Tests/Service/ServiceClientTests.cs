@@ -494,7 +494,7 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
-    public async Task A_second_client_side_of_one_contract_is_judged_as_the_first_is_whatever_its_options_say()
+    public async Task A_second_client_side_of_one_contract_is_judged_by_its_rules_when_its_options_say_so_whatever_the_first_was_given()
     {
         await using var link = await ServiceLink.Open();
         var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
@@ -508,19 +508,39 @@ public sealed class ServiceClientTests
         var first = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
         var second = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client, new ServiceClientOptions<CheckedProcedures> { Validates = true });
 
-        Assert.Same(first.NotificationOf(CheckedProcedures.News), second.NotificationOf(CheckedProcedures.News));
+        // refused before it goes, where the first's reaches the server
+        Assert.Equal(((ushort)ProtocolCode.PayloadInvalid, FailureOrigin.Local), await RefusedBy(second));
+        Assert.Equal(((ushort)ProtocolCode.PayloadInvalid, FailureOrigin.Peer), await RefusedBy(first));
 
-        var refused = await Assert.ThrowsAsync<FailureException>(() =>
+        // asked for alike, one notification
+        Assert.Same(
+            first.NotificationOf(CheckedProcedures.News),
+            new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client).NotificationOf(CheckedProcedures.News));
+        Assert.Same(
+            second.NotificationOf(CheckedProcedures.News),
+            new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client, new ServiceClientOptions<CheckedProcedures> { Validates = true }).NotificationOf(CheckedProcedures.News));
+
+        // joining a subscription sends no request, so nothing is judged
+        await using var subscribed = await Registering(first, "flash");
+        await using var joined = await Registering(second, "");
+
+        static Task<INotificationRegistration> Registering(ServiceClient<CheckedProcedures> client, string payload)
         {
-            return second.NotificationOf(CheckedProcedures.News).Register("", (_) =>
+            return client.NotificationOf(CheckedProcedures.News).Register(payload, (_) =>
             {
                 return Task.CompletedTask;
             }).WaitAsync(Patience, Cancelled);
-        });
+        }
 
-        // by the server's own layer: the second judged nothing before it asked
-        Assert.Equal((ushort)ProtocolCode.PayloadInvalid, refused.Code);
-        Assert.Equal(FailureOrigin.Peer, refused.Origin);
+        static async Task<(ushort Code, FailureOrigin Origin)> RefusedBy(ServiceClient<CheckedProcedures> client)
+        {
+            var refused = await Assert.ThrowsAsync<FailureException>(() =>
+            {
+                return Registering(client, "");
+            });
+
+            return (refused.Code, refused.Origin);
+        }
     }
 
     [Fact]
