@@ -505,6 +505,11 @@ export const RULES = Object.freeze([
     areas: ['commits', 'typescript', 'examples'],
   },
   {
+    why: "the panel's debugging point case reads the TypeScript, C# and Rust interop servers",
+    patterns: ['implementations/typescript/src/__tests__/interop.test.ts'],
+    areas: TYPESCRIPT_RUNTIME,
+  },
+  {
     why: "the TypeScript side's runtime",
     patterns: ['implementations/typescript/**'],
     areas: TYPESCRIPT_RUNTIME,

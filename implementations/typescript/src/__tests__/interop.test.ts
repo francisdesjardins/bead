@@ -9,14 +9,16 @@ import type { AccessTokenProvider } from '../credentials/authenticating';
 // dependencies
 
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { WebSocket as WsWebSocket } from 'ws';
+import type { BackgroundMessage, ICallRecord } from '../../devtools/messages';
+import { createServerPort } from '../../devtools/server-port';
 import { INTEROP_SERVICE } from '../../interop/credentials';
 import { InteropClient, InteropProcedures } from '../../interop/generated/interop_bead';
 import { offerInteropClient } from '../../interop/handlers';
@@ -48,6 +50,7 @@ import {
 
 /** Where an interop server listens: over WebSocket, HTTP and its HTTP/JSON gateway. */
 interface IPorts {
+  debuggingPort?: number;
   gatewayPort?: number;
   httpPort: number;
   port: number;
@@ -93,6 +96,8 @@ const DOTNET = ((): string => {
 })();
 
 const HOST = '127.0.0.1';
+const DEBUGGING_TOKEN = randomBytes(32).toString('hex');
+const DEBUG_RECORDS = new URL('../../../../spec/debug-records.json', import.meta.url);
 
 /** Whether .NET answers, to build and start the C# server. */
 const HAS_DOTNET = spawnSync('dotnet', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -288,7 +293,8 @@ const fetchInOrder = (): FetchLike => {
  */
 const portsOfLine = (line: string): IPorts | undefined => {
   try {
-    const { gatewayPort, httpPort, port } = JSON.parse(line) as {
+    const { debuggingPort, gatewayPort, httpPort, port } = JSON.parse(line) as {
+      debuggingPort?: unknown;
       gatewayPort?: unknown;
       httpPort?: unknown;
       port?: unknown;
@@ -298,7 +304,12 @@ const portsOfLine = (line: string): IPorts | undefined => {
       return undefined;
     }
 
-    return typeof gatewayPort === 'number' ? { gatewayPort, httpPort, port } : { httpPort, port };
+    return {
+      httpPort,
+      port,
+      ...(typeof debuggingPort === 'number' ? { debuggingPort } : {}),
+      ...(typeof gatewayPort === 'number' ? { gatewayPort } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -392,21 +403,15 @@ const startTypeScriptServer = async (variable: string): Promise<ChildProcessWith
     }
   }
 
-  const server = spawn(process.execPath, ['interop/serve.ts'], {
+  return (await startServer(spawnTypeScriptServer(env))).server;
+};
+
+const spawnTypeScriptServer = (env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams => {
+  return spawn(process.execPath, ['interop/serve.ts'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)),
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-
-  server.stderr.pipe(process.stderr);
-
-  for await (const line of createInterface({ input: server.stdout })) {
-    if (portsOfLine(line) !== undefined) {
-      return server;
-    }
-  }
-
-  throw new Error('the TypeScript interop server ended before it said its port');
 };
 
 const isCapacityExceeded = (reason: unknown): boolean => {
@@ -1158,7 +1163,200 @@ const pathnameTrial = (
 // ! one worker plays the file in order: each server's describe over MQTT 5 links the broker's
 // `ts-client` and `ts-server`, which a second link of the same id at once takes over (MQTT 5.0
 // §3.1.4, 0x8E)
+// decision 0065 and debugging 14.4, 14.7 and 14.11
+const debuggingTrial = (portsOf: () => IPorts): void => {
+  test("the panel reads a debugging point's answered and refused calls", async () => {
+    const { debuggingPort, port } = portsOf();
+
+    if (debuggingPort === undefined) {
+      throw new Error('the interop server said no debuggingPort');
+    }
+
+    const panel = (token: string) => {
+      const failures: string[] = [];
+      const messages: BackgroundMessage[] = [];
+      const reader = createServerPort(
+        { port: debuggingPort, token },
+        {
+          onFailure: (reason) => {
+            failures.push(reason);
+          },
+        }
+      );
+
+      reader.onMessage((message) => {
+        messages.push(message as BackgroundMessage);
+      });
+      return { failures, messages, reader };
+    };
+    const stranger = panel('');
+    const tool = panel(DEBUGGING_TOKEN);
+    const caller = createWebSocketClient();
+
+    try {
+      stranger.reader.postMessage({ tabId: 1, type: 'panel' });
+      await expect
+        .poll(() => {
+          return stranger.failures;
+        })
+        .toEqual([expect.stringContaining('SESSION_REQUIRED')]);
+      expect(stranger.messages).toEqual([]);
+
+      tool.reader.postMessage({ tabId: 1, type: 'panel' });
+      await expect
+        .poll(() => {
+          return tool.messages;
+        })
+        .toEqual([
+          { type: 'page-connected' },
+          { sources: [{ id: 1, name: 'interop', protocol: 1, side: 'server' }], type: 'sources' },
+        ]);
+
+      const started = Date.now();
+      const interop = new InteropClient(caller);
+
+      await caller.connect({ host: HOST, port });
+      await expect(interop.echo('its payload')).resolves.toBe('its payload');
+      await expect(interop.broken(null)).rejects.toMatchObject({
+        code: ProtocolCode.PROCEDURE_FAILED,
+        scope: FailureScope.PROTOCOL,
+      });
+
+      const ended = Date.now();
+      const calls = (): ICallRecord[] => {
+        return tool.messages.flatMap((message) => {
+          if (message.type !== 'records') {
+            return [];
+          }
+
+          expect(message.dropped).toBe(0);
+
+          return message.records.filter((record) => {
+            return record.kind === 'call';
+          });
+        });
+      };
+
+      await expect
+        .poll(() => {
+          return calls().length;
+        })
+        .toBe(4);
+      expect(tool.failures).toEqual([]);
+
+      const { records } = JSON.parse(readFileSync(DEBUG_RECORDS, 'utf8')) as {
+        records: { name: string; record: string }[];
+      };
+      const vector = (name: string): ICallRecord => {
+        const row = records.find((entry) => {
+          return entry.name === name;
+        });
+
+        if (row === undefined) {
+          throw new Error('the debug records lack ' + name);
+        }
+
+        return JSON.parse(row.record) as ICallRecord;
+      };
+      const received = vector(
+        'a request received: its call, its connection and its procedure, and no payload'
+      );
+      const answered = vector('the answer it sent, with how long it took');
+      const refused = vector('what a resolver threw, by its message alone');
+      const observed = calls();
+      const connectionHandle = observed[0]?.connectionHandle;
+
+      expect(connectionHandle).toMatch(/^type=WS;ip=127\.0\.0\.1;port=\d+;ordinal=\d+$/u);
+
+      for (const [index, procedure] of [
+        InteropProcedures.echo.procedure,
+        InteropProcedures.broken.procedure,
+      ].entries()) {
+        const [rx, tx] = observed.filter((record) => {
+          return record.procedureId === procedure.procedureId;
+        });
+
+        if (rx === undefined || tx === undefined) {
+          throw new Error('the point did not tell both sides of the call');
+        }
+
+        const { callId, startedAt } = rx;
+        const endOf = index === 0 ? answered : refused;
+        const { procedureId, procedureName, serviceId, serviceRevision } = procedure;
+        const expected = {
+          callId,
+          connectionHandle,
+          procedureId,
+          procedureName,
+          serviceId,
+          serviceRevision,
+          startedAt,
+        };
+
+        expect(callId).toEqual(expect.any(Number));
+        expect(startedAt).toBeGreaterThanOrEqual(started);
+        expect(startedAt).toBeLessThanOrEqual(ended);
+        expect(tx.duration, JSON.stringify(tx)).toBeGreaterThanOrEqual(0);
+        expect(rx).toStrictEqual({ ...received, ...expected });
+        expect(tx).toStrictEqual({
+          ...endOf,
+          ...expected,
+          duration: tx.duration,
+          ...(endOf.error === undefined
+            ? {}
+            : {
+                error: {
+                  ...endOf.error,
+                  message: 'this procedure breaks, on purpose',
+                  name: 'Error',
+                },
+              }),
+        });
+      }
+
+      expect(
+        new Set(
+          observed.map(({ callId }) => {
+            return callId;
+          })
+        ).size
+      ).toBe(2);
+    } finally {
+      stranger.reader.disconnect();
+      tool.reader.disconnect();
+      await caller[Symbol.asyncDispose]();
+    }
+  });
+};
+
 test.describe.configure({ mode: 'default' });
+
+test.describe('the TypeScript server of the interop service', () => {
+  let ports: IPorts;
+  let server: ChildProcessWithoutNullStreams | undefined;
+
+  test.beforeAll(async () => {
+    const env = { ...process.env, BEAD_INTEROP_DEBUGGING_TOKEN: DEBUGGING_TOKEN };
+
+    // ! the broker's other server uses the same participant id
+    const { BEAD_AMQP_URL: _amqp, BEAD_MQTT_URL: _mqtt, ...local } = env as NodeJS.ProcessEnv;
+
+    ({ ports, server } = await startServer(spawnTypeScriptServer(local)));
+  });
+
+  test.afterAll(async () => {
+    if (server !== undefined) {
+      const exited = once(server, 'exit');
+
+      server.stdin.end();
+      await exited;
+    }
+  });
+
+  debuggingTrial(() => {
+    return ports;
+  });
+});
 
 test.describe('the C# server of the interop service', () => {
   test.skip(
@@ -1181,6 +1379,7 @@ test.describe('the C# server of the interop service', () => {
     ({ ports, server } = await startServer(
       spawn('dotnet', ['run', '--project', 'interop/Bead.Interop.Server'], {
         cwd: DOTNET,
+        env: { ...process.env, BEAD_INTEROP_DEBUGGING_TOKEN: DEBUGGING_TOKEN },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
     ));
@@ -1196,6 +1395,10 @@ test.describe('the C# server of the interop service', () => {
 
     server.stdin.end();
     await exited;
+  });
+
+  debuggingTrial(() => {
+    return ports;
   });
 
   gatewayTrials(() => {
@@ -1234,7 +1437,10 @@ test.describe('the Rust server of the interop service', () => {
     }
 
     ({ ports, server } = await startServer(
-      spawn(RUST_SERVER, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+      spawn(RUST_SERVER, [], {
+        env: { ...process.env, BEAD_INTEROP_DEBUGGING_TOKEN: DEBUGGING_TOKEN },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
     ));
   });
 
@@ -1247,6 +1453,10 @@ test.describe('the Rust server of the interop service', () => {
 
     server.stdin.end();
     await exited;
+  });
+
+  debuggingTrial(() => {
+    return ports;
   });
 
   gatewayTrials(() => {

@@ -17,6 +17,11 @@
 
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
+import {
+  createDebuggingPoint,
+  createDebugSources,
+  serverDebugSourceOf,
+} from '../src/debug/debugging-point';
 import { createHTTPServer } from '../src/http/http-server';
 import { createServer as createBeadServer } from '../src/server';
 import { createWebSocketServer } from '../src/websocket/websocket-server';
@@ -106,6 +111,19 @@ const address = await server.transport.start({
   port,
 });
 const httpAddress = await httpServer.transport.start({ address: '127.0.0.1', findOpenPort: true });
+const debuggingToken = process.env['BEAD_INTEROP_DEBUGGING_TOKEN'];
+
+const createDebuggingPointOf = (token: string): ReturnType<typeof createDebuggingPoint> => {
+  const sources = createDebugSources();
+
+  sources.register(serverDebugSourceOf(server, { name: 'interop' }));
+
+  return createDebuggingPoint(sources, { token });
+};
+const point = debuggingToken === undefined ? undefined : createDebuggingPointOf(debuggingToken);
+
+await point?.transport.start({ address: '127.0.0.1', port: 0 });
+
 const transcoding = await startTranscoding({
   origins,
   maximumBodyBytes: 1024,
@@ -115,6 +133,7 @@ const transcoding = await startTranscoding({
 process.stdout.write(
   `${JSON.stringify({
     gatewayPort: transcoding.port,
+    ...(point === undefined ? {} : { debuggingPort: point.transport.port }),
     httpPort: httpAddress.port,
     port: address.port,
     ...(mqttParticipant === undefined ? {} : { mqtt: ['interop-ts', 'interop-both'] }),
@@ -125,6 +144,7 @@ process.stdout.write(
 // served until whoever started it lets go of its input
 process.stdin.on('end', () => {
   void Promise.all([
+    point?.[Symbol.asyncDispose](),
     server[Symbol.asyncDispose](),
     httpServer[Symbol.asyncDispose](),
     transcoding[Symbol.asyncDispose](),

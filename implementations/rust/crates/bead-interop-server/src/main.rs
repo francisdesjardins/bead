@@ -23,11 +23,12 @@ use std::sync::Arc;
 
 use bead::{
     BrokerParticipant, BrokerParticipantOptions, BrokerTransportServer,
-    BrokerTransportServerOptions, ConnectionHandle, HttpServer, HttpServerOptions,
-    HttpTransportServerOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, RouterError,
-    RouterLimitsOptions, Server, ServerOptions, ServerTransport, SharedClock, SystemClock,
-    TransportServerStartOptions, WebSocketServer, WebSocketServerOptions,
-    WebSocketTransportServerOptions,
+    BrokerTransportServerOptions, ConnectionHandle, DebugSourceOptions, DebugSources,
+    DebuggingPointOptions, HttpServer, HttpServerOptions, HttpTransportServerOptions,
+    MqttBrokerAdapter, MqttBrokerAdapterOptions, RouterError, RouterLimitsOptions, Server,
+    ServerOptions, ServerTransport, SharedClock, SystemClock, TransportServerStartOptions,
+    WebSocketServer, WebSocketServerOptions, WebSocketTransportServerOptions,
+    create_debugging_point, server_debug_source_of,
 };
 use bead_interop::transcoding::{TranscodingFixture, TranscodingFixtureOptions, gateway_options};
 use bead_interop::{interop_credentials_of, offer_interop};
@@ -58,6 +59,12 @@ struct Served {
     port: u16,
     http_port: u16,
     mqtt: Option<Brokered>,
+    debugging: Option<Debugging>,
+}
+
+struct Debugging {
+    point: WebSocketServer,
+    port: u16,
 }
 
 // a participant over a broker, and a server over each of its transports
@@ -156,6 +163,38 @@ async fn transcoding_of(origins: Vec<String>) -> Result<TranscodingFixture, Stri
     TranscodingFixture::start(&TranscodingFixtureOptions::new(&gateway)).await
 }
 
+// the WebSocket server's debugging point, where the caller gives its token
+async fn debugging_of(server: &WebSocketServer) -> Result<Option<Debugging>, String> {
+    let Ok(token) = std::env::var("BEAD_INTEROP_DEBUGGING_TOKEN") else {
+        return Ok(None);
+    };
+    let sources = DebugSources::new();
+
+    sources.register(server_debug_source_of(
+        server.server(),
+        &DebugSourceOptions::new("interop"),
+    ));
+
+    let point = create_debugging_point(&sources, &DebuggingPointOptions::new(&token))
+        .map_err(|error| error.to_string())?;
+    let mut start = TransportServerStartOptions::default();
+
+    start.address = Some(HOST.to_owned());
+    start.port = Some(0);
+    start.find_open_port = Some(true);
+
+    let address = point
+        .transport()
+        .start(&start)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    Ok(Some(Debugging {
+        point,
+        port: address.port,
+    }))
+}
+
 // both servers, the interop service offered on each, started on the loopback: the WebSocket one on
 // `port`, any free one where it is 0, the HTTP one on any free one; then the gateway
 async fn served(port: u16) -> Result<Served, String> {
@@ -223,6 +262,7 @@ async fn served(port: u16) -> Result<Served, String> {
 
     let transcoding = transcoding_of(origins).await?;
     let mqtt = brokered(&server_options).await?;
+    let debugging = debugging_of(&server).await?;
 
     Ok(Served {
         server,
@@ -231,6 +271,7 @@ async fn served(port: u16) -> Result<Served, String> {
         port: address.port,
         http_port: http_address.port,
         mqtt,
+        debugging,
     })
 }
 
@@ -252,9 +293,16 @@ fn serve() -> Result<(), String> {
         String::new()
     };
 
+    let debugging = served
+        .debugging
+        .as_ref()
+        .map_or_else(String::new, |debugging| {
+            format!(r#","debuggingPort":{}"#, debugging.port)
+        });
+
     writeln!(
         said,
-        r#"{{"port":{},"httpPort":{},"gatewayPort":{}{mqtt}}}"#,
+        r#"{{"port":{},"httpPort":{},"gatewayPort":{}{mqtt}{debugging}}}"#,
         served.port, served.http_port, served.transcoding.port
     )
     .and_then(|()| said.flush())
@@ -270,6 +318,12 @@ fn serve() -> Result<(), String> {
         .map_err(|error| format!("its input not read: {error}"))?;
 
     runtime.block_on(async {
+        let debugging_outcome = if let Some(debugging) = served.debugging {
+            debugging.point.dispose().await
+        } else {
+            Ok(())
+        };
+
         let disposed = served.server.dispose();
         let http_disposed = served.http_server.dispose();
         let outcome = disposed.await;
@@ -292,6 +346,7 @@ fn serve() -> Result<(), String> {
             .and(http_outcome)
             .and(gateway_outcome)
             .and(broker_outcome)
+            .and(debugging_outcome)
             .map_err(|error| format!("not stopped: {error}"))
     })
 }
