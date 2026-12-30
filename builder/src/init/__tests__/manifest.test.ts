@@ -72,7 +72,6 @@ const OLDER = [
         `+    <PackageReference Include="FrancisDesjardins.Bead.Transport.WebSockets" Version="${version}" />`,
         `+    <PackageReference Include="FrancisDesjardins.Bead.Transport.Http" Version="${version}" />`,
         `+    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${version}" />`,
-        '+    <PackageReference Include="Google.Protobuf" Version="3.36.2" />',
         '+  <Target Name="FetchBeadRelease" BeforeTargets="Restore;CollectPackageReferences">',
         '+  </Target>',
       ];
