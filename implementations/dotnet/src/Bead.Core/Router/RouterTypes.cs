@@ -107,8 +107,8 @@ public sealed record Procedure
 /// <param name="Header">Its header.</param>
 public readonly record struct AdmissionRequest(string ConnectionHandle, RequestHeader Header)
 {
-    /// <summary>The receiving listener's caller address when known. It is transport metadata.</summary>
-    public CallerAddress? CallerAddress { get; init; }
+    /// <summary>The client's address of the request; none, nothing is known of it, and what screens by it refuses.</summary>
+    public ClientAddress? ClientAddress { get; init; }
 
     /// <summary>The call's session, as its credential resolved it; none when the call runs in none.</summary>
     public CallSession? Session { get; init; }
@@ -125,8 +125,8 @@ public readonly record struct AdmissionRequest(string ConnectionHandle, RequestH
 /// <summary>A request as the router hands it to a resolver: its payload still encoded.</summary>
 public sealed record RequestResolverProps
 {
-    /// <summary>The receiving listener's caller address when known. It is transport metadata.</summary>
-    public CallerAddress? CallerAddress { get; init; }
+    /// <summary>The client's address of the request; none, nothing is known of it, and what screens by it refuses.</summary>
+    public ClientAddress? ClientAddress { get; init; }
 
     /// <summary>The connection it came from.</summary>
     public required string ConnectionHandle { get; init; }

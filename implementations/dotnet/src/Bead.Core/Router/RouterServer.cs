@@ -13,9 +13,6 @@ namespace Bead;
 /// <param name="IsText">Whether they came as text; one given to a send as text is refused, no envelope (spec 15.1).</param>
 public readonly record struct TransportMessage(ReadOnlyMemory<byte> Bytes, bool IsText)
 {
-    /// <summary>The receiving listener's caller address when known. It is transport metadata.</summary>
-    public CallerAddress? CallerAddress { get; init; }
-
     /// <summary>
     /// The credential carried beside the envelope: over HTTP, the <c>Authorization</c> field of the
     /// <c>POST /bead</c> that carries a request; over a WebSocket, that of its connection's upgrade
@@ -32,13 +29,17 @@ public readonly record struct TransportMessage(ReadOnlyMemory<byte> Bytes, bool 
     public bool IsCredential { get; init; }
 
     /// <summary>
-    /// The address of what brought it, toward a server (spec 15.1): over HTTP its exchange's, read
-    /// as section 15.12 reads it; over a WebSocket its connection's; none where the transport names
-    /// none, and toward a client.
+    /// The client's address of what brought it, toward a server (spec 15.1): over HTTP its
+    /// exchange's, read as section 15.12 reads it; over a WebSocket or a broker its connection's; in
+    /// memory the one its client gave as it connected; none toward a client. A transport that gives
+    /// none leaves an access refused, an admission and a resolver with none.
     /// </summary>
-    public string? Address { get; init; }
+    public ClientAddress? ClientAddress { get; init; }
 
-    /// <summary>The port of what brought it, as <see cref="Address"/>; none where the transport names none.</summary>
+    /// <summary>
+    /// The port of what brought it, its socket's own: behind a proxy, the proxy's connection's (spec
+    /// 15.12); none where the transport names none.
+    /// </summary>
     public int? Port { get; init; }
 
     /// <summary>
@@ -52,7 +53,7 @@ public readonly record struct TransportMessage(ReadOnlyMemory<byte> Bytes, bool 
     {
         // ! a credential's own string reaches no log, no exception's message and no debugger (spec
         // 15.1): whether there is one, alone
-        builder.Append(CultureInfo.CurrentCulture, $"Bytes = {Bytes}, IsText = {IsText}, Address = {Address}, Port = {Port}, MayOvertake = {MayOvertake}, IsCredential = {IsCredential}, Credential = ");
+        builder.Append(CultureInfo.CurrentCulture, $"Bytes = {Bytes}, IsText = {IsText}, ClientAddress = {ClientAddress}, Port = {Port}, MayOvertake = {MayOvertake}, IsCredential = {IsCredential}, Credential = ");
         builder.Append(Credential is null ? "none" : "carried");
 
         return true;

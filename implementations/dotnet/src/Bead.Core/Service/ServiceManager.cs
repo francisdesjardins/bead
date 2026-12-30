@@ -254,9 +254,9 @@ public interface IRequestSerializerServer<TRequest, TResponse>
 /// <see cref="ProtocolCode.AccessDenied"/>. The router answers a refusal SESSION_REQUIRED of a
 /// call that presented a credential ACCESS_DENIED, its detail kept: the credential may hold, and
 /// its requester would withdraw it (spec 9.2, step 6). It is handed the request's connection, its
-/// header and its call's session alone, never a bearer credential its call came with: what its
-/// transport carried stays with the side, and a <see cref="CredentialScheme.Jwt"/> says its scheme
-/// alone (spec 13.1).
+/// client's address, its header and its call's session alone, never a bearer credential its call
+/// came with: what its transport carried stays with the side, and a
+/// <see cref="CredentialScheme.Jwt"/> says its scheme alone (spec 13.1).
 /// </summary>
 public sealed class BeforeRequest
 {
@@ -355,10 +355,10 @@ public sealed class BeforeRequest
             return null;
         }
 
-        // ! the connection, the header and the call's session alone, never a bearer credential its
-        // call came with (spec 13.1): what its transport carried stays here, and a JWT says its
-        // scheme alone. A procedure's header is made so at its reception already; a relay's
-        // beforeRoute is handed the request its handler keeps whole, for leg B
+        // ! the connection, the client's address, the header and the call's session alone, never a
+        // bearer credential its call came with (spec 13.1): what its transport carried stays here,
+        // and a JWT says its scheme alone. A procedure's header is made so at its reception already;
+        // a relay's beforeRoute is handed the request its handler keeps whole, for leg B
         var handed = request with { Header = CallSession.HandedHeaderOf(request.Header), TransportCredential = null };
 
         if (Admits(handed))
@@ -404,8 +404,8 @@ public sealed record RequestResolverDependencies<TRequest, TResponse>
 /// <typeparam name="TPayload">What it carries.</typeparam>
 public sealed record RequestProps<TPayload>
 {
-    /// <summary>The receiving listener's caller address when known. It is transport metadata.</summary>
-    public CallerAddress? CallerAddress { get; init; }
+    /// <summary>The client's address of the request, as its admission read it; none, nothing is known of it.</summary>
+    public ClientAddress? ClientAddress { get; init; }
 
     /// <summary>The connection it came from.</summary>
     public required string ConnectionHandle { get; init; }

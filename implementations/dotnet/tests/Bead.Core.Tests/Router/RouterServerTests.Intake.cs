@@ -140,14 +140,14 @@ public sealed partial class RouterServerTests
         {
             if (direction == DebugDirection.Rx)
             {
-                var from = traced.ConnectionHandle.Contains("ip=flooding;", StringComparison.Ordinal) ? "flooding" : "other";
+                var from = traced.ConnectionHandle.Contains("ip=192.0.2.1;", StringComparison.Ordinal) ? "flooding" : "other";
 
                 taken.Add($"{from} {traced.Header.CallId}");
             }
         };
         await memory.Start();
-        await flooding.Connect(new MemoryTransportClientConnectOptions { Server = memory, Address = "flooding", CancellationToken = Cancelled });
-        await other.Connect(new MemoryTransportClientConnectOptions { Server = memory, Address = "other", CancellationToken = Cancelled });
+        await flooding.Connect(new MemoryTransportClientConnectOptions { Server = memory, ClientAddress = new ClientAddress.Ip("192.0.2.1"), CancellationToken = Cancelled });
+        await other.Connect(new MemoryTransportClientConnectOptions { Server = memory, ClientAddress = new ClientAddress.Ip("192.0.2.2"), CancellationToken = Cancelled });
         await Settle();
 
         using (var held = HoldRouter())

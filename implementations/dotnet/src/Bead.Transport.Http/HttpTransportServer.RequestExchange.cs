@@ -389,8 +389,7 @@ public sealed partial class HttpTransportServer
             var address = _port.AddressOf(context);
             var handed = new TransportMessage(bytes, false)
             {
-                Address = address,
-                CallerAddress = address is null ? null : new CallerAddress.Ip(address),
+                ClientAddress = address is null ? null : new ClientAddress.Ip(address),
                 Port = context.Connection.RemotePort,
             };
 

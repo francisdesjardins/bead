@@ -793,7 +793,7 @@ public sealed class MemoryTransportClientTests
         };
 
         await server.Start();
-        await client.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "10.0.0.1", Port = 4_000, CancellationToken = Cancelled });
+        await client.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("10.0.0.1"), Port = 4_000, CancellationToken = Cancelled });
         await client.Reconnect(new TransportClientReconnectOptions { CancellationToken = Cancelled });
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
@@ -1389,15 +1389,15 @@ public sealed class MemoryTransportClientTests
 
         server.Connection += drawn.Add;
         await server.Start();
-        await client.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "h", Port = 1, CancellationToken = Cancelled });
+        await client.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("192.0.2.1"), Port = 1, CancellationToken = Cancelled });
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
-            return client.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "h", Port = 2, CancellationToken = Cancelled });
+            return client.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("192.0.2.1"), Port = 2, CancellationToken = Cancelled });
         });
 
         Assert.Equal("the transport client is already open", refused.Message);
         Assert.Equal(ReadyState.Open, client.ReadyState);
-        Assert.Equal(["type=MEMORY;ip=h;ordinal=1"], drawn);
+        Assert.Equal(["type=MEMORY;ip=192.0.2.1;ordinal=1"], drawn);
         Assert.Equal(1, Assert.Single(server.Clients).Port);
     }
 
@@ -1418,16 +1418,16 @@ public sealed class MemoryTransportClientTests
             told.Add($"closed {handle} {clean}");
         };
         await server.Start();
-        await client.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "h", Port = 7, CancellationToken = Cancelled });
+        await client.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("192.0.2.1"), Port = 7, CancellationToken = Cancelled });
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
-            return client.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "h", Port = 8, CancellationToken = Cancelled });
+            return client.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("192.0.2.1"), Port = 8, CancellationToken = Cancelled });
         });
         await client.Reconnect(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero), CancellationToken = Cancelled });
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
         Assert.Equal(ReadyState.Open, client.ReadyState);
-        Assert.Equal(["connection type=MEMORY;ip=h;ordinal=1", "closed type=MEMORY;ip=h;ordinal=1 False", "connection type=MEMORY;ip=h;ordinal=2"], told);
+        Assert.Equal(["connection type=MEMORY;ip=192.0.2.1;ordinal=1", "closed type=MEMORY;ip=192.0.2.1;ordinal=1 False", "connection type=MEMORY;ip=192.0.2.1;ordinal=2"], told);
         Assert.Equal(7, Assert.Single(server.Clients).Port);
     }
 
@@ -2076,7 +2076,7 @@ public sealed class MemoryTransportClientTests
         await using var server = new MemoryTransportServer();
         await using var other = new MemoryTransportServer();
         var signal = new CancellationToken(true);
-        var every = new MemoryTransportClientConnectOptions { Server = null!, Address = "a b", Port = 65_536, Timeout = TimeSpan.Zero, CancellationToken = signal };
+        var every = new MemoryTransportClientConnectOptions { Server = null!, ClientAddress = new ClientAddress.Broker("a b", TransportTypes.Broker), Port = 65_536, Timeout = TimeSpan.Zero, CancellationToken = signal };
 
         await server.Start();
         await other.Start();
@@ -2093,7 +2093,7 @@ public sealed class MemoryTransportClientTests
             (every with { Timeout = TimeSpan.FromSeconds(1) }, "Value cannot be null. (Parameter 'given')"),
 
             // its address before its port
-            (every with { Timeout = TimeSpan.FromSeconds(1), Server = other }, "an in-memory connect's address is visible ASCII but ';', at least one character (Parameter 'options')"),
+            (every with { Timeout = TimeSpan.FromSeconds(1), Server = other }, "an in-memory connect's client address is visible ASCII but ';', at least one character (Parameter 'options')"),
 
             // its port before its state
             (new MemoryTransportClientConnectOptions { Server = other, Port = 65_536, CancellationToken = signal }, "a port is from 0 to 65535, not 65536 (Parameter 'options')"),

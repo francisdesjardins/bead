@@ -446,6 +446,37 @@ public sealed partial class RouterServerTests
         Assert.Empty(told);
     }
 
+    // spec 14.3, 15.1
+    [Fact]
+    public async Task Hands_beforeRoute_the_address_of_leg_A_s_client()
+    {
+        var asked = new List<ClientAddress?>();
+
+        Start(new RouterServerOptions
+        {
+            Relay = new RelayOptions
+            {
+                BeforeRoute = new BeforeRequest((request) =>
+                {
+                    asked.Add(request.ClientAddress);
+
+                    return false;
+                }),
+            },
+        });
+        _transport.Open(First);
+        _transport.Open(Second);
+        Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { DestinationId = 7 });
+
+        var told = Told();
+
+        DeliverFrom(First, To(7, RequestOf(1)));
+        await Settle();
+
+        Assert.Equal([new ClientAddress.Ip(From)], asked);
+        Assert.Equal((From, (int?)FromPort), (Assert.Single(told).Address, told[0].Port));
+    }
+
     [Fact]
     public async Task Refuses_as_it_would_though_an_AccessRefused_listener_throws_the_throw_reported_with_its_connection()
     {

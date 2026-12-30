@@ -3470,7 +3470,7 @@ public sealed partial class RouterServerTests : IDisposable
         // an envelope, with the address and the port its transport hands beside it
         public void DeliverFrom(string connectionHandle, (byte[] Bytes, string Address, int Port) message)
         {
-            Hand(new TransportMessage(message.Bytes, false) { Address = message.Address, Port = message.Port }, connectionHandle);
+            Hand(new TransportMessage(message.Bytes, false) { ClientAddress = new ClientAddress.Ip(message.Address), Port = message.Port }, connectionHandle);
         }
 
         // an envelope, with what its transport carried beside it, and the address and the port it
@@ -3478,7 +3478,7 @@ public sealed partial class RouterServerTests : IDisposable
         public void CarryingFrom(string connectionHandle, (byte[] Bytes, string Carried, (string Address, int Port) From) message)
         {
             Hand(
-                new TransportMessage(message.Bytes, false) { Credential = message.Carried, Address = message.From.Address, Port = message.From.Port },
+                new TransportMessage(message.Bytes, false) { Credential = message.Carried, ClientAddress = new ClientAddress.Ip(message.From.Address), Port = message.From.Port },
                 connectionHandle);
         }
 

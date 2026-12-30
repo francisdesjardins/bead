@@ -1138,6 +1138,8 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
             _ = connection.Close(WebSocketCloseStatus.EndpointUnavailable);
         }
 
+        // its connection's, one for every envelope it brings
+        var clientAddress = address is null ? null : new ClientAddress.Ip(address);
         Exception? failure = null;
 
         try
@@ -1149,8 +1151,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
                 // * each envelope with its credential, and the address and port of its connection (spec 15.1)
                 _listeners.Tell(Message, (message with
                 {
-                    Address = address,
-                    CallerAddress = address is null ? null : new CallerAddress.Ip(address),
+                    ClientAddress = clientAddress,
                     Credential = credential,
                     Port = port,
                 }, connectionHandle));

@@ -878,14 +878,14 @@ public sealed class HttpGatewayTests
 
             var context = new DefaultHttpContext();
 
-            var callers = new List<CallerAddress?>();
+            var callers = new List<ClientAddress?>();
             service.Memory.Message += (message, _) =>
             {
                 var envelope = EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Server });
 
                 if (envelope?.Header is RequestHeader)
                 {
-                    callers.Add(message.CallerAddress);
+                    callers.Add(message.ClientAddress);
                 }
             };
 
@@ -905,7 +905,7 @@ public sealed class HttpGatewayTests
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
             Assert.Equal("{\"name\":\"2\",\"title\":\"A tale\"}", Encoding.UTF8.GetString(body.ToArray()));
             Assert.Equal([(address, 43210)], peers);
-            Assert.Equal(new CallerAddress.Ip(address), Assert.Single(callers));
+            Assert.Equal(new ClientAddress.Ip(address), Assert.Single(callers));
             await Until(() => { return service.Memory.Clients.Count == 0; });
         }
     }
@@ -3631,7 +3631,7 @@ public sealed class HttpGatewayTests
     public async Task Serves_a_request_pipelined_behind_an_answer_that_keeps_its_connection_in_its_turn()
     {
         var started = await Started((options) => { return options with { TrustedProxies = ["127.0.0.1"] }; });
-        var callers = new List<CallerAddress?>();
+        var callers = new List<ClientAddress?>();
 
         try
         {
@@ -3641,7 +3641,7 @@ public sealed class HttpGatewayTests
 
                 if (envelope?.Header is RequestHeader)
                 {
-                    callers.Add(message.CallerAddress);
+                    callers.Add(message.ClientAddress);
                 }
             };
 
@@ -3668,7 +3668,7 @@ public sealed class HttpGatewayTests
                 return answer[..3];
             }));
             Assert.DoesNotContain("connection: close", came.ToString(), StringComparison.OrdinalIgnoreCase);
-            Assert.Equal([new CallerAddress.Ip("198.51.100.4"), new CallerAddress.Ip("2001:db8::5")], callers);
+            Assert.Equal([new ClientAddress.Ip("198.51.100.4"), new ClientAddress.Ip("2001:db8::5")], callers);
         }
         finally
         {

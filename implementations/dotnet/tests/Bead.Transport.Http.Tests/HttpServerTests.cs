@@ -74,20 +74,20 @@ public sealed class HttpServerTests
     private static readonly HashSet<string> Kept = ["closedDestinations", "destinations"];
 
     [Fact]
-    public async Task Gives_the_HTTP_caller_address_to_its_admission_and_resolver()
+    public async Task Gives_the_HTTP_client_address_to_its_admission_and_resolver()
     {
         await using var connected = await ConnectHttp();
-        var address = new CallerAddress.Ip(Host);
+        var address = new ClientAddress.Ip(Host);
         connected.Server.Services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string>
         {
             BeforeRequest = new BeforeRequest((request) =>
             {
-                return request.CallerAddress == address;
+                return request.ClientAddress == address;
             }),
             Serializer = Text,
         })((request, response) =>
         {
-            return response.Answer(request.CallerAddress is CallerAddress.Ip ip ? ip.Address : "");
+            return response.Answer(request.ClientAddress is ClientAddress.Ip ip ? ip.Address : "");
         });
 
         var actual = await TextRequester(connected.Client.Services, Echo)("").WaitAsync(Patience, Cancelled);

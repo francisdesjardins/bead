@@ -538,6 +538,42 @@ public sealed class WebSocketServerTests
     }
 
     [Fact]
+    public async Task Gives_the_WebSocket_client_address_to_its_admission_and_resolver_its_request_whole_or_split()
+    {
+        await using var ends = new Ends(new WebSocketServer<string>(), new WebSocketClient());
+        var expected = new ClientAddress.Ip(Host);
+        var admitted = new ConcurrentQueue<ClientAddress?>();
+        var resolved = new ConcurrentQueue<ClientAddress?>();
+
+        ends.Server.Services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string>
+        {
+            BeforeRequest = new BeforeRequest((request) =>
+            {
+                admitted.Enqueue(request.ClientAddress);
+
+                return true;
+            }),
+            Serializer = Text,
+        })((request, response) =>
+        {
+            resolved.Enqueue(request.ClientAddress);
+
+            return response.Answer(request.Payload);
+        });
+        await Connect(ends.Client, await PortOf(ends.Server));
+
+        foreach (var length in new[] { 1, 300_000 })
+        {
+            var asked = new string('x', length);
+
+            Assert.Equal(asked, await ends.Client.Services.GetRequest(Echo, TextAsked)(asked).WaitAsync(Patience, Cancelled));
+        }
+
+        Assert.Equal([expected, expected], admitted);
+        Assert.Equal([expected, expected], resolved);
+    }
+
+    [Fact]
     public async Task WebSocketServer_closes_a_client_that_lets_a_command_go_unanswered_when_told_to()
     {
         await using var ends = new Ends(

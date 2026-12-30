@@ -28,15 +28,13 @@ public sealed record MemoryTransportClientConnectOptions
     public required MemoryTransportServer Server { get; init; }
 
     /// <summary>
-    /// The address its server hands with each envelope it sends, and names its connection by (spec
-    /// 15.13): a gateway's caller's, say; <c>local</c> when none. Visible ASCII but <c>;</c>, which
-    /// ends a handle's part, at least one character; any other is an <see cref="ArgumentException"/>
-    /// as the connect is asked, nothing changed.
+    /// The client's address its server hands with each envelope it sends, and names its connection by
+    /// (spec 15.13): that of the client a gateway connects for, say. When none, none is handed, and
+    /// the connection's handle says <c>local</c>. Its text is visible ASCII but <c>;</c>, which ends a
+    /// handle's part, at least one character; any other is an <see cref="ArgumentException"/> as the
+    /// connect is asked, nothing changed.
     /// </summary>
-    public string? Address { get; init; }
-
-    /// <summary>Caller metadata for a dedicated in-process link, such as a gateway's HTTP exchange.</summary>
-    public CallerAddress? CallerAddress { get; init; }
+    public ClientAddress? ClientAddress { get; init; }
 
     /// <summary>
     /// The port its server hands with each envelope it sends; none when none. From 0 to 65,535; any
@@ -190,8 +188,8 @@ public sealed class MemoryTransportClient : IClientTransport<MemoryTransportClie
     /// of the server's own. Refused with an <see cref="ObjectDisposedException"/> once disposed, its
     /// state kept, before anything else (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="MemoryTransportClientConnectOptions.Timeout"/> does not take, zero among them, or a port past its
-    /// range, and with an <see cref="ArgumentException"/> for an address
-    /// <see cref="MemoryTransportClientConnectOptions.Address"/> does not take, each of which leaves the state, and
+    /// range, and with an <see cref="ArgumentException"/> for a client's address
+    /// <see cref="MemoryTransportClientConnectOptions.ClientAddress"/> does not take, each of which leaves the state, and
     /// the target a reconnection replays, as they were; with an
     /// <see cref="InvalidOperationException"/> unless Uninitialized or Closed; and with an
     /// <see cref="OperationCanceledException"/>, nothing changed, when its token is cancelled
@@ -474,9 +472,9 @@ public sealed class MemoryTransportClient : IClientTransport<MemoryTransportClie
     // name, and a port of the range
     private static void AssertClient(MemoryTransportClientConnectOptions options)
     {
-        if (options.Address is { } address && !IsHandlePart(address))
+        if (options.ClientAddress is { } address && !IsHandlePart(address.Text))
         {
-            throw new ArgumentException("an in-memory connect's address is visible ASCII but ';', at least one character", nameof(options));
+            throw new ArgumentException("an in-memory connect's client address is visible ASCII but ';', at least one character", nameof(options));
         }
 
         if (options.Port is { } port && port is < 0 or > 65_535)
@@ -569,8 +567,7 @@ public sealed class MemoryTransportClient : IClientTransport<MemoryTransportClie
             var came = 0;
             var peer = new MemoryPeer
             {
-                Address = options.Address,
-                CallerAddress = options.CallerAddress,
+                ClientAddress = options.ClientAddress,
                 Port = options.Port,
                 Deliver = (connection, message) =>
                 {

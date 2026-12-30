@@ -454,7 +454,7 @@ public sealed partial class ServiceManagerTests
         Assert.Equal(Failure.OfProtocol(ProtocolCode.AccessDenied), router.Responses[0].Failure);
         Assert.All(seen, (request) =>
         {
-            Assert.Equal(["ConnectionHandle", "Header", "CallerAddress", "Session"], request.GetType().GetProperties().Select((property) =>
+            Assert.Equal(["ConnectionHandle", "Header", "ClientAddress", "Session"], request.GetType().GetProperties().Select((property) =>
             {
                 return property.Name;
             }));
@@ -1137,7 +1137,7 @@ public sealed partial class ServiceManagerTests
         await resolver.Handle(PropsOf(Encode(new Text("hi"))) with { IsAdmitted = true }).WaitAsync(Patience, Cancelled);
 
         Assert.Empty(asked);
-        Assert.Equal(["CallerAddress", "ConnectionHandle", "Header", "Payload", "Session", "Signal"], Assert.Single(handed));
+        Assert.Equal(["ClientAddress", "ConnectionHandle", "Header", "Payload", "Session", "Signal"], Assert.Single(handed));
         Assert.Equal(new Text("hi"), Assert.Single(router.Responses).Payload);
     }
 
@@ -1223,7 +1223,7 @@ public sealed partial class ServiceManagerTests
 
     // spec 13.1
     [Fact]
-    public void Hands_before_request_the_connection_the_header_and_the_call_s_session_alone_never_a_bearer_credential_its_call_came_with()
+    public void Hands_before_request_the_connection_the_client_s_address_the_header_and_the_call_s_session_alone_never_a_bearer_credential_its_call_came_with()
     {
         var handed = new List<AdmissionRequest>();
         var beforeRequest = new BeforeRequest((request) =>

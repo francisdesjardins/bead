@@ -671,8 +671,8 @@ public sealed class HttpGateway : IAsyncDisposable
         // what its stream notifies, where it is one
         var notified = served.Route.Notification is { } payload && AcceptsStream(request) ? payload : null;
         var isStream = notified is not null;
-        var callerIp = AddressOf(context);
-        var address = callerIp ?? "local";
+        var clientIp = AddressOf(context);
+        var address = clientIp ?? "local";
 
         if (Hold((address, isStream)) is { } bound)
         {
@@ -735,7 +735,7 @@ public sealed class HttpGateway : IAsyncDisposable
             }
 
             // 11. its binding, its reading, then its call
-            await Call(context, (served, target, body, notified, callerIp));
+            await Call(context, (served, target, body, notified, clientIp));
         }
         finally
         {
@@ -1145,9 +1145,9 @@ public sealed class HttpGateway : IAsyncDisposable
 
     // ── The call, transcoding 2 and 9 ───────────────────────────────────────────────────────────
 
-    private async Task Call(HttpContext context, (Served Served, string Target, byte[] Body, HttpPayload? Notified, string? CallerIp) call)
+    private async Task Call(HttpContext context, (Served Served, string Target, byte[] Body, HttpPayload? Notified, string? ClientIp) call)
     {
-        var (served, target, body, notified, callerIp) = call;
+        var (served, target, body, notified, clientIp) = call;
         var route = served.Route;
         var problems = new ProblemContext
         {
@@ -1216,8 +1216,7 @@ public sealed class HttpGateway : IAsyncDisposable
             await transport.Connect(
                 new MemoryTransportClientConnectOptions
                 {
-                    Address = callerIp ?? "local",
-                    CallerAddress = callerIp is null ? null : new CallerAddress.Ip(callerIp),
+                    ClientAddress = clientIp is null ? null : new ClientAddress.Ip(clientIp),
                     CancellationToken = context.RequestAborted,
                     Port = context.Connection.RemotePort,
                     Server = _options.Transport,

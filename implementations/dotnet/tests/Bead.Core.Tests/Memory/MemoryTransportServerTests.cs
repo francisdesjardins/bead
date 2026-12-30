@@ -98,9 +98,9 @@ public sealed class MemoryTransportServerTests
         Assert.Equal(TransportTypes.Memory, server.Type);
         Assert.Equal(new TransportServerAddress("local", 0), await server.Start());
 
-        await first.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "127.0.0.1", Port = 50_001, CancellationToken = Cancelled });
+        await first.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("127.0.0.1"), Port = 50_001, CancellationToken = Cancelled });
         await second.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
-        await third.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "::1", CancellationToken = Cancelled });
+        await third.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("::1"), CancellationToken = Cancelled });
 
         Assert.Equal(
             [
@@ -114,7 +114,7 @@ public sealed class MemoryTransportServerTests
         // stop and a start, which reset no rank
         await first.CloseConnection();
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
-        await first.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "127.0.0.1", Port = 50_001, CancellationToken = Cancelled });
+        await first.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("127.0.0.1"), Port = 50_001, CancellationToken = Cancelled });
         await second.Reconnect(new TransportClientReconnectOptions { CancellationToken = Cancelled });
         await server.Stop();
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
@@ -141,10 +141,10 @@ public sealed class MemoryTransportServerTests
         {
             var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
             {
-                return named.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = address, CancellationToken = Cancelled });
+                return named.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Broker(address, TransportTypes.Broker), CancellationToken = Cancelled });
             });
 
-            Assert.StartsWith("an in-memory connect's address", refused.Message, StringComparison.Ordinal);
+            Assert.StartsWith("an in-memory connect's client address", refused.Message, StringComparison.Ordinal);
         }
 
         foreach (var port in new[] { -1, 65_536 })
@@ -168,21 +168,21 @@ public sealed class MemoryTransportServerTests
         await using var server = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = new FakeTimeProvider(instant), Scheduler = scheduler });
         await using var given = new MemoryTransportClient();
         await using var none = new MemoryTransportClient();
-        var heard = new List<(string? Address, int? Port, string ConnectionHandle)>();
+        var heard = new List<(ClientAddress? ClientAddress, int? Port, string ConnectionHandle)>();
 
         server.Message += (message, connectionHandle) =>
         {
-            heard.Add((message.Address, message.Port, connectionHandle));
+            heard.Add((message.ClientAddress, message.Port, connectionHandle));
         };
         Assert.Equal(new TransportServerAddress("local", 0), await server.Start());
-        await given.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "203.0.113.7", Port = 50_123, CancellationToken = Cancelled });
+        await given.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("203.0.113.7"), Port = 50_123, CancellationToken = Cancelled });
         await none.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
         await given.Send(new TransportMessage(new byte[] { 1 }, false));
         await none.Send(new TransportMessage(new byte[] { 2 }, false));
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
         Assert.Equal(
-            [("203.0.113.7", 50_123, "type=MEMORY;ip=203.0.113.7;ordinal=1"), ("local", null, "type=MEMORY;ip=local;ordinal=2")],
+            [(new ClientAddress.Ip("203.0.113.7"), 50_123, "type=MEMORY;ip=203.0.113.7;ordinal=1"), (null, null, "type=MEMORY;ip=local;ordinal=2")],
             heard);
         Assert.Equal(
             [
@@ -205,7 +205,7 @@ public sealed class MemoryTransportServerTests
             refused.TrySetResult(refusal);
         };
         await transport.Start();
-        await caller.Connect(new MemoryTransportClientConnectOptions { Server = transport, Address = "198.51.100.4", Port = 61_000, CancellationToken = Cancelled });
+        await caller.Connect(new MemoryTransportClientConnectOptions { Server = transport, ClientAddress = new ClientAddress.Ip("198.51.100.4"), Port = 61_000, CancellationToken = Cancelled });
 
         var failed = await Assert.ThrowsAsync<FailureException>(() =>
         {
@@ -217,6 +217,26 @@ public sealed class MemoryTransportServerTests
         Assert.Equal(
             ("198.51.100.4", (int?)61_000, "type=MEMORY;ip=198.51.100.4;ordinal=1", ProtocolCode.CredentialUnsupported),
             (refusal.Address, refusal.Port, refusal.ConnectionHandle, refusal.Code));
+
+        // none given, none told: neither to the router nor by the access it refuses
+        var untold = new TaskCompletionSource<AccessRefusal>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        built.Router.AccessRefused += (later) =>
+        {
+            untold.TrySetResult(later);
+        };
+        await caller.CloseConnection();
+        await caller.Connect(new MemoryTransportClientConnectOptions { Server = transport, CancellationToken = Cancelled });
+        await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return new InteropClient(linked).Echo(JsonOf("hi")).WaitAsync(Patience, Cancelled);
+        });
+
+        var nameless = await untold.Task.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            ((string?)null, (int?)null, "type=MEMORY;ip=local;ordinal=2"),
+            (nameless.Address, nameless.Port, nameless.ConnectionHandle));
     }
 
     [Fact]

@@ -741,7 +741,7 @@ internal sealed partial class RouterCore : IDisposable
         {
             var props = new RequestResolverProps
             {
-                CallerAddress = answering.CallerAddress,
+                ClientAddress = answering.From.Address,
                 ConnectionHandle = target.ConnectionHandle,
                 Header = target.Header,
                 IsAdmitted = true,
@@ -997,8 +997,9 @@ internal sealed partial class RouterCore : IDisposable
         }
 
         var answering = _answeringCalls.Open(target);
-        answering.From = (message.Address, message.Port);
-        answering.CallerAddress = _side == RouterSide.Server ? message.CallerAddress : null;
+
+        // a server alone reads its client's; what a client's transport hands tells of no client
+        answering.From = (_side == RouterSide.Server ? message.ClientAddress : null, message.Port);
         var dispatched = (target, answering);
 
         // ! what its transport carried stands for ELSEWHERE alone, and stays here for any other: its
@@ -1110,7 +1111,7 @@ internal sealed partial class RouterCore : IDisposable
         }
 
         _handlers.AddOrUpdate(header, resolver);
-        Resolve(resolver, new Arrival(target, answering, payload) { Arrived = arrived, TransportCredential = carried, From = (message.Address, message.Port) });
+        Resolve(resolver, new Arrival(target, answering, payload) { Arrived = arrived, TransportCredential = carried, From = answering.From });
     }
 
     // a request past the calls its connection answers and those its resolvers outlive is refused;
@@ -1220,7 +1221,7 @@ internal sealed partial class RouterCore : IDisposable
             ProcedureId = header.ProcedureId,
             DestinationId = header.DestinationId,
             ConnectionHandle = connectionHandle,
-            Address = arrival.From.Address,
+            Address = arrival.From.Address?.Text,
             Port = arrival.From.Port,
         });
     }
@@ -1448,7 +1449,7 @@ internal sealed partial class RouterCore : IDisposable
         var (connectionHandle, header) = target;
 
         // routed, it is asked its admission, on its header and its call's session
-        var judged = RefusalOf(resolver, new AdmissionRequest(connectionHandle, header) { CallerAddress = answering.CallerAddress, Session = answering.Session, TransportCredential = answering.TransportCredential });
+        var judged = RefusalOf(resolver, new AdmissionRequest(connectionHandle, header) { ClientAddress = answering.From.Address, Session = answering.Session, TransportCredential = answering.TransportCredential });
 
         // the common call allocates nothing to wait with
         if (EventsToldOf(arrival) is not null)
@@ -2438,8 +2439,8 @@ internal sealed partial class RouterCore : IDisposable
 
         public string? TransportCredential { get; init; }
 
-        // the address and port of what brought it, as its transport handed them (spec 15.1)
-        public (string? Address, int? Port) From { get; init; }
+        // the client's address and the port of what brought it, as its transport handed them (spec 15.1)
+        public (ClientAddress? Address, int? Port) From { get; init; }
 
         // every member as the compiler writes it, but the credential, of which whether one was
         // carried; a header writes its credential's scheme alone

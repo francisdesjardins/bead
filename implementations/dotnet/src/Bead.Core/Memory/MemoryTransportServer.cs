@@ -163,7 +163,7 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
             {
                 return new TransportServerClient
                 {
-                    Address = connection.Address ?? Local,
+                    Address = connection.Address,
                     ConnectionHandle = connection.ConnectionHandle,
                     LastActivity = connection.LastActivity,
                     Port = connection.Port ?? 0,
@@ -385,9 +385,9 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
             var arrival = Interlocked.Increment(ref _arrivals);
             var connection = new MemoryConnection
             {
-                Address = peer.Address,
+                Address = peer.ClientAddress?.Text ?? Local,
                 Arrival = arrival,
-                ConnectionHandle = $"type={TransportTypes.Memory};ip={peer.Address ?? Local};ordinal={arrival}",
+                ConnectionHandle = $"type={TransportTypes.Memory};ip={peer.ClientAddress?.Text ?? Local};ordinal={arrival}",
                 Peer = peer,
                 Port = peer.Port,
                 Server = this,
@@ -416,8 +416,8 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
 
     /// <summary>
     /// What a client sent on its connection, copied already, with the credential it handed beside
-    /// it: told in a later turn, after what it sent before, with the address and the port its client
-    /// gave, or <c>local</c> and none (spec 15.1); heard by nobody once the server ended the
+    /// it: told in a later turn, after what it sent before, with the client's address and the port
+    /// it gave, or none (spec 15.1); heard by nobody once the server ended the
     /// connection.
     /// </summary>
     internal void Receive(MemoryConnection connection, TransportMessage message)
@@ -433,8 +433,7 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
 
             var told = message with
             {
-                Address = connection.Address ?? Local,
-                CallerAddress = connection.Peer.CallerAddress,
+                ClientAddress = connection.Peer.ClientAddress,
                 Port = connection.Port,
             };
 
@@ -529,10 +528,8 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
 /// </summary>
 internal sealed record MemoryPeer
 {
-    public CallerAddress? CallerAddress { get; init; }
-
-    /// <summary>The address its client gave as it connected; none for <c>local</c>.</summary>
-    public required string? Address { get; init; }
+    /// <summary>The client's address it gave as it connected; none for none.</summary>
+    public required ClientAddress? ClientAddress { get; init; }
 
     /// <summary>The port its client gave as it connected; none for none.</summary>
     public required int? Port { get; init; }
@@ -558,8 +555,8 @@ internal sealed class MemoryConnection
     /// <summary>Its handle.</summary>
     public required string ConnectionHandle { get; init; }
 
-    /// <summary>The address its client gave as it connected; none for <c>local</c>.</summary>
-    public required string? Address { get; init; }
+    /// <summary>The client's address in one text, <c>local</c> when its client gave none.</summary>
+    public required string Address { get; init; }
 
     /// <summary>The port its client gave as it connected; none for none.</summary>
     public required int? Port { get; init; }

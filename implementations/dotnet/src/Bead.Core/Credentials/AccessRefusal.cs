@@ -64,9 +64,9 @@ public sealed record AccessRefusal
     public required string ConnectionHandle { get; init; }
 
     /// <summary>
-    /// The address of what brought the request, as its transport handed it (spec 15.1): over HTTP
-    /// its exchange's, read as section 15.12 reads it; over a WebSocket its connection's; none where
-    /// its transport names none.
+    /// The client's address of the request, as its transport handed it (spec 15.1): over HTTP its
+    /// exchange's, read as section 15.12 reads it; over a WebSocket its connection's; over a broker
+    /// its participant's id; none where its transport hands none.
     /// </summary>
     public string? Address { get; init; }
 

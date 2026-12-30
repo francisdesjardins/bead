@@ -101,6 +101,9 @@ internal sealed class BrokerConnection
     private readonly BrokerConnectionSetup _setup;
     private readonly BrokerSequence _sequence;
     private readonly BrokerParts _parts;
+
+    // its connection's, one for every envelope it brings its server
+    private readonly ClientAddress? _clientAddress;
     private Heartbeat? _heartbeat;
     private ulong _sent;
     private long _unsent;
@@ -121,6 +124,7 @@ internal sealed class BrokerConnection
         _sent = setup.Sent;
         _sequence = new BrokerSequence(setup.Awaited);
         _parts = new BrokerParts(participant.PartsBounds, PartsLate);
+        _clientAddress = setup.Owner.IsOpener ? null : new ClientAddress.Broker(setup.PeerId, participant.Adapter.Type);
         State = setup.IsHalfOpen ? BrokerConnectionState.HalfOpen : BrokerConnectionState.Open;
     }
 
@@ -715,7 +719,7 @@ internal sealed class BrokerConnection
             Hand(new TransportMessage(envelope, false)
             {
                 Credential = taken.Credential,
-                Address = _setup.Owner.IsOpener ? null : _setup.PeerId,
+                ClientAddress = _clientAddress,
             });
         }
     }

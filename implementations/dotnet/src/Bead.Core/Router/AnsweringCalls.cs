@@ -26,8 +26,8 @@ internal sealed class AnsweringCall
     /// <summary>The connection its request came on.</summary>
     public string ConnectionHandle { get; init; } = string.Empty;
 
-    /// <summary>The request's address and port as its transport gave them.</summary>
-    public (string? Address, int? Port) From { get; set; }
+    /// <summary>The client's address and the port of its request, as its transport gave them.</summary>
+    public (ClientAddress? Address, int? Port) From { get; set; }
 
     /// <summary>
     /// What its call received of its payload as a transfer, while its resolver outlives the call:
@@ -78,8 +78,6 @@ internal sealed class AnsweringCall
     /// destination alone, which its relay checks and moves to leg B; none for a procedure's call.
     /// </summary>
     public string? TransportCredential { get; set; }
-
-    public CallerAddress? CallerAddress { get; set; }
 
     /// <summary>What hears, on the router's scheduler, that the call ended before its answer went: a result going as a transfer.</summary>
     public Action<Exception>? OnAbort { get; set; }

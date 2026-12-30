@@ -860,7 +860,7 @@ internal static class ConversationPlayer
 
             try
             {
-                await client.Connect(new MemoryTransportClientConnectOptions { Server = _server, Address = "127.0.0.1", Port = port });
+                await client.Connect(new MemoryTransportClientConnectOptions { Server = _server, ClientAddress = new ClientAddress.Ip("127.0.0.1"), Port = port });
             }
             finally
             {

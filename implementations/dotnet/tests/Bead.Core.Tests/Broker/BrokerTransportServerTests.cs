@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading.Channels;
 
 namespace Bead.Tests;
@@ -65,6 +66,47 @@ public sealed class BrokerTransportServerTests
         Assert.Empty(pair.Server.Clients);
         Assert.Equal([$"1 {payloadBytes}", $"2 {payloadBytes}", "closed True"], log);
         Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task Gives_the_broker_client_address_to_its_admission_and_resolver_its_request_whole_or_split()
+    {
+        await using var pair = await BrokerPair.Of();
+        await using var server = new Server<string>(pair.Server);
+        await using var client = new Client<BrokerTransportClient>(pair.ClientParticipant.Client());
+        var procedure = new Procedure { ServiceId = 1, ProcedureId = 1, ProcedureName = "whoAmI", ServiceRevision = 1 };
+        var expected = new ClientAddress.Broker("client", TransportTypes.Broker);
+        var admitted = new ConcurrentQueue<ClientAddress?>();
+        var resolved = new ConcurrentQueue<ClientAddress?>();
+
+        server.Services.GetRequestResolver(procedure, new RequestResolverDependencies<string, string>
+        {
+            BeforeRequest = new BeforeRequest((request) =>
+            {
+                admitted.Enqueue(request.ClientAddress);
+
+                return true;
+            }),
+            Serializer = new Texts(),
+        })((request, response) =>
+        {
+            resolved.Enqueue(request.ClientAddress);
+
+            return response.Answer(request.Payload);
+        });
+        await client.Transport.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+        var request = client.Services.GetRequest(procedure, new RequestDependencies<string, string> { Serializer = new Texts() });
+
+        foreach (var length in new[] { 1, 300_000 })
+        {
+            var asked = new string('x', length);
+
+            Assert.Equal(asked, await request(asked).WaitAsync(BrokerPair.Patience, Cancelled));
+        }
+
+        Assert.Equal([expected, expected], admitted);
+        Assert.Equal([expected, expected], resolved);
     }
 
     [Fact]
@@ -2390,6 +2432,20 @@ public sealed class BrokerTransportServerTests
                     return Heard.Count == count;
                 },
                 string.Create(CultureInfo.InvariantCulture, $"{count} parcels read"));
+        }
+    }
+
+    // text, in UTF-8, either way
+    private sealed class Texts : IRequestSerializerServer<string, string>, IRequestSerializerClient<string, string>
+    {
+        public string Decode(ReadOnlyMemory<byte> request)
+        {
+            return Encoding.UTF8.GetString(request.Span);
+        }
+
+        public ReadOnlyMemory<byte> Encode(string response)
+        {
+            return Encoding.UTF8.GetBytes(response);
         }
     }
 }
