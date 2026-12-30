@@ -1160,9 +1160,6 @@ const pathnameTrial = (
   });
 };
 
-// ! one worker plays the file in order: each server's describe over MQTT 5 links the broker's
-// `ts-client` and `ts-server`, which a second link of the same id at once takes over (MQTT 5.0
-// §3.1.4, 0x8E)
 // decision 0065 and debugging 14.4, 14.7 and 14.11
 const debuggingTrial = (portsOf: () => IPorts): void => {
   test("the panel reads a debugging point's answered and refused calls", async () => {
@@ -1329,6 +1326,9 @@ const debuggingTrial = (portsOf: () => IPorts): void => {
   });
 };
 
+// ! one worker plays the file in order: each server's describe over MQTT 5 links the broker's
+// `ts-client` and `ts-server`, which a second link of the same id at once takes over (MQTT 5.0
+// §3.1.4, 0x8E)
 test.describe.configure({ mode: 'default' });
 
 test.describe('the TypeScript server of the interop service', () => {
