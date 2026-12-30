@@ -10,7 +10,8 @@
 // time, a case's label, a row of the document, or a literal LITERALS lists with its reason. Each
 // language cell of the differences places a citation, a tool's run or a row or a section it sends
 // the reader to among them, or says a word of the legend, MARKERS; the cells of open rows that hold
-// by no test, or by skipped ones alone, are counted against UNTESTED_OPEN. A test skipped on every
+// by no test, or by skipped ones alone, and open rows whose closing column says a case has no
+// test, are counted against UNTESTED_OPEN. A test skipped on every
 // run is cited by its side's cell of the differences, and nowhere outside them; each language cell
 // that cites one says SKIPPED, `skipped, shown failing`, and no other does.
 //
@@ -37,7 +38,7 @@
 // Exit 1 on a held span placed by nothing, with its file, its line and its row; on a literal
 // LITERALS lists that no span of docs/support.md holds; and, on the default run, on a kind whose
 // citations placed fall under its floor in FLOORS, on a language cell of the differences that
-// places no citation and says no word of MARKERS, on more cells of open rows held by no test than
+// places no citation and says no word of MARKERS, on more untested entries in open rows than
 // UNTESTED_OPEN, on a test skipped on every run that no cell of its language cites, that one cites
 // without saying SKIPPED, or that the page cites outside the differences, and on a cell that says
 // SKIPPED and cites none.
@@ -118,12 +119,12 @@ export const UNTESTED = Object.freeze([
 ]);
 
 /**
- * The language cells of the differences' open rows that hold by no test, at most: each says a word
+ * The untested entries of the differences' open rows, at most. A language cell says a word
  * of UNTESTED, places no citation, or cites no test but those its side skips on every run, the Rust
- * cell of a row spec/check.py's AHEAD holds ahead left out. A count over it fails; lowered as tests
- * land.
+ * cell of a row spec/check.py's AHEAD holds ahead left out. A closing cell says
+ * "no test plays". A count over it fails; lowered as tests land.
  */
-export const UNTESTED_OPEN = 21;
+export const UNTESTED_OPEN = 28;
 
 // the group of the floors and of the count each kind is counted in
 const GROUP = Object.freeze({
@@ -986,6 +987,7 @@ const countsOf = (citations) => {
 
 const DIFFERENCES = '## Differences';
 const LANGUAGES = Object.freeze(['TypeScript', 'C#', 'Rust']);
+const CLOSING = 'What closing it takes, or why it stays';
 
 // a tool's run, its script a path and its arguments after it: `tools/protobuf-conformance.mjs rust`
 const TOOL_RUN = /^(\S+\.(?:mjs|py|sh|ps1)) \S/;
@@ -1275,13 +1277,17 @@ export const problemsOf = (text, pools, options = {}) => {
       );
     }
   }
-  const untested = cells.filter((cell) => {
+  const untestedCells = cells.filter((cell) => {
     return cell.isUntested;
   }).length;
+  const untestedClosing = differencesOf(text).filter((row) => {
+    return row.kind === 'open' && /\bno test plays\b/i.test(row.cells[CLOSING] ?? '');
+  }).length;
+  const untested = untestedCells + untestedClosing;
 
   if (untested > UNTESTED_OPEN) {
     problems.push(
-      `${SUPPORT}: ${untested} cells of open rows hold by no test, over UNTESTED_OPEN, ${UNTESTED_OPEN}`
+      `${SUPPORT}: ${untested} entries in open rows hold by no test, over UNTESTED_OPEN, ${UNTESTED_OPEN}`
     );
   }
   problems.push(...skipProblemsOf(text, pools.skips));

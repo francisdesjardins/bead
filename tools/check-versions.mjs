@@ -22,7 +22,8 @@
 // release, at least the minor where a conformance file, a top-level key of one or a property of its
 // schemas was added, or where a conformance file holds what its last release's schemas refuse, and
 // a document whose files did not keeps its version; each document's tag stands at the first `v*`
-// that gives its version; and the CHANGELOG dates and links the release. Exit 1 on a problem, one a
+// that gives its version; and the CHANGELOG dates and links the release. From 0.22.0 it also
+// names every document's version move in that release's section. Exit 1 on a problem, one a
 // line, then a summary; exit 2 on a usage error.
 
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -433,7 +434,7 @@ export const judge = (versions, { mode, releases, changelog }) => {
   return [
     ...judgeMoves(versions, { last, documents: releases.documents }),
     ...judgeTags(versions, { mode, reached, documentTags: releases.documentTags }),
-    ...(moved ? judgeRelease(changelog, { product: versions.package, last }) : []),
+    ...(moved ? judgeRelease(changelog, { versions, last, reached }) : []),
   ];
 };
 
@@ -523,6 +524,34 @@ const judgeAxes = (versions) => {
   return problems;
 };
 
+// Each moved version appears beside its tag in a document moves bullet, which can wrap or list
+// several documents together. Releases before the floor keep their published notes.
+const judgeDocumentNotes = (section, { versions, last }) => {
+  if (compareVersions(section.label, '0.22.0') < 0) {
+    return [];
+  }
+  const entries = section.text.matchAll(
+    /^- The (?:spec|debugging companion|transcoding companion) moves to .*(?:\n {2,}[^\n]+)*/gm
+  );
+  const named = new Set(
+    [...entries].flatMap(([entry]) => {
+      return [...entry.matchAll(/\b(\d+\.\d+\.\d+)\s+\(`([\w.-]+)`\)/g)].map(([, version, tag]) => {
+        return `${version} ${tag}`;
+      });
+    })
+  );
+  return DOCUMENTS.flatMap(({ id, prefix, path }) => {
+    const version = versions[id];
+    const tag = `${prefix}${version}`;
+
+    return parseVersion(version) !== null &&
+      version !== last?.gives[id] &&
+      !named.has(`${version} ${tag}`)
+      ? [`${CHANGELOG}: [${section.label}] has no version move for ${path} to ${version} (${tag})`]
+      : [];
+  });
+};
+
 // A4: a released section of the CHANGELOG is the one its tag shipped, so a line filed under it
 // later, as a back-merge files develop's, fails; on a release ref, the release's own section, its
 // v* not reached yet, is exempt, and V5 and V6 judge it
@@ -554,6 +583,12 @@ const judgeFrozen = (changelog, { mode, product, tags }) => {
         `${CHANGELOG}: [${section.label}] is not the section ${tag.name} shipped, from "${line.slice(0, 60)}": a released section stays as its tag shipped it, and a line filed under it goes back under [Unreleased]`
       );
     }
+    const last = newest(
+      tags.filter((other) => {
+        return other.reached && compareVersions(other.version, tag.version) < 0;
+      })
+    );
+    problems.push(...judgeDocumentNotes(section, { versions: tag.gives, last }));
   }
   return problems;
 };
@@ -648,7 +683,8 @@ const judgeTags = (versions, { mode, reached, documentTags }) => {
 };
 
 // V6: a release's CHANGELOG ships its lines under its version, dated, and links both
-const judgeRelease = (changelog, { product, last }) => {
+const judgeRelease = (changelog, { versions, last, reached }) => {
+  const product = versions.package;
   const problems = [];
   const at = changelog.sections.findIndex((section) => section.label === 'Unreleased');
   if (at === -1) {
@@ -670,6 +706,18 @@ const judgeRelease = (changelog, { product, last }) => {
       }
       if (own.entries === 0) {
         problems.push(`${CHANGELOG}: [${product}] holds no entry`);
+      }
+      if (
+        !reached.some((tag) => {
+          return tag.version === product;
+        })
+      ) {
+        const stated = Object.fromEntries(
+          DOCUMENTS.map(({ id }) => {
+            return [id, versions.documents[id].stated];
+          })
+        );
+        problems.push(...judgeDocumentNotes(own, { versions: stated, last }));
       }
     }
   }

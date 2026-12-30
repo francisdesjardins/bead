@@ -477,14 +477,6 @@ measured, but to refuse that one alone does worse. A second name the broker refu
 unanswered: its start would settle started, and each later link would end on that name. A start
 failed in place of another's is one its application makes again.
 
-**Ahead**: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and EMQX played
-beside Mosquitto by a weekly job, never by a push; Mosquitto under TLS played, a client certificate
-among it, where the matrix holds its row of MQTT 5 over TLS "not tested", since the fixture's
-Mosquitto listens in clear on the loopback; the DISCONNECT of 0x95, 0x81 or 0x82 on a packet past a
-participant's own Maximum Packet Size, one its client cannot read, or one before its CONNACK, a row
-of the matrix's "Leveled down"; an OPEN sent again where its broker lost it; and `beadc init`'s
-servers serving each name in a group.
-
 **Its gates**: the cases over `mqtt` and the broker cases 37 to 44 of `spec/transports.json`, a
 participant's stop among them, its inbox and its name finding no subscriber once it settled;
 `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttMalformed` and
@@ -509,6 +501,17 @@ while another serves it, and unserved once both stopped, and a group member's st
 OPEN that comes during it by another member or refusing it 503, none lost; the participant's twins
 of its stop that lets each name go first; the interop over MQTT 5 both ways, a name served by two in
 one group proven by no ACCEPT ever answered twice; and the CI job `mqtt`, `BEAD_MQTT_REQUIRED=1`.
+
+## Ahead
+
+- An Authentication Method for MQTT 5 enhanced authentication (§4.12).
+- EMQX played beside Mosquitto in a weekly job.
+- Mosquitto played over TLS, including with a client certificate.
+- MQTT 5 DISCONNECT with 0x95, 0x81 or 0x82 on a packet past the participant's Maximum Packet Size,
+  an unreadable packet or a packet before CONNACK. The broker keeps the participant's will.
+- Retransmission of an OPEN its MQTT broker loses.
+- MQTT servers that `beadc init` writes serving each name in a group.
+- The C# MQTT test subscribing to each name the TypeScript and Rust tests subscribe to.
 
 ## The Tenth Man
 

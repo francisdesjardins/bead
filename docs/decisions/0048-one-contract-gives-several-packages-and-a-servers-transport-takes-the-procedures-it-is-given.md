@@ -231,6 +231,11 @@ the twins of 9.12 and of the predicate, named on every side; the builder's tests
 picks and the three rules, and of `kind` and `wiring`'s rules (0058); `generate --check` over every
 output.
 
+## Ahead
+
+- A whole message output that includes extensions declared in files nothing imports.
+- A selection that reaches `Any` through the fields of the procedures it reaches.
+
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at

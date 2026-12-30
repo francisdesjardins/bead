@@ -42,6 +42,35 @@ You will open three of the files:
 `src/main.ts` runs both sides in one program. It gives its settings to the code in `generated/`, which
 starts the server and connects the client. That code is beadc's: never edit it.
 
+The contract that `init` writes declares `Echo` with procedure ID 1:
+
+```proto
+syntax = "proto3";
+
+package greeter.v1;
+
+import "bead/options.proto";
+
+// To add a procedure, write it in the service below, with an id of its own, then generate its code:
+// bash beadc.sh generate, or ./beadc.ps1 generate in PowerShell.
+
+// Greeter's service: its procedures, each with its id, which a peer calls it by.
+service GreeterService {
+  option (bead.service) = {
+    id: 1
+    revision: 1
+    admission: {
+      none: {}
+    }
+  };
+
+  // Answers its request's text.
+  rpc Echo(bead.Text) returns (bead.Text) {
+    option (bead.procedure) = {id: 1};
+  }
+}
+```
+
 ## 2. Run it
 
 Install the dependencies, check the types and start. The commands are the same in bash and in PowerShell:
