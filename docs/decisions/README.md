@@ -129,10 +129,6 @@ that meets the Tenth Man:
   destination, in the twin tests' place for a relay's two legs' limits and the session its
   requesters share ([0004](0004-one-behaviour-in-every-language.md),
   [0019](0019-a-relay-terminates-each-leg-and-routes-nothing-past-it.md));
-- **MQTT 5's DISCONNECT of 0x95, 0x81 or 0x82 on a packet past a participant's own Maximum Packet
-  Size, one its client cannot read, or one before its CONNACK**, every side sending it before it closes,
-  its broker keeping its will
-  ([0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md));
 - **the DevTools extension on Firefox**, its own glue beside the core every browser shares, and an
   adapter's own gauges in its Broker view, MQTT 5's Receive Maximum and its PUBACKs to settle among
   them ([0015](0015-a-pages-client-announces-itself-to-a-devtools-hook.md));
@@ -168,12 +164,6 @@ that meets the Tenth Man:
   ([0043](0043-over-amqp-1-0-a-participant-is-one-connection-whose-exclusive-inbox-ends-with-it-and-a-parcel-one-message-of-one-profile-each-counted-to-its-byte.md));
   and a word that says a client transport's leg is secured elsewhere, for every client transport at
   once;
-- what
-  [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)
-  keeps ahead over MQTT 5: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and
-  EMQX played beside Mosquitto by a weekly job, never by a push; **Mosquitto under TLS played**, a
-  client certificate among it, where the matrix holds its row of MQTT 5 over TLS "not tested"; an
-  OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name in a group;
 - what [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md) keeps ahead of the bounds a side keeps
   against a peer that holds it: a bound on the resolvers that outlive a closed connection, which
   neither Go, Kestrel nor a standard bounds, kept by the key 15.12 bounds connections by, an address
@@ -309,7 +299,29 @@ that meets the Tenth Man:
   that check whole; and beadc's image's signature weighed against its attestation, in a round of
   0055's own.
 
-A part that lands leaves this list, and brings its gates to [0006](0006-a-rule-has-its-gate.md)'s
+### Work listed in the records
+
+- [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md#ahead)
+  - A Rust `ServiceRouter` over a trait so an application can supply its own router.
+  - A C# service manager that releases the codecs and assemblies of copies it no longer holds.
+- [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md#ahead)
+  - An Authentication Method for MQTT 5 enhanced authentication (§4.12).
+  - EMQX played beside Mosquitto in a weekly job.
+  - Mosquitto played over TLS, including with a client certificate.
+  - MQTT 5 DISCONNECT with 0x95, 0x81 or 0x82 on a packet past the participant's Maximum Packet Size,
+    an unreadable packet or a packet before CONNACK. The broker keeps the participant's will.
+  - Retransmission of an OPEN its MQTT broker loses.
+  - MQTT servers that `beadc init` writes serving each name in a group.
+  - The C# MQTT test subscribing to each name the TypeScript and Rust tests subscribe to.
+- [0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md#ahead)
+  - C# session events told by the router's one owner, with no listener that stops every connection.
+  - A bound on session events a C# application raises while another thread tells them.
+- [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md#ahead)
+  - A whole message output that includes extensions declared in files nothing imports.
+  - A selection that reaches `Any` through the fields of the procedures it reaches.
+
+A part that lands leaves this list and its record's Ahead section, and brings its gates to
+[0006](0006-a-rule-has-its-gate.md)'s
 table.
 
 ## The decisions

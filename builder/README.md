@@ -203,9 +203,10 @@ check them, which variables the service reads with their defaults, how to add a 
 and which commands build and run it.
 
 A TypeScript project takes Bead by its release's address, so `npm install` is enough. Its `.npmrc` holds
-`allow-remote=root`, which npm 12 asks for. A C# project restores Bead from `bead-release/`: you download
-the packages there once and commit them, with `packages.lock.json`, which holds each one's sha512. A Rust project takes the crates by their git tag. The packages a
-message needs are there from the start.
+`allow-remote=root`, which npm 12 asks for. A C# project's restore downloads Bead's packages by the
+release's address into `bead-release/`, which git ignores. Commit `packages.lock.json` to record the
+package hashes. A Rust project takes the crates by their git tag. Init includes the packages a
+message needs.
 
 The service runs before you write anything:
 

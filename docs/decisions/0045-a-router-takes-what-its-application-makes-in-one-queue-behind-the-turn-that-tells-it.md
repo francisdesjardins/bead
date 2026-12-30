@@ -400,6 +400,11 @@ threads, the dispose and the broker, each cited by a row of the matrix:
 **Its gates**: the four conversations under `listener`, played by every side; `spec/check.py`, which
 holds the key and its command; and the twins above, on every side.
 
+## Ahead
+
+- C# session events told by the router's one owner, with no listener that stops every connection.
+- A bound on session events a C# application raises while another thread tells them.
+
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at
