@@ -2400,6 +2400,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         var connection = await LinkUp((adapter, _script));
         var isEnded = false;
 
+        // ! its inbox's own credit read first, or the session ended below is its inbox's
+        await Until(() =>
+        {
+            return connection.LinkOf(InboxQueue).Credit > 0;
+        });
+
         // * that session ended as its first credit is read, once: its name is attached again
         _script.Holding = (frame) =>
         {
