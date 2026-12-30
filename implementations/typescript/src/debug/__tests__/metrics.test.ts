@@ -14,6 +14,9 @@ import { FailureScope, ProtocolCode } from '../../envelope/constants';
 import {
   CallEnding,
   createMetricsRegistry,
+  type IMetricFamily,
+  type IMetricReading,
+  type IMetricsRegistry,
   type IMetricsRegistryInternal,
   type IHearingSeries,
   type INotifyingSeries,
@@ -58,12 +61,29 @@ interface ICeiling {
   value: number;
 }
 
+/** A family the application declares, taken or refused (debugging 7.8). */
+interface IFamily {
+  as: 'counter' | 'gauge';
+  help: string;
+  labelNames?: string[];
+  name: string;
+  refused?: string;
+}
+
+/** What the application hands to the exposition: a value JSON has no number for by its name. */
+interface IReading {
+  family: string;
+  samples: { labels?: Record<string, string>; value: number | string }[];
+}
+
 interface IExposition {
   counts: ICount[];
   declarations: IDeclaration[];
   exposition: string[];
+  families?: IFamily[];
   maximumProcedures?: number;
   name: string;
+  readings?: IReading[];
   routers: RouterSide[];
 }
 
@@ -98,6 +118,13 @@ const REASONS: readonly string[] = [
   'another name at its address',
   'its name at another address',
   'past the ceiling',
+  'not a family name',
+  'a name kept',
+  'a suffix of another type',
+  'a name held',
+  'no help',
+  'not a label name',
+  'a label named twice',
 ];
 
 // the endings of a call besides a failure, by its outcome
@@ -107,6 +134,13 @@ const ENDINGS: Readonly<Record<string, number>> = Object.freeze({
   error: CallEnding.ERROR,
   result: CallEnding.RESULT,
   timeout: CallEnding.TIMEOUT,
+});
+
+// the values JSON writes no number for, by the file's names
+const VALUES: Readonly<Record<string, number>> = Object.freeze({
+  '+Inf': Infinity,
+  '-Inf': -Infinity,
+  NaN: Number.NaN,
 });
 
 // a code section 8 names none of, which a failure may carry all the same
@@ -171,6 +205,49 @@ const reasonOf = (error: unknown): unknown => {
   );
 };
 
+/** The families the file declares, each refused as it says or held, by its name. */
+const familiesOf = (
+  registry: IMetricsRegistry,
+  families: readonly IFamily[]
+): Map<string, IMetricFamily> => {
+  const held = new Map<string, IMetricFamily>();
+
+  for (const { as, help, labelNames, name, refused } of families) {
+    let thrown: unknown;
+
+    try {
+      const options = { help, labelNames };
+      const family =
+        as === 'gauge'
+          ? registry.declareGauge(name, options)
+          : registry.declareCounter(name, options);
+
+      expect(family.name).toBe(name);
+      held.set(name, family);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(reasonOf(thrown), `${as} ${JSON.stringify(name)}: ${String(thrown)}`).toBe(refused);
+  }
+
+  return held;
+};
+
+const readingsOf = (
+  readings: readonly IReading[],
+  families: ReadonlyMap<string, IMetricFamily>
+): IMetricReading[] => {
+  return readings.map(({ family, samples }) => {
+    return {
+      family: families.get(family) as IMetricFamily,
+      samples: samples.map(({ labels, value }) => {
+        return { labels, value: typeof value === 'number' ? value : (VALUES[value] as number) };
+      }),
+    };
+  });
+};
+
 /** A count played on the routers' surfaces and their declarations. */
 const countOn = (
   count: ICount,
@@ -227,8 +304,10 @@ test.describe('the expositions', () => {
     counts,
     declarations,
     exposition,
+    families = [],
     maximumProcedures,
     name,
+    readings = [],
     routers: sides,
   } of EXPOSITIONS) {
     test(name, () => {
@@ -275,7 +354,7 @@ test.describe('the expositions', () => {
         countOn(count, { declared, routers });
       }
 
-      const written = registry.exposition();
+      const written = registry.exposition(readingsOf(readings, familiesOf(registry, families)));
 
       expect(written.contentType).toBe(MEDIA_TYPE);
       expect(written.text.split('\n').slice(0, -1)).toEqual(exposition);

@@ -81,6 +81,10 @@
   IDevtoolsListeners	src/debug/devtools-hook.ts
   IDevtoolsSource	src/debug/devtools-hook.ts
   IIntakeLimits	src/router/types.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -131,6 +135,10 @@
   IDevtoolsSource	src/debug/devtools-hook.ts
   IHTTPClientOptions	src/http/http-client.ts
   IIntakeLimits	src/router/types.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -205,6 +213,10 @@
   IHealthCheck	src/health.ts
   IIntakeLimits	src/router/types.ts
   ILayerGauges	src/health.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -444,6 +456,10 @@
   IHandedRequestHeader	src/router/types.ts
   IIntakeLimits	src/router/types.ts
   IJwtKey	src/credentials/jwt-verifier.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -534,6 +550,10 @@
   IJwtKey	src/credentials/jwt-verifier.ts
   IJwtKeySet	src/router/types.ts
   IJwtSetKey	src/router/types.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -705,6 +725,10 @@
   IFailure	src/router/types.ts
   IFailureHeader	src/router/types.ts
   IHandedRequestHeader	src/router/types.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -839,6 +863,10 @@
   IHealthCheck	src/health.ts
   IIntakeLimits	src/router/types.ts
   ILayerGauges	src/health.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -1018,6 +1046,10 @@
   IDevtoolsListeners	src/debug/devtools-hook.ts
   IDevtoolsSource	src/debug/devtools-hook.ts
   IIntakeLimits	src/router/types.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -1074,6 +1106,10 @@
   IHealthCheck	src/health.ts
   IIntakeLimits	src/router/types.ts
   ILayerGauges	src/health.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -1194,6 +1230,10 @@
   IDevtoolsListeners	src/debug/devtools-hook.ts
   IDevtoolsSource	src/debug/devtools-hook.ts
   IIntakeLimits	src/router/types.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -1250,6 +1290,10 @@
   IHealthCheck	src/health.ts
   IIntakeLimits	src/router/types.ts
   ILayerGauges	src/health.ts
+  IMetricFamily	src/debug/metric-families.ts
+  IMetricFamilyOptions	src/debug/metric-families.ts
+  IMetricReading	src/debug/metric-readings.ts
+  IMetricSample	src/debug/metric-readings.ts
   IMetricsExposition	src/debug/metrics-registry.ts
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
@@ -1570,13 +1614,31 @@ src/debug/filter.ts filterEnvelopeDebug
   const filterEnvelopeDebug<Info extends IEnvelopeDebug>(listener: (info: Info) => void, source: DebugFilterSource): ((info: Info) => void)
 src/debug/filter.ts parseDebugFilter
   const parseDebugFilter(spec: string): IDebugFilter
+src/debug/metric-families.ts IMetricFamily
+  interface IMetricFamily
+    readonly name: string
+    readonly [metricFamilyBrand]: 'MetricFamily'
+src/debug/metric-families.ts IMetricFamilyOptions
+  interface IMetricFamilyOptions
+    help: string
+    labelNames?: readonly string[] | undefined
+src/debug/metric-readings.ts IMetricReading
+  interface IMetricReading
+    readonly family: IMetricFamily
+    readonly samples: readonly IMetricSample[]
+src/debug/metric-readings.ts IMetricSample
+  interface IMetricSample
+    readonly labels?: Readonly<Record<string, string>> | undefined
+    readonly value: number
 src/debug/metrics-registry.ts IMetricsExposition
   interface IMetricsExposition
     readonly contentType: string
     readonly text: string
 src/debug/metrics-registry.ts IMetricsRegistry
   interface IMetricsRegistry
-    exposition(): IMetricsExposition
+    declareCounter(name: string, options: IMetricFamilyOptions): IMetricFamily
+    declareGauge(name: string, options: IMetricFamilyOptions): IMetricFamily
+    exposition(readings?: readonly IMetricReading[]): IMetricsExposition
     readonly [metricsRegistryBrand]: 'MetricsRegistry'
 src/debug/metrics-registry.ts IMetricsRegistryOptions
   interface IMetricsRegistryOptions

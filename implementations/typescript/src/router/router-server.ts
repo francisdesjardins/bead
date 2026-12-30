@@ -98,6 +98,10 @@ export {
   METRICS_REGISTRY_DEFAULTS,
 } from '../debug/metrics-registry';
 export type {
+  IMetricFamily,
+  IMetricFamilyOptions,
+  IMetricReading,
+  IMetricSample,
   IMetricsExposition,
   IMetricsRegistry,
   IMetricsRegistryOptions,

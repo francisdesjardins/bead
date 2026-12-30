@@ -44,6 +44,10 @@ export {
   METRICS_REGISTRY_DEFAULTS,
 } from './router/router-client';
 export type {
+  IMetricFamily,
+  IMetricFamilyOptions,
+  IMetricReading,
+  IMetricSample,
   IMetricsExposition,
   IMetricsRegistry,
   IMetricsRegistryOptions,

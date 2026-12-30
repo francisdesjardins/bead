@@ -7,7 +7,18 @@ import { createJournal } from '../runtime/journal';
 import { writtenOf } from '../runtime/written-of';
 import { FailureScope, ProtocolCode } from '../envelope/constants';
 import { areOneName } from '../service/identity';
+import { createExpositionWriter, labelValueOf } from './exposition-writer';
+import {
+  createMetricFamilies,
+  type IDeclaredFamily,
+  type IMetricFamily,
+  type IMetricFamilyOptions,
+} from './metric-families';
+import { createMetricReadings, type IMetricReading } from './metric-readings';
 import type { IFailure, IProcedure, ProcedureId, ServiceId } from '../router/types';
+
+export type { IMetricFamily, IMetricFamilyOptions } from './metric-families';
+export type { IMetricReading, IMetricSample } from './metric-readings';
 
 // brands
 
@@ -96,8 +107,27 @@ export interface IMetricsRegistry {
   /** Made by {@link createMetricsRegistry} alone. */
   readonly [metricsRegistryBrand]: 'MetricsRegistry';
 
-  /** Every series it holds, written as Prometheus scrapes 0.0.4, with its media type. */
-  exposition(): IMetricsExposition;
+  /**
+   * Declares a counter of the application's own, whose name ends in `_total`: a count that only
+   * goes up, or starts again from 0. Refused as {@link IMetricsRegistry.declareGauge} refuses.
+   */
+  declareCounter(name: string, options: IMetricFamilyOptions): IMetricFamily;
+  /**
+   * Declares a gauge of the application's own: a value that goes up and down, or a state as 0 or 1.
+   * A name outside `[A-Za-z][A-Za-z0-9_]*`, one Bead or Prometheus keeps, one the registry holds, a
+   * suffix of another type, a blank help and a label no series can carry are each a
+   * {@link ProgrammerError} (`spec/debugging.md` 7.8).
+   */
+  declareGauge(name: string, options: IMetricFamilyOptions): IMetricFamily;
+  /**
+   * Every series it holds, written as Prometheus scrapes 0.0.4, with its media type; and
+   * `readings`, the samples of the families the application declared, each family among Bead's by
+   * its name. Readings made in one pass over what the application knows agree with each other. A
+   * sample at fault is left out alone, counted in `bead_exposition_samples_left_out`
+   * (`spec/debugging.md` 12.9). A reading of a family another registry declared is a
+   * {@link ProgrammerError}.
+   */
+  exposition(readings?: readonly IMetricReading[]): IMetricsExposition;
 }
 
 /** A registry as a router given it reaches it. */
@@ -302,7 +332,8 @@ const DROP_OTHER = CODES.length + 1;
 const DROP_CLOSED = CODES.length + 2;
 const DROP_SLOTS = CODES.length + 3;
 
-// each family's name and help (spec/debugging.md 8.1), in the order of their names
+// each family's name and help (spec/debugging.md 8.1), in the order of their names; the exposition's
+// own gauge is metric-readings.ts's
 const FAMILIES = Object.freeze({
   clientHandled: [
     'bead_client_call_handled_total',
@@ -530,15 +561,6 @@ const dropSlotOf = (failure: Pick<IFailure, 'code' | 'scope'> | undefined): numb
   });
 };
 
-/** A label's value as 0.0.4 writes one: a lone surrogate as U+FFFD, `\`, `"` and line feed escaped. */
-const labelValueOf = (value: string): string => {
-  return value
-    .toWellFormed()
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\n', '\\n');
-};
-
 /** A `_sum` of whole seconds and microseconds, written exactly: never an exponent (12.5). */
 const sumOf = (sumSeconds: number, sumMicroseconds: number): string => {
   if (sumMicroseconds === 0) {
@@ -576,7 +598,8 @@ const maximumOf = (given: number | undefined): number => {
  * another name, of a name its service holds at another address — two names one when their ASCII
  * letters are read in one case (spec 16.6) — or past `maximumProcedures`. Its exposition is the
  * Prometheus text format 0.0.4, at `/metrics` or appended to a scrape of that format, each series
- * written from one reading of its counts: Bead opens no port.
+ * written from one reading of its counts: Bead opens no port. An application's own gauges and
+ * counters are declared on it, and written with Bead's.
  *
  * @example
  * import { createMetricsRegistry, createServer } from '@francisdesjardins/bead/server';
@@ -587,12 +610,17 @@ const maximumOf = (given: number | undefined): number => {
  *   { transport: createWebSocketTransportServer({ WebSocketServer }) },
  *   { metricsRegistry }
  * );
- * const { contentType, text } = metricsRegistry.exposition();
+ * const waiting = metricsRegistry.declareGauge('app_waiting', { help: 'How many jobs wait.' });
+ * const { contentType, text } = metricsRegistry.exposition([
+ *   { family: waiting, samples: [{ value: 3 }] },
+ * ]);
  */
 export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetricsRegistry => {
   const maximum = maximumOf(options?.maximumProcedures);
   // every procedure declared, by its address
   const entries = new Map<number, IEntry>();
+  const families = createMetricFamilies();
+  const applicationReadings = createMetricReadings(families);
   const journal = createJournal();
   // each service's names, and the procedure each names
   const names = new Map<ServiceId, Map<string, ProcedureId>>();
@@ -797,21 +825,21 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     };
   };
 
-  const exposition = (): IMetricsExposition => {
-    const lines: string[] = [];
+  const declareFamily = (
+    declared: Pick<IDeclaredFamily, 'name' | 'type'>,
+    { help, labelNames = [] }: IMetricFamilyOptions
+  ): IMetricFamily => {
+    return families.declare({ ...declared, help, labelNames: [...labelNames] });
+  };
+
+  const exposition = (readings: readonly IMetricReading[] = []): IMetricsExposition => {
+    const writer = createExpositionWriter();
     const ordered = [...entries.values()].toSorted((first, second) => {
       return first.serviceId - second.serviceId || first.procedureId - second.procedureId;
     });
     // a family's series, each by its labels: none written for a family that holds none (12.2)
     const writeFamily = ([name, help, type]: IFamily, samples: string[]): void => {
-      if (samples.length > 0) {
-        lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
-
-        // ! one by one: a family holds hundreds of thousands of lines, past what a call takes as arguments
-        for (const sample of samples) {
-          lines.push(sample);
-        }
-      }
+      writer.write({ help, name, type }, samples);
     };
     const methodOf = (entry: IEntry | undefined): string => {
       return `rpc_method="${entry === undefined ? '_OTHER' : `${String(entry.serviceId)}/${labelValueOf(entry.name)}`}"`;
@@ -934,14 +962,21 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
 
     writeDurations('made', { duration: FAMILIES.clientDuration });
     writeDurations('answered', { duration: FAMILIES.serverDuration });
+    applicationReadings.write(readings, writer);
 
-    return Object.freeze({
-      contentType: METRICS_CONTENT_TYPE,
-      text: lines.length === 0 ? '' : `${lines.join('\n')}\n`,
-    });
+    return Object.freeze({ contentType: METRICS_CONTENT_TYPE, text: writer.text() });
   };
 
-  return { attach, exposition } as IMetricsRegistryInternal;
+  return {
+    attach,
+    declareCounter: (name, options) => {
+      return declareFamily({ name, type: 'counter' }, options);
+    },
+    declareGauge: (name, options) => {
+      return declareFamily({ name, type: 'gauge' }, options);
+    },
+    exposition,
+  } as IMetricsRegistryInternal;
 };
 
 /**

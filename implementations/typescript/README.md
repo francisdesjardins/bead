@@ -827,6 +827,35 @@ The text names every procedure and its traffic, so choose who can reach that add
 [Section 8](../../spec/debugging.md#8-the-families) lists the families, their labels and their units. A
 server that relays or answers unknown procedures counts them under `_OTHER`.
 
+The same text can carry gauges and counters of your application's own. Declare each family once on the
+registry, and hand its samples to `exposition`:
+
+```ts
+const metricsRegistry = createMetricsRegistry();
+const jobs = metricsRegistry.declareGauge('app_jobs', {
+  help: 'How many jobs a queue holds, by queue.',
+  labelNames: ['queue'],
+});
+const queued = new Map([
+  ['mail', 3],
+  ['print', 0],
+]);
+
+const { text } = metricsRegistry.exposition([
+  {
+    family: jobs,
+    samples: Array.from(queued, ([queue, value]) => {
+      return { labels: { queue }, value };
+    }),
+  },
+]);
+```
+
+A name or a label the format or Bead keeps is refused as it is declared, with the reason. The registry keeps
+no sample, so a value you no longer know is one you leave out. A sample at fault, such as one that misses a
+label, is left out alone, and `bead_exposition_samples_left_out` counts it by family
+([section 12.9](../../spec/debugging.md#12-the-exposition)).
+
 A client or a broker participant built in a page announces itself to the
 [DevTools extension](#the-devtools-extension). `devtools: false` among its options keeps it out of the
 panel.
