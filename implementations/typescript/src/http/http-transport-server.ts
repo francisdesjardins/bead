@@ -1033,7 +1033,13 @@ export const createHTTPTransportServer = (
           },
           // * the exchange's own, whichever socket or proxy brought its connect (spec 15.1)
           originOf: (request) => {
-            return { address: addressOf(request), port: request.socket.remotePort };
+            const address = addressOf(request);
+
+            return {
+              address,
+              ...(address === undefined ? {} : { callerAddress: { kind: 'ip', address } }),
+              port: request.socket.remotePort,
+            };
           },
           cancel: (connection, callId) => {
             const cancelled = connection.waiting.get(callId);

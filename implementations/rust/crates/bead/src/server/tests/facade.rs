@@ -408,6 +408,7 @@ async fn require_session_refuses_a_call_in_none_with_session_required_testing_th
         .expect("stored");
     let admission = require_session();
     let mut request = AdmissionRequest {
+        caller_address: None,
         connection_handle: Arc::clone(&fixture.first),
         header: RequestHeader {
             call_id: 1,

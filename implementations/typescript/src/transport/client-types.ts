@@ -3,6 +3,7 @@
 import type { IClock, PLATFORM } from '../runtime/clock';
 import type { CLOSE_EVENT, ERROR_EVENT, MESSAGE_EVENT } from './constants';
 import type {
+  CallerAddress,
   Data,
   EmitterListener,
   IEventIteratorOptions,
@@ -755,6 +756,8 @@ export type BrokerTransportClient = ITransportClient<object, IBrokerTransportCli
  * server's router is to see it. A reconnection connects to the same server.
  */
 export interface IMemoryTransportClientConnectOptions extends ITransportClientConnectOptions {
+  /** Caller metadata for a dedicated in-process link, such as a gateway's HTTP exchange. */
+  callerAddress?: CallerAddress | undefined;
   /**
    * The address its server hands with each envelope and names its connection by (spec 15.13): the
    * caller a gateway connects for, say; `local` when not given. Visible ASCII but `;`, which ends a

@@ -3,6 +3,7 @@
 import type { IClock } from '../runtime/clock';
 import type { IJournal } from '../runtime/journal';
 import type {
+  CallerAddress,
   Data,
   EmitterListener,
   IEventIteratorOptions,
@@ -394,6 +395,8 @@ export type SessionToken = string & { readonly [sessionTokenBrand]: 'SessionToke
  * session its call runs in; never a bearer credential it came with (spec 13.1).
  */
 export interface IAdmissionRequest<Handle extends string = ConnectionHandle> {
+  /** The receiving listener's caller address, when known. It is transport metadata. */
+  readonly callerAddress?: CallerAddress | undefined;
   connectionHandle: Handle;
   header: Readonly<IHandedRequestHeader>;
   /** The call's session, its credential resolved (spec 13.1); none when the call runs in none. */
@@ -556,6 +559,8 @@ export interface IRequestResolver<Handle extends string = ConnectionHandle>
  * credential it came with (spec 13.1).
  */
 export interface IRequestResolverProps<Handle extends string = ConnectionHandle> {
+  /** The receiving listener's caller address, when known. It is transport metadata. */
+  readonly callerAddress?: CallerAddress | undefined;
   connectionHandle: Handle;
   header: IHandedRequestHeader;
   /** Set by a router that asked the resolver's `admit` already: the resolver asks nothing again. */
@@ -1610,6 +1615,8 @@ export interface IBeforeRequest<Handle extends string = ConnectionHandle> {
 
 /** A request as a resolver's callback receives it: decoded, and frozen. */
 export interface IRequestProps<Payload, Handle extends string = ConnectionHandle> {
+  /** The receiving listener's caller address, as its admission read it. */
+  readonly callerAddress?: CallerAddress | undefined;
   connectionHandle: Handle;
   header: Readonly<IHandedRequestHeader>;
   payload: Readonly<Payload>;

@@ -216,7 +216,11 @@ const ordinalOf = (connectionHandle: string): number => {
 
 // what a server's transport hands beside each envelope of a client on the loopback: its
 // connection's address and port (spec 15.1)
-const FROM = { address: host, port: expect.any(Number) as unknown };
+const FROM = {
+  address: host,
+  callerAddress: { kind: 'ip', address: host },
+  port: expect.any(Number) as unknown,
+};
 
 // where a scripted server's HTTP server listens: for real, on a port the system picked
 const SCRIPTED = { address: host, findOpenPort: true };

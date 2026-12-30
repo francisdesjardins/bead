@@ -384,7 +384,15 @@ export const createBrokerTransportServer = (
                 }
 
                 registered.lastActivity = clock.Date.now();
-                tell(MESSAGE_EVENT, [{ address: id, credential, data }, handle]);
+                tell(MESSAGE_EVENT, [
+                  {
+                    address: id,
+                    callerAddress: { kind: 'broker', participant: id, binding: port.adapter.type },
+                    credential,
+                    data,
+                  },
+                  handle,
+                ]);
               },
               end: (wasClean) => {
                 const { handle } = entry;

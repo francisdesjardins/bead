@@ -1854,7 +1854,12 @@ impl<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
 /// A request as a resolver's callback is handed it: decoded, with its call's session.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[expect(
+    clippy::partial_pub_fields,
+    reason = "caller address is exposed through an accessor"
+)]
 pub struct RequestProps<T> {
+    caller_address: Option<crate::CallerAddress>,
     /// The connection it came on.
     pub connection_handle: ConnectionHandle,
     /// Its header, its bearer credential said by its scheme alone.
@@ -1865,6 +1870,14 @@ pub struct RequestProps<T> {
     pub session: Option<Arc<CallSession>>,
     /// What tells its call ended before its answer.
     pub signal: Signal,
+}
+
+impl<T> RequestProps<T> {
+    /// The receiving listener's caller address, as its admission read it.
+    #[must_use]
+    pub const fn caller_address(&self) -> Option<&crate::CallerAddress> {
+        self.caller_address.as_ref()
+    }
 }
 
 struct ResponseShared<Res: PayloadCodec> {
@@ -2315,6 +2328,7 @@ where
             && let Some(admit) = &self.admit
         {
             let request = AdmissionRequest {
+                caller_address: props.caller_address.clone(),
                 connection_handle: Arc::clone(&props.connection_handle),
                 header: props.header.clone(),
                 session: props.session.clone(),
@@ -2344,6 +2358,7 @@ where
         }
 
         let RequestResolverProps {
+            caller_address,
             connection_handle,
             header,
             payload,
@@ -2482,6 +2497,7 @@ where
             }),
         };
         let request = RequestProps {
+            caller_address,
             connection_handle,
             header,
             payload: value,

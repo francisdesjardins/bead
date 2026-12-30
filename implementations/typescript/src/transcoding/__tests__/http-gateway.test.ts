@@ -646,6 +646,17 @@ test("hands each exchange's client address and socket port to its transport afte
       }
     });
 
+    const callers: unknown[] = [];
+    fixture.memory.on('message', ({ callerAddress, data }) => {
+      const envelope = readEnvelope(bytesOf(data), {
+        failures: SERVER_FAILURES,
+        maximumEnvelopeBytes: LIMIT_DEFAULTS.maximumEnvelopeBytes,
+      });
+      if (envelope?.kind === EnvelopeKind.REQUEST) {
+        callers.push(callerAddress);
+      }
+    });
+
     // * a forwarded port never replaces the exchange's socket port.
     expect(
       await send(fixture.port, {
@@ -655,6 +666,7 @@ test("hands each exchange's client address and socket port to its transport afte
       })
     ).toMatchObject({ body: '{"name":"2","title":"A tale"}', status: 200 });
     expect(peers).toEqual([{ address, port: 43210 }]);
+    expect(callers).toEqual([{ kind: 'ip', address }]);
     await until(() => {
       return fixture.memory.clients.length === 0;
     });
@@ -2735,9 +2747,22 @@ test('serves no request pipelined behind an answer that closes its connection, w
 
 // RFC 9112 §9.3
 test('serves a request pipelined behind an answer that keeps its connection, in its turn', async () => {
-  await using fixture = await startTranscoding();
+  await using fixture = await startTranscoding({ trustedProxies: ['127.0.0.1'] });
   const own = `127.0.0.1:${String(fixture.port)}`;
-  const socket = opened(fixture.port, `GET /v1/books/2 HTTP/1.1\r\nhost: ${own}\r\n\r\n`.repeat(2));
+  const callers: unknown[] = [];
+  fixture.memory.on('message', ({ callerAddress, data }) => {
+    const envelope = readEnvelope(bytesOf(data), {
+      failures: SERVER_FAILURES,
+      maximumEnvelopeBytes: LIMIT_DEFAULTS.maximumEnvelopeBytes,
+    });
+    if (envelope?.kind === EnvelopeKind.REQUEST) {
+      callers.push(callerAddress);
+    }
+  });
+  const asked = (address: string): string => {
+    return `GET /v1/books/2 HTTP/1.1\r\nhost: ${own}\r\nx-forwarded-for: ${address}\r\n\r\n`;
+  };
+  const socket = opened(fixture.port, asked('198.51.100.4') + asked('2001:db8::5'));
   const chunks: Buffer[] = [];
   const received = (): string => {
     return Buffer.concat(chunks).toString('latin1');
@@ -2754,6 +2779,10 @@ test('serves a request pipelined behind an answer that keeps its connection, in 
   // the book, twice, each kept alive
   expect(received()).toMatch(/^HTTP\/1\.1 200 [^]*HTTP\/1\.1 200 /u);
   expect(received().toLowerCase()).not.toContain('connection: close');
+  expect(callers).toEqual([
+    { kind: 'ip', address: '198.51.100.4' },
+    { kind: 'ip', address: '2001:db8::5' },
+  ]);
 });
 
 // spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2

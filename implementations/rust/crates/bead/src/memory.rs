@@ -590,6 +590,7 @@ impl ServerEnd {
 
                     let told = TransportMessage {
                         address: Some(connection.address.clone()),
+                        caller_address: connection.peer.caller_address.clone(),
                         port: connection.port,
                         ..message
                     };
@@ -643,6 +644,8 @@ pub struct MemoryTransportClientOptions {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct MemoryTransportClientConnectOptions {
+    /// Caller metadata for a dedicated in-process link such as a gateway's HTTP exchange.
+    pub caller_address: Option<crate::CallerAddress>,
     /// The server it connects to.
     pub server: MemoryTransportServer,
     /// The address it gives its server: [`MEMORY_ADDRESS`] when none.
@@ -662,6 +665,7 @@ impl MemoryTransportClientConnectOptions {
         Self {
             server,
             address: None,
+            caller_address: None,
             port: None,
             signal: None,
             timeout: None,
@@ -713,6 +717,7 @@ struct ClientInner {
 
 // the client's end of a connection, as its server holds it
 struct ClientPeer {
+    caller_address: Option<crate::CallerAddress>,
     client: Weak<ClientInner>,
     attempt: Arc<Attempt>,
     address: String,
@@ -1139,6 +1144,7 @@ impl MemoryTransportClient {
         }
 
         let peer = Arc::new(ClientPeer {
+            caller_address: options.caller_address.clone(),
             client: Arc::downgrade(inner),
             attempt: Arc::clone(&attempt),
             address,

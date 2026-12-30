@@ -2108,6 +2108,7 @@ impl Inner {
         let mut connect = MemoryTransportClientConnectOptions::new(self.settings.transport.clone());
 
         connect.address = Some(exchange.address.clone());
+        connect.caller_address = exchange.address.parse().ok().map(crate::CallerAddress::Ip);
         connect.port = exchange.port;
         connect.signal = Some(exchange.ended.child_token());
 

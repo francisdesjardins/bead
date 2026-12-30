@@ -1147,7 +1147,13 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
             {
                 held.Client = held.Client with { LastActivity = _clock.GetUtcNow() };
                 // * each envelope with its credential, and the address and port of its connection (spec 15.1)
-                _listeners.Tell(Message, (message with { Credential = credential, Address = address, Port = port }, connectionHandle));
+                _listeners.Tell(Message, (message with
+                {
+                    Address = address,
+                    CallerAddress = address is null ? null : new CallerAddress.Ip(address),
+                    Credential = credential,
+                    Port = port,
+                }, connectionHandle));
             });
         }
         catch (Exception reason) when (reason is WebSocketException or OperationCanceledException or IOException)

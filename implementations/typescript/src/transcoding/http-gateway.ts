@@ -296,6 +296,7 @@ interface IResponseLike extends IHTTPResponseLike {
 /** An exchange under way: its request, its response, and what it holds. */
 interface IExchange {
   readonly address: string;
+  readonly callerIp: string | undefined;
   readonly port: number | undefined;
   readonly request: IHTTPRequestLike;
   readonly response: IResponseLike;
@@ -1536,6 +1537,9 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     try {
       await client.connect({
         address: exchange.address,
+        ...(exchange.callerIp === undefined
+          ? {}
+          : { callerAddress: { kind: 'ip', address: exchange.callerIp } }),
         ...(exchange.port === undefined ? {} : { port: exchange.port }),
         server: transport,
       });
@@ -1884,15 +1888,16 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   ): void => {
     const { remoteAddress } = request.socket;
     const forwarded = linesOf(request, 'x-forwarded-for');
-    const address =
+    const callerIp =
       remoteAddress === undefined
-        ? 'local'
+        ? undefined
         : clientAddressOf(remoteAddress, {
             forwarded: forwarded.length === 0 ? undefined : forwarded.join(', '),
             trustedProxies: proxies,
           });
     const exchange: IExchange = {
-      address,
+      address: callerIp ?? 'local',
+      callerIp,
       isBodyRead: false,
       port: request.socket.remotePort,
       request,
@@ -2050,7 +2055,14 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   ): boolean => {
     const unforeseen = (error: unknown): void => {
       answerUnforeseen(
-        { address: 'local', isBodyRead: false, port: undefined, request, response },
+        {
+          address: 'local',
+          callerIp: undefined,
+          isBodyRead: false,
+          port: undefined,
+          request,
+          response,
+        },
         error
       );
     };

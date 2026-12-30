@@ -774,10 +774,31 @@ pub enum RouterAnswer {
     Failure(FailureRecord),
 }
 
+/// An address observed by the receiving listener. It can be sensitive and shared with other callers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CallerAddress {
+    /// An IP address selected by the listener's proxy policy (spec 15.12).
+    Ip(std::net::IpAddr),
+    /// A participant as named by the deployment's broker binding.
+    Broker(BrokerCallerAddress),
+}
+
+/// A broker participant and the binding that supplies its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokerCallerAddress {
+    /// The participant name under that broker's access controls.
+    pub participant: Arc<str>,
+    /// The broker adapter's transport type.
+    pub binding: Arc<str>,
+}
+
 /// What a transport hands its router of one message: an envelope's bytes, and what came beside it.
 #[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TransportMessage {
+    /// The receiving listener's caller address, when known.
+    pub caller_address: Option<CallerAddress>,
     /// The envelope's bytes, its transport's from the call of a send on.
     pub data: Bytes,
     /// The credential its transport carried beside it, which an `ELSEWHERE` stands for.
@@ -796,6 +817,10 @@ pub struct TransportMessage {
     pub is_text: bool,
 }
 
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "the caller address stays out of transport diagnostics"
+)]
 impl fmt::Debug for TransportMessage {
     // ! whether its transport carried a credential, never the credential; its envelope's bytes
     // counted, never written, a header's credential among them

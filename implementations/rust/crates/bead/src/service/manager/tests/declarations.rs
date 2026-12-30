@@ -590,6 +590,7 @@ async fn keeps_its_refusal_session_required_whatever_the_call_presented_for_its_
         Some(Credential::Elsewhere),
     ] {
         let request = AdmissionRequest {
+            caller_address: None,
             connection_handle: handle_of(1),
             header: crate::envelope::RequestHeader {
                 credential,
@@ -645,6 +646,7 @@ async fn hands_before_request_the_connection_the_header_and_the_calls_session_al
     };
     assert!(
         before.admission(RouterSide::Server)(&AdmissionRequest {
+            caller_address: None,
             connection_handle: handle_of(1),
             header: header.clone(),
             session: Some(Arc::clone(&session)),

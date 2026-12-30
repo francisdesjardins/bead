@@ -775,6 +775,7 @@ impl ServerInner {
             data,
             credential: peer.credential.clone(),
             address: Some(peer.address.clone()),
+            caller_address: peer.address.parse().ok().map(crate::CallerAddress::Ip),
             port: Some(peer.port),
             is_credential: false,
             may_overtake: false,

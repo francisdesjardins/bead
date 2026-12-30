@@ -104,10 +104,9 @@ export interface IHTTPRequestExchangePort<Connection> {
    */
   message: (connection: Connection, message: ITransportMessage) => void;
   /** The client's address and port of an exchange, as the server reads them (spec 15.12). */
-  originOf: (request: IHTTPRequestLike) => {
-    address?: string | undefined;
-    port?: number | undefined;
-  };
+  originOf: (
+    request: IHTTPRequestLike
+  ) => Pick<ITransportMessage, 'address' | 'callerAddress' | 'port'>;
   /** A cancel's call ended: the response of its exchange to end empty, when its head went. */
   cancel: (connection: Connection, callId: number) => IHTTPResponseLike | undefined;
   /** Ends an exchange the transport answers itself. */

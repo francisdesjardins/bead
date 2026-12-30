@@ -35,6 +35,9 @@ public sealed record MemoryTransportClientConnectOptions
     /// </summary>
     public string? Address { get; init; }
 
+    /// <summary>Caller metadata for a dedicated in-process link, such as a gateway's HTTP exchange.</summary>
+    public CallerAddress? CallerAddress { get; init; }
+
     /// <summary>
     /// The port its server hands with each envelope it sends; none when none. From 0 to 65,535; any
     /// other is an <see cref="ArgumentOutOfRangeException"/> as the connect is asked, nothing changed.
@@ -567,6 +570,7 @@ public sealed class MemoryTransportClient : IClientTransport<MemoryTransportClie
             var peer = new MemoryPeer
             {
                 Address = options.Address,
+                CallerAddress = options.CallerAddress,
                 Port = options.Port,
                 Deliver = (connection, message) =>
                 {

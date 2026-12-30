@@ -151,11 +151,12 @@ pub use router::server::{
     RouterServerOptions, SessionOf, SessionRequest, SessionTokenProvider,
 };
 pub use router::types::{
-    AccessRefusal, AccessRefusalStage, BoxFuture, CallAddress, CallSession, ConnectionHandle,
-    Gauges, INTAKE_DEFAULTS, IntakeLimits, IntakeLimitsOptions, LIMIT_DEFAULTS, NotifyRequest,
-    Recipients, RequestCredential, ResolvedRequestOptions, RouterActivity, RouterAnswer,
-    RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult, SessionIdentifier,
-    Signal, SignalReason, Subscriber, SubscriberFilter, TransportMessage,
+    AccessRefusal, AccessRefusalStage, BoxFuture, BrokerCallerAddress, CallAddress, CallSession,
+    CallerAddress, ConnectionHandle, Gauges, INTAKE_DEFAULTS, IntakeLimits, IntakeLimitsOptions,
+    LIMIT_DEFAULTS, NotifyRequest, Recipients, RequestCredential, ResolvedRequestOptions,
+    RouterActivity, RouterAnswer, RouterError, RouterLimits, RouterLimitsOptions, RouterRequest,
+    RouterResult, SessionIdentifier, Signal, SignalReason, Subscriber, SubscriberFilter,
+    TransportMessage,
 };
 pub use runtime::clock::{
     Clock, Schedule, SharedClock, SystemClock, SystemClockOptions, Timer, TimerCallback,

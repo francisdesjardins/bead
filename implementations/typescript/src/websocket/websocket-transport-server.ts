@@ -1074,7 +1074,13 @@ export const createWebSocketTransportServer = (
           // handed with the address and port of its connection, which an access refused names; held
           // behind what is held while its router paused it, ws emitting the rest of its read
           return (
-            holds.get(socket)?.offer({ address, credential, data: delivered, port: remotePort }),
+            holds.get(socket)?.offer({
+              address,
+              callerAddress: { kind: 'ip', address },
+              credential,
+              data: delivered,
+              port: remotePort,
+            }),
             undefined
           );
         });

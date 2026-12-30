@@ -2094,6 +2094,12 @@ impl ServerInner {
                 data: envelope,
                 credential: exchange.credential.clone().filter(|_| is_request),
                 address: exchange.facts.address.clone(),
+                caller_address: exchange
+                    .facts
+                    .address
+                    .as_deref()
+                    .and_then(|address| address.parse().ok())
+                    .map(crate::CallerAddress::Ip),
                 port: Some(exchange.facts.port),
                 is_credential: false,
                 may_overtake: false,

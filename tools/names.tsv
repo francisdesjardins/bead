@@ -69,6 +69,10 @@ CommandRequester	ICommandRequester [record]	CommandRequester [record]	CommandReq
 CONNECT_TIMEOUT	CONNECT_TIMEOUT [constant]	-	CONNECT_TIMEOUT [constant]	same
 CONNECTION_INACTIVITY_TIMEOUT	CONNECTION_INACTIVITY_TIMEOUT [constant]	-	CONNECTION_INACTIVITY_TIMEOUT [constant]	same
 ConnectError	ConnectError [record]	ConnectException [record]	ConnectError [record]	rendered: error (0007, 0044)
+CallerAddress	CallerAddress [choice]	CallerAddress [record]	CallerAddress [choice]	same
+CallerAddress.Ip	-	CallerAddress.Ip [record]	-	own: a record variant of the receiving listener's caller address (0007)
+CallerAddress.Broker	-	CallerAddress.Broker [record]	-	own: a record variant for the participant and binding (0007)
+BrokerCallerAddress	-	-	BrokerCallerAddress [record]	own: a record that holds the broker variant's two fields (0044)
 ConnectionHandle	ConnectionHandle [scalar]	-	ConnectionHandle [scalar]	same
 ConnectionTarget	IConnectionTarget [record]	ConnectionTarget [record]	-	same
 Credential	Credential [choice]	Credential [record]	Credential [choice]	same

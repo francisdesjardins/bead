@@ -671,7 +671,8 @@ public sealed class HttpGateway : IAsyncDisposable
         // what its stream notifies, where it is one
         var notified = served.Route.Notification is { } payload && AcceptsStream(request) ? payload : null;
         var isStream = notified is not null;
-        var address = AddressOf(context) ?? "local";
+        var callerIp = AddressOf(context);
+        var address = callerIp ?? "local";
 
         if (Hold((address, isStream)) is { } bound)
         {
@@ -734,7 +735,7 @@ public sealed class HttpGateway : IAsyncDisposable
             }
 
             // 11. its binding, its reading, then its call
-            await Call(context, (served, target, body, notified, address));
+            await Call(context, (served, target, body, notified, callerIp));
         }
         finally
         {
@@ -1144,9 +1145,9 @@ public sealed class HttpGateway : IAsyncDisposable
 
     // ── The call, transcoding 2 and 9 ───────────────────────────────────────────────────────────
 
-    private async Task Call(HttpContext context, (Served Served, string Target, byte[] Body, HttpPayload? Notified, string Address) call)
+    private async Task Call(HttpContext context, (Served Served, string Target, byte[] Body, HttpPayload? Notified, string? CallerIp) call)
     {
-        var (served, target, body, notified, address) = call;
+        var (served, target, body, notified, callerIp) = call;
         var route = served.Route;
         var problems = new ProblemContext
         {
@@ -1213,7 +1214,14 @@ public sealed class HttpGateway : IAsyncDisposable
         try
         {
             await transport.Connect(
-                new MemoryTransportClientConnectOptions { Server = _options.Transport, Address = address, Port = context.Connection.RemotePort, CancellationToken = context.RequestAborted });
+                new MemoryTransportClientConnectOptions
+                {
+                    Address = callerIp ?? "local",
+                    CallerAddress = callerIp is null ? null : new CallerAddress.Ip(callerIp),
+                    CancellationToken = context.RequestAborted,
+                    Port = context.Connection.RemotePort,
+                    Server = _options.Transport,
+                });
         }
         catch (Exception reason) when (reason is ConnectException or TimeoutException)
         {

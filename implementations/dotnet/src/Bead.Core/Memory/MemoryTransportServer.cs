@@ -431,7 +431,12 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
 
             connection.LastActivity = _clock.GetUtcNow();
 
-            var told = message with { Address = connection.Address ?? Local, Port = connection.Port };
+            var told = message with
+            {
+                Address = connection.Address ?? Local,
+                CallerAddress = connection.Peer.CallerAddress,
+                Port = connection.Port,
+            };
 
             // * held while its router paused it, or while anything is held, behind what is held
             if (connection.Hold.Offer(told))
@@ -524,6 +529,8 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
 /// </summary>
 internal sealed record MemoryPeer
 {
+    public CallerAddress? CallerAddress { get; init; }
+
     /// <summary>The address its client gave as it connected; none for <c>local</c>.</summary>
     public required string? Address { get; init; }
 

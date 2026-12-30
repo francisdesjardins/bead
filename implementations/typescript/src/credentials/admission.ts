@@ -149,8 +149,9 @@ export const admissionOf = <Handle extends string>(
     };
   }
 
-  return ({ connectionHandle, header, session }) => {
+  return ({ callerAddress, connectionHandle, header, session }) => {
     const admission: unknown = beforeRequest({
+      ...(callerAddress === undefined ? {} : { callerAddress }),
       connectionHandle,
       header: handedHeaderOf(header),
       session,

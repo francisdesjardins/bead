@@ -1477,3 +1477,49 @@ async fn writes_the_authorization_of_a_relayed_request_to_leg_b_as_it_came_over_
     leg_b.dispose().await.expect("disposed");
     connected.end().await;
 }
+
+#[tokio::test]
+async fn gives_the_http_caller_address_to_its_admission_and_resolver() {
+    use crate::CallerAddress;
+    use crate::credentials::admissions::BeforeRequest;
+
+    let connected = connect_http(Given::default()).await;
+    let address = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    connected
+        .server
+        .services()
+        .get_request_resolver(
+            &echo(),
+            RequestResolverDependencies {
+                before_request: Some(BeforeRequest::new(
+                    move |request| request.caller_address() == Some(&CallerAddress::Ip(address)),
+                    None,
+                )),
+                ..text()
+            },
+        )
+        .expect("a resolver")
+        .on(Arc::new(|request, response| {
+            let value = match request.caller_address() {
+                Some(CallerAddress::Ip(ip)) => ip.to_string(),
+                _ => String::new(),
+            };
+            response.answer(value)
+        }))
+        .expect("registered");
+    let call = connected
+        .client
+        .services()
+        .get_request(&echo(), asked())
+        .expect("a requester")
+        .call(String::new(), &RequestOptions::default())
+        .expect("a call");
+    let actual = patience(PATIENCE, call)
+        .await
+        .expect("an answer in time")
+        .expect("a result");
+
+    assert_eq!(actual, address.to_string());
+
+    connected.end().await;
+}

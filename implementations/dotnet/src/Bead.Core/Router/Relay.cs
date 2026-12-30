@@ -742,7 +742,7 @@ internal sealed class Relay
             ArgumentNullException.ThrowIfNull(props);
 
             return relay._router.Respond(
-                RouterAnswer.OfFailure(Admit(new AdmissionRequest(props.ConnectionHandle, props.Header) { Session = props.Session })),
+                RouterAnswer.OfFailure(Admit(new AdmissionRequest(props.ConnectionHandle, props.Header) { CallerAddress = props.CallerAddress, Session = props.Session })),
                 new AnswerTarget(props.ConnectionHandle, props.Header));
         }
     }
@@ -780,7 +780,7 @@ internal sealed class Relay
 
             var refusal = props.IsAdmitted
                 ? null
-                : Admit(new AdmissionRequest(props.ConnectionHandle, props.Header) { Session = props.Session, TransportCredential = props.TransportCredential });
+                : Admit(new AdmissionRequest(props.ConnectionHandle, props.Header) { CallerAddress = props.CallerAddress, Session = props.Session, TransportCredential = props.TransportCredential });
 
             return refusal is null
                 ? relay.Forward(_registration, props)

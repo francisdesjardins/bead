@@ -56,6 +56,7 @@ async fn a_routers_own_handle_type_reaches_the_callback_for_the_session_manager_
         .expect("echo registered");
     let recording = Arc::new(Recording::default());
     let request = RequestResolverProps {
+        caller_address: None,
         is_admitted: false,
         connection_handle: connection,
         ..props(&recording, b"hi")
@@ -104,6 +105,7 @@ async fn admission_session_identity() {
     let resolver = handler(&fixture, 1).await;
     assert!(
         resolver.admit.as_ref().expect("admission")(&AdmissionRequest {
+            caller_address: None,
             connection_handle: handle_of(1),
             header: header(),
             session: Some(Arc::clone(&ada)),
@@ -119,6 +121,7 @@ async fn admission_session_identity() {
         (false, None),
     ] {
         (resolver.resolve)(RequestResolverProps {
+            caller_address: None,
             is_admitted,
             session,
             ..props(&recording, br#"{"text":"hi"}"#)
@@ -191,6 +194,7 @@ async fn permissive_sessions(fixture: &Fixture, (ada, bob): (Arc<CallSession>, A
         (true, Some(Arc::clone(&bob))),
     ] {
         (resolver.resolve)(RequestResolverProps {
+            caller_address: None,
             is_admitted,
             session,
             header: crate::envelope::RequestHeader {

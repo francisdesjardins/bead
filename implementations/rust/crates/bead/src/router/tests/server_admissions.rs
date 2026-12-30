@@ -28,6 +28,7 @@ fn credentials() -> [Option<Credential>; 5] {
 
 fn request(credential: Option<Credential>, session: Option<Arc<CallSession>>) -> AdmissionRequest {
     AdmissionRequest {
+        caller_address: None,
         connection_handle: Arc::from("a"),
         header: RequestHeader {
             credential,

@@ -1779,7 +1779,7 @@ impl ConnectionOwner for ServerInner {
 
     fn delivered(&self, pair: Pair, message: TransportMessage) {
         let now = self.participant.clock().wall();
-        let handle = {
+        let (handle, participant) = {
             let mut state = locked(&self.state);
             let Some(held) = state.held.get_mut(&pair) else {
                 return;
@@ -1787,14 +1787,21 @@ impl ConnectionOwner for ServerInner {
 
             held.last_activity = Some(now);
 
-            let handle = held.handle.clone();
+            let delivered = (held.handle.clone(), Arc::from(held.peer_id.as_str()));
 
             drop(state);
 
-            handle
+            delivered
         };
         let Some(handle) = handle else {
             return;
+        };
+        let message = TransportMessage {
+            caller_address: Some(crate::CallerAddress::Broker(crate::BrokerCallerAddress {
+                participant,
+                binding: Arc::from(self.participant.config().adapter.transport_type()),
+            })),
+            ..message
         };
 
         self.tell((

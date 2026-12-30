@@ -142,6 +142,8 @@ export interface ITlsOptions {
  * WebSocket and a Web Worker carry none, and what a listen brings back carries none either.
  */
 export interface ITransportMessage {
+  /** The receiving listener's address observation of this request, when known. */
+  readonly callerAddress?: CallerAddress | undefined;
   /**
    * The client's address of what brought it, as a server's transport reads it: over HTTP its
    * exchange's, over a WebSocket its connection's, in memory the one its client gave as it connected;
@@ -167,6 +169,14 @@ export interface ITransportMessage {
 }
 
 /**
+ * The receiving listener's observation of its peer. An IP follows its proxy policy. A broker
+ * participant follows the broker's access controls. Both values can be sensitive.
+ */
+export type CallerAddress =
+  | Readonly<{ kind: 'ip'; address: string }>
+  | Readonly<{ kind: 'broker'; participant: string; binding: string }>;
+
+/**
  * One end of an in-memory connection, as the other end reaches it (spec 15.13). The other end calls
  * it in a later turn than what it tells, never within it, in the order it happened.
  */
@@ -182,6 +192,7 @@ export interface IMemoryEndLike {
 
 /** A client's end, as its connect hands it to its server: the address and port it gave, or none. */
 export interface IMemoryPeerLike extends IMemoryEndLike {
+  readonly callerAddress?: CallerAddress | undefined;
   readonly address: string;
   readonly port: number | undefined;
 }

@@ -217,8 +217,10 @@ crate
   use router::types::AccessRefusal
   use router::types::AccessRefusalStage
   use router::types::BoxFuture
+  use router::types::BrokerCallerAddress
   use router::types::CallAddress
   use router::types::CallSession
+  use router::types::CallerAddress
   use router::types::ConnectionHandle
   use router::types::Gauges
   use router::types::INTAKE_DEFAULTS
@@ -1465,6 +1467,7 @@ crate::memory
     pub clock: Option<SharedClock>
     derives Clone, Debug, Default
   struct MemoryTransportClientConnectOptions #[non_exhaustive]
+    pub caller_address: Option<crate::CallerAddress>
     pub server: MemoryTransportServer
     pub address: Option<String>
     pub port: Option<u16>
@@ -1703,6 +1706,7 @@ crate::router::core
     pub connection_handle: ConnectionHandle
     pub header: RequestHeader
     pub session: Option<Arc<CallSession>>
+    const fn caller_address(&self) -> Option<&crate::CallerAddress>
     implements Debug
     derives Clone
   struct AdmissionRefusal #[non_exhaustive]
@@ -1724,6 +1728,7 @@ crate::router::core
     pub session: Option<Arc<CallSession>>
     pub signal: Signal
     pub answerer: Arc<dyn Answerer>
+    const fn caller_address(&self) -> Option<&crate::CallerAddress>
     implements Debug
     derives Clone
 crate::router::core::sealed
@@ -1941,7 +1946,16 @@ crate::router::types
     Result(Bytes)
     Failure(FailureRecord)
     derives Clone, Debug, Eq, PartialEq
+  enum CallerAddress #[non_exhaustive]
+    Ip(std::net::IpAddr)
+    Broker(BrokerCallerAddress)
+    derives Clone, Debug, Eq, PartialEq
+  struct BrokerCallerAddress
+    pub participant: Arc<str>
+    pub binding: Arc<str>
+    derives Clone, Debug, Eq, PartialEq
   struct TransportMessage #[non_exhaustive]
+    pub caller_address: Option<CallerAddress>
     pub data: Bytes
     pub credential: Option<String>
     pub is_credential: bool
@@ -2566,6 +2580,7 @@ crate::service::manager
     pub payload: T
     pub session: Option<Arc<CallSession>>
     pub signal: Signal
+    const fn caller_address(&self) -> Option<&crate::CallerAddress>
     derives Clone, Debug
   struct Response<Res: PayloadCodec>
     fn answer(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>>

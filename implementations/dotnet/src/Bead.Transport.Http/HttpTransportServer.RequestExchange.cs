@@ -386,7 +386,13 @@ public sealed partial class HttpTransportServer
 
             // * each envelope with the address and port of its own exchange, read as section 15.12 reads
             // them, which may differ from its connect's (spec 15.1)
-            var handed = new TransportMessage(bytes, false) { Address = _port.AddressOf(context), Port = context.Connection.RemotePort };
+            var address = _port.AddressOf(context);
+            var handed = new TransportMessage(bytes, false)
+            {
+                Address = address,
+                CallerAddress = address is null ? null : new CallerAddress.Ip(address),
+                Port = context.Connection.RemotePort,
+            };
 
             // a request is handed on with the credential its exchange carried; no other envelope is
             if (kind == EnvelopeKind.Request)

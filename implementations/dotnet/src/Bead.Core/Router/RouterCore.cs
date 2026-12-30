@@ -741,6 +741,7 @@ internal sealed partial class RouterCore : IDisposable
         {
             var props = new RequestResolverProps
             {
+                CallerAddress = answering.CallerAddress,
                 ConnectionHandle = target.ConnectionHandle,
                 Header = target.Header,
                 IsAdmitted = true,
@@ -997,6 +998,7 @@ internal sealed partial class RouterCore : IDisposable
 
         var answering = _answeringCalls.Open(target);
         answering.From = (message.Address, message.Port);
+        answering.CallerAddress = _side == RouterSide.Server ? message.CallerAddress : null;
         var dispatched = (target, answering);
 
         // ! what its transport carried stands for ELSEWHERE alone, and stays here for any other: its
@@ -1446,7 +1448,7 @@ internal sealed partial class RouterCore : IDisposable
         var (connectionHandle, header) = target;
 
         // routed, it is asked its admission, on its header and its call's session
-        var judged = RefusalOf(resolver, new AdmissionRequest(connectionHandle, header) { Session = answering.Session, TransportCredential = answering.TransportCredential });
+        var judged = RefusalOf(resolver, new AdmissionRequest(connectionHandle, header) { CallerAddress = answering.CallerAddress, Session = answering.Session, TransportCredential = answering.TransportCredential });
 
         // the common call allocates nothing to wait with
         if (EventsToldOf(arrival) is not null)

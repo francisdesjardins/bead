@@ -139,6 +139,7 @@ export const createMemoryTransportClient = ({
 
         connect: async ({
           address = CONNECT_DEFAULTS.address,
+          callerAddress,
           port,
           server,
           signal,
@@ -162,6 +163,9 @@ export const createMemoryTransportClient = ({
 
           const peer: IMemoryPeerLike = {
             address,
+            ...(callerAddress === undefined
+              ? {}
+              : { callerAddress: Object.freeze({ ...callerAddress }) }),
             port,
 
             // the server closed it: CLOSED, as a socket the peer closed, not clean at this end

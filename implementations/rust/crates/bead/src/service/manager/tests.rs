@@ -152,6 +152,7 @@ fn header() -> RequestHeader {
 
 fn props(recording: &Arc<Recording>, payload: &[u8]) -> RequestResolverProps {
     RequestResolverProps {
+        caller_address: None,
         is_admitted: true,
         connection_handle: handle_of(1),
         header: header(),

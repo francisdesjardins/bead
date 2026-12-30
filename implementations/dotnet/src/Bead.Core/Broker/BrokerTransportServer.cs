@@ -634,7 +634,9 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
     void IBrokerConnectionOwner.Delivered(BrokerConnection connection, TransportMessage message)
     {
-        _listeners.Tell(Message, (message, connection.ConnectionHandle ?? throw new UnreachableException()));
+        var received = message with { CallerAddress = new CallerAddress.Broker(connection.PeerId, Type) };
+
+        _listeners.Tell(Message, (received, connection.ConnectionHandle ?? throw new UnreachableException()));
     }
 
     bool IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)

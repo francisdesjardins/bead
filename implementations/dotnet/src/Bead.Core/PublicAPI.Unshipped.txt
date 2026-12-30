@@ -1,1 +1,50 @@
 #nullable enable
+Bead.AdmissionRequest.CallerAddress.get -> Bead.CallerAddress?
+Bead.AdmissionRequest.CallerAddress.init -> void
+Bead.CallerAddress
+Bead.CallerAddress.Broker
+Bead.CallerAddress.Broker.Binding.get -> string!
+Bead.CallerAddress.Broker.Binding.init -> void
+Bead.CallerAddress.Broker.Broker(string! Participant, string! Binding) -> void
+Bead.CallerAddress.Broker.Deconstruct(out string! Participant, out string! Binding) -> void
+Bead.CallerAddress.Broker.Equals(Bead.CallerAddress.Broker? other) -> bool
+Bead.CallerAddress.Broker.Participant.get -> string!
+Bead.CallerAddress.Broker.Participant.init -> void
+Bead.CallerAddress.CallerAddress(Bead.CallerAddress! original) -> void
+Bead.CallerAddress.Ip
+Bead.CallerAddress.Ip.Address.get -> string!
+Bead.CallerAddress.Ip.Address.init -> void
+Bead.CallerAddress.Ip.Deconstruct(out string! Address) -> void
+Bead.CallerAddress.Ip.Equals(Bead.CallerAddress.Ip? other) -> bool
+Bead.CallerAddress.Ip.Ip(string! Address) -> void
+Bead.MemoryTransportClientConnectOptions.CallerAddress.get -> Bead.CallerAddress?
+Bead.MemoryTransportClientConnectOptions.CallerAddress.init -> void
+Bead.RequestProps<TPayload>.CallerAddress.get -> Bead.CallerAddress?
+Bead.RequestProps<TPayload>.CallerAddress.init -> void
+Bead.RequestResolverProps.CallerAddress.get -> Bead.CallerAddress?
+Bead.RequestResolverProps.CallerAddress.init -> void
+Bead.TransportMessage.CallerAddress.get -> Bead.CallerAddress?
+Bead.TransportMessage.CallerAddress.init -> void
+abstract Bead.CallerAddress.<Clone>$() -> Bead.CallerAddress!
+override Bead.CallerAddress.Broker.<Clone>$() -> Bead.CallerAddress.Broker!
+override Bead.CallerAddress.Broker.Equals(object? obj) -> bool
+override Bead.CallerAddress.Broker.GetHashCode() -> int
+override Bead.CallerAddress.Broker.ToString() -> string!
+override Bead.CallerAddress.Equals(object? obj) -> bool
+override Bead.CallerAddress.GetHashCode() -> int
+override Bead.CallerAddress.Ip.<Clone>$() -> Bead.CallerAddress.Ip!
+override Bead.CallerAddress.Ip.Equals(object? obj) -> bool
+override Bead.CallerAddress.Ip.GetHashCode() -> int
+override Bead.CallerAddress.Ip.ToString() -> string!
+override Bead.CallerAddress.ToString() -> string!
+override sealed Bead.CallerAddress.Broker.Equals(Bead.CallerAddress? other) -> bool
+override sealed Bead.CallerAddress.Ip.Equals(Bead.CallerAddress? other) -> bool
+static Bead.CallerAddress.Broker.operator !=(Bead.CallerAddress.Broker? left, Bead.CallerAddress.Broker? right) -> bool
+static Bead.CallerAddress.Broker.operator ==(Bead.CallerAddress.Broker? left, Bead.CallerAddress.Broker? right) -> bool
+static Bead.CallerAddress.Ip.operator !=(Bead.CallerAddress.Ip? left, Bead.CallerAddress.Ip? right) -> bool
+static Bead.CallerAddress.Ip.operator ==(Bead.CallerAddress.Ip? left, Bead.CallerAddress.Ip? right) -> bool
+static Bead.CallerAddress.operator !=(Bead.CallerAddress? left, Bead.CallerAddress? right) -> bool
+static Bead.CallerAddress.operator ==(Bead.CallerAddress? left, Bead.CallerAddress? right) -> bool
+virtual Bead.CallerAddress.EqualityContract.get -> System.Type!
+virtual Bead.CallerAddress.Equals(Bead.CallerAddress? other) -> bool
+virtual Bead.CallerAddress.PrintMembers(System.Text.StringBuilder! builder) -> bool

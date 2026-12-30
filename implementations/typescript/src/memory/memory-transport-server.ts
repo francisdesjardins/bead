@@ -179,9 +179,15 @@ export const createMemoryTransportServer = (
                 }
 
                 connection.lastActivity = server.clock.Date.now();
-                holds
-                  .get(connection)
-                  ?.offer({ address: peer.address, credential, data, port: peer.port });
+                holds.get(connection)?.offer({
+                  address: peer.address,
+                  ...(peer.callerAddress === undefined
+                    ? {}
+                    : { callerAddress: peer.callerAddress }),
+                  credential,
+                  data,
+                  port: peer.port,
+                });
               },
             });
           });

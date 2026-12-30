@@ -79,6 +79,8 @@ internal sealed class AnsweringCall
     /// </summary>
     public string? TransportCredential { get; set; }
 
+    public CallerAddress? CallerAddress { get; set; }
+
     /// <summary>What hears, on the router's scheduler, that the call ended before its answer went: a result going as a transfer.</summary>
     public Action<Exception>? OnAbort { get; set; }
 

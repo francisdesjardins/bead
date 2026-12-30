@@ -6,7 +6,7 @@ import { PLATFORM_CLOCK, type TimeoutId } from '../runtime/clock';
 import { byteCountOf, CancelError, ProgrammerError, toError } from '../transport/errors';
 import { mergeGauges } from '../transport/gauges';
 import { noop } from '../runtime/noop';
-import type { Data, ITransportMessage } from '../transport/types';
+import type { CallerAddress, Data, ITransportMessage } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
 import { toldOfAdmission } from '../credentials/admission';
 import { createAnsweringCalls } from './answering-calls';
@@ -76,6 +76,7 @@ import type {
  * call's session once its credential resolved.
  */
 interface IDispatched<Handle extends string> {
+  callerAddress?: CallerAddress | undefined;
   connectionHandle: Handle;
   controller: AbortController;
   header: IHandedRequestHeader;
@@ -939,7 +940,7 @@ export const createRouterCore = <Handle extends string>(
     resolver: IRequestHandler<Handle>,
     dispatched: IDispatched<Handle> & { payload: Uint8Array }
   ): void => {
-    const { connectionHandle, controller, header, payload, session } = dispatched;
+    const { callerAddress, connectionHandle, controller, header, payload, session } = dispatched;
     const fail = (reason: unknown): void => {
       if (!controller.signal.aborted || failedAnswered.has(header)) {
         heard(() => {
@@ -968,6 +969,7 @@ export const createRouterCore = <Handle extends string>(
 
       try {
         const returned: unknown = resolver({
+          ...(callerAddress === undefined ? {} : { callerAddress }),
           connectionHandle,
           header,
           // admitted already, before its payload was read: the resolver asks nothing again
@@ -1163,9 +1165,14 @@ export const createRouterCore = <Handle extends string>(
   // nothing goes back, a payload past its limit, a transfer's opening refused — dispatched, or its
   // transfer opened, whose first credit goes only now
   const enter = ({ dispatched, openingBytes, payload, resolver }: IRouted<Handle>): void => {
-    const { connectionHandle, header, session } = dispatched;
+    const { callerAddress, connectionHandle, header, session } = dispatched;
     const { callId, total } = header;
-    const refusal = refusalOf(resolver, { connectionHandle, header, session });
+    const refusal = refusalOf(resolver, {
+      ...(callerAddress === undefined ? {} : { callerAddress }),
+      connectionHandle,
+      header,
+      session,
+    });
 
     if (refusal !== undefined) {
       const { failure, told } = refusal;
@@ -1454,12 +1461,14 @@ export const createRouterCore = <Handle extends string>(
     envelope: Extract<Envelope, { kind: typeof EnvelopeKind.REQUEST }>,
     {
       address,
+      callerAddress,
       connectionHandle,
       port: from,
       sessionCameIn,
       transportCredential,
     }: {
       address: string | undefined;
+      callerAddress: CallerAddress | undefined;
       connectionHandle: Handle;
       port: number | undefined;
       sessionCameIn: SessionCameIn | undefined;
@@ -1522,7 +1531,7 @@ export const createRouterCore = <Handle extends string>(
       ...(sessionCameIn === undefined ? {} : { sessionCameIn }),
       ...(carried === undefined ? {} : { transportCredential: carried }),
     };
-    const dispatched: IDispatched<Handle> = { ...request, controller };
+    const dispatched: IDispatched<Handle> = { ...request, callerAddress, controller };
 
     if (address !== undefined || from !== undefined) {
       origins.set(request.header, { address, port: from });
@@ -1796,6 +1805,7 @@ export const createRouterCore = <Handle extends string>(
 
     const {
       address,
+      callerAddress,
       credential: transportCredential,
       data,
       mayOvertake = false,
@@ -1859,6 +1869,10 @@ export const createRouterCore = <Handle extends string>(
         return (
           receiveRequest(envelope, {
             address,
+            callerAddress:
+              failures.side === 'server' && callerAddress !== undefined
+                ? Object.freeze({ ...callerAddress })
+                : undefined,
             connectionHandle,
             port: from,
             sessionCameIn: options?.sessionCameIn,

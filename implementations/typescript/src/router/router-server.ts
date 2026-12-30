@@ -113,7 +113,7 @@ export type {
   ITransportServerConnection,
   TransportServerConnectionHandle,
 } from '../transport/server-types';
-export type { IGauges } from '../transport/types';
+export type { CallerAddress, IGauges } from '../transport/types';
 export type {
   AccessRefusalStage,
   AdmissionFailure,

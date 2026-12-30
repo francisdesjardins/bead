@@ -404,6 +404,9 @@ public sealed record RequestResolverDependencies<TRequest, TResponse>
 /// <typeparam name="TPayload">What it carries.</typeparam>
 public sealed record RequestProps<TPayload>
 {
+    /// <summary>The receiving listener's caller address when known. It is transport metadata.</summary>
+    public CallerAddress? CallerAddress { get; init; }
+
     /// <summary>The connection it came from.</summary>
     public required string ConnectionHandle { get; init; }
 

@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Server admissions and resolvers can read the caller address observed by their listener.
+
 ### Changed
 
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build

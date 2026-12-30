@@ -91,11 +91,21 @@ fn reported_by(fixture: &TranscodingFixture) -> Arc<Mutex<Vec<String>>> {
 #[derive(Debug, Default)]
 struct Drawn {
     peers: Mutex<Vec<(String, u16)>>,
+    callers: Mutex<Vec<Option<bead::CallerAddress>>>,
     count: AtomicUsize,
     memory: Mutex<Option<bead::MemoryTransportServer>>,
 }
 
 impl ServerListener for Drawn {
+    fn on_message(&self, message: bead::TransportMessage, _: &ConnectionHandle) {
+        let envelope =
+            bead::testing::scripted::envelope_of(&message.data, bead::RouterSide::Server);
+
+        if envelope.header().kind() == bead::EnvelopeKind::Request {
+            locked(&self.callers).push(message.caller_address);
+        }
+    }
+
     fn on_connection(&self, connection_handle: &ConnectionHandle) {
         self.count.fetch_add(1, Ordering::SeqCst);
 
@@ -1711,6 +1721,12 @@ async fn hands_each_exchange_s_client_address_and_socket_port_to_its_transport_a
             *locked(&drawn.peers),
             [(address.to_owned(), 43210)],
             "{address}"
+        );
+        assert_eq!(
+            *locked(&drawn.callers),
+            [Some(bead::CallerAddress::Ip(
+                address.parse().expect("an IP address")
+            ))]
         );
         until(|| fixture.memory.clients().is_empty()).await;
 
@@ -5810,10 +5826,23 @@ async fn serves_no_request_pipelined_behind_an_answer_that_closes_its_connection
 // RFC 9112 §9.3
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn serves_a_request_pipelined_behind_an_answer_that_keeps_its_connection_in_its_turn() {
-    let fixture = started().await;
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.trusted_proxies = Some(vec![HOST.to_owned()]);
+        },
+        true,
+    ))
+    .await;
+    let drawn = drawn_by(&fixture);
     let port = fixture.port;
-    let asked = format!("GET /v1/books/2 HTTP/1.1\r\nhost: {HOST}:{port}\r\n\r\n");
-    let mut socket = sent(port, format!("{asked}{asked}").as_bytes()).await;
+    let asked = |address: &str| {
+        format!(
+            "GET /v1/books/2 HTTP/1.1\r\nhost: {HOST}:{port}\r\nx-forwarded-for: {address}\r\n\r\n"
+        )
+    };
+    let addresses = ["198.51.100.4", "2001:db8::5"];
+    let requests = addresses.map(asked).concat();
+    let mut socket = sent(port, requests.as_bytes()).await;
     let mut came = read_until(&mut socket, "A tale").await;
 
     if came.matches("A tale").count() < 2 {
@@ -5826,6 +5855,10 @@ async fn serves_a_request_pipelined_behind_an_answer_that_keeps_its_connection_i
     assert!(
         !came.to_ascii_lowercase().contains("connection: close"),
         "{came}"
+    );
+    assert_eq!(
+        *locked(&drawn.callers),
+        addresses.map(|address| Some(bead::CallerAddress::Ip(address.parse().expect("an IP"))))
     );
 
     fixture.dispose().await.expect("disposed");

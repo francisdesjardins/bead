@@ -878,6 +878,17 @@ public sealed class HttpGatewayTests
 
             var context = new DefaultHttpContext();
 
+            var callers = new List<CallerAddress?>();
+            service.Memory.Message += (message, _) =>
+            {
+                var envelope = EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Server });
+
+                if (envelope?.Header is RequestHeader)
+                {
+                    callers.Add(message.CallerAddress);
+                }
+            };
+
             context.Connection.RemoteIpAddress = IPAddress.Loopback;
             context.Connection.RemotePort = 43210;
             context.Request.Method = "GET";
@@ -894,6 +905,7 @@ public sealed class HttpGatewayTests
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
             Assert.Equal("{\"name\":\"2\",\"title\":\"A tale\"}", Encoding.UTF8.GetString(body.ToArray()));
             Assert.Equal([(address, 43210)], peers);
+            Assert.Equal(new CallerAddress.Ip(address), Assert.Single(callers));
             await Until(() => { return service.Memory.Clients.Count == 0; });
         }
     }
@@ -3519,13 +3531,27 @@ public sealed class HttpGatewayTests
     [Fact]
     public async Task Serves_a_request_pipelined_behind_an_answer_that_keeps_its_connection_in_its_turn()
     {
-        var started = await Started();
+        var started = await Started((options) => { return options with { TrustedProxies = ["127.0.0.1"] }; });
+        var callers = new List<CallerAddress?>();
 
         try
         {
-            var asked = $"GET /v1/books/2 HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\n\r\n";
+            started.Service.Memory.Message += (message, _) =>
+            {
+                var envelope = EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Server });
 
-            using var socket = await Opened(started.Port, Encoding.ASCII.GetBytes(asked + asked));
+                if (envelope?.Header is RequestHeader)
+                {
+                    callers.Add(message.CallerAddress);
+                }
+            };
+
+            string Asked(string address)
+            {
+                return $"GET /v1/books/2 HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\nx-forwarded-for: {address}\r\n\r\n";
+            }
+
+            using var socket = await Opened(started.Port, Encoding.ASCII.GetBytes(Asked("198.51.100.4") + Asked("2001:db8::5")));
             var came = new StringBuilder();
             var buffer = new byte[65_536];
 
@@ -3543,6 +3569,7 @@ public sealed class HttpGatewayTests
                 return answer[..3];
             }));
             Assert.DoesNotContain("connection: close", came.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal([new CallerAddress.Ip("198.51.100.4"), new CallerAddress.Ip("2001:db8::5")], callers);
         }
         finally
         {

@@ -203,6 +203,9 @@ fn writes_its_scheme_alone_in_a_string_never_its_bytes_nor_what_its_transport_ca
 #[test]
 fn a_transport_message_writes_whether_its_transport_carried_a_credential_never_the_credential() {
     let carrying = TransportMessage {
+        caller_address: Some(crate::CallerAddress::Ip(
+            std::net::Ipv4Addr::LOCALHOST.into(),
+        )),
         data: Bytes::from_static(&[1, 2, 3]),
         credential: Some("Bearer SECRET".to_owned()),
         is_credential: false,
@@ -241,6 +244,7 @@ fn an_admission_s_request_writes_no_transport_credential_nor_whether_one_was_car
         credential: Some(Credential::Elsewhere),
     };
     let request = AdmissionRequest {
+        caller_address: None,
         connection_handle: handle(),
         header: header.clone(),
         session: None,
@@ -265,6 +269,7 @@ fn an_admission_s_request_writes_no_transport_credential_nor_whether_one_was_car
         format!(
             "{:?}",
             AdmissionRequest {
+                caller_address: None,
                 carried: None,
                 ..request
             }

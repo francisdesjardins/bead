@@ -13,6 +13,9 @@ namespace Bead;
 /// <param name="IsText">Whether they came as text; one given to a send as text is refused, no envelope (spec 15.1).</param>
 public readonly record struct TransportMessage(ReadOnlyMemory<byte> Bytes, bool IsText)
 {
+    /// <summary>The receiving listener's caller address when known. It is transport metadata.</summary>
+    public CallerAddress? CallerAddress { get; init; }
+
     /// <summary>
     /// The credential carried beside the envelope: over HTTP, the <c>Authorization</c> field of the
     /// <c>POST /bead</c> that carries a request; over a WebSocket, that of its connection's upgrade

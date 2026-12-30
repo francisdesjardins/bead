@@ -133,11 +133,11 @@ public sealed partial class ServiceManagerTests
     // run the gate in both configurations and name the runtime and why each step moves in the
     // commit. A call made holds the refusal its rules may judge it with, which its router's request
     // carries (decision 0035); a request answered, the refusal its payload's codec may give, whose
-    // reason its answer carries (spec 17.2).
+    // reason its answer carries (spec 17.2). Its resolver props also hold the caller address.
 #if DEBUG
-    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 544, 584];
+    private static readonly long[] AllocatedWhileNobodyListens = [1264, 1000, 544, 584];
 #else
-    private static readonly long[] AllocatedWhileNobodyListens = [952, 696, 272, 472];
+    private static readonly long[] AllocatedWhileNobodyListens = [952, 704, 272, 472];
 #endif
 
     // helpers
