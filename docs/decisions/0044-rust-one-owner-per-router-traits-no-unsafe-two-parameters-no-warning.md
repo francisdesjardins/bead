@@ -545,7 +545,8 @@ answered and reported as the throw it stands for, the transport going on
 ([0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md)).
 The sites are every place the router calls the application's code: an admission, a verifier and
 its future, a key set's ask and its future, a codec as it reads and as it writes, a rule, at a
-resolver and at a requester, a listener, a call's hooks, a transport's `send` and what the router
+resolver and at a requester, a listener, a call's hooks, a notification's `unsubscribe` and its
+future, a transport's `send` and what the router
 asks of its transport, and the drop of a resolver at its router's dispose, each within one guard and
 reported with no connection. The guard answers a fault: a destructor never fails, by the Rust API
 Guidelines (C-DTOR-FAIL), and two of one resolver's that both panic end the process. A codec's panic
@@ -557,7 +558,8 @@ same way, its caller alone told; as a request it relays asks it, that request is
 `PROCEDURE_FAILED` and the panic reported with the connection it came on. A rule's panic is its
 error: at a resolver, answered `PROCEDURE_FAILED` and
 reported `a rule panicked: …`; at a requester, its call failed before anything goes. A hook's panic
-fails its own call, and cancels it once its request went (spec 10.1), its hook told nothing more; a
+fails its own call, and cancels it once its request went (spec 10.1), its hook told nothing more; an
+`unsubscribe`'s fails the leave, whose call is cancelled, and the next registration asks anew; a
 `send`'s is the transport's error, the send undone and reported, as the other sides' writers take a
 `send` that throws. **A panic past those sites**, within a turn — a custom clock's, say — leaves the
 owner's state half changed with nothing to undo it: the owner ends at once, each call it waits on
@@ -567,6 +569,7 @@ exception. The panic is reported first, then the transport is let go of, each co
 paused resumed ahead of it, and the calls fail last. A clock that panics again as their timers are
 cancelled leaves them to fail as the router disposed, and takes nothing from the rest. Held by
 `a_hook_that_panics_fails_its_own_call_and_the_router_answers_the_next`,
+`an_unsubscribe_that_throws_as_it_is_called_or_later_fails_the_leave_alone_and_the_next_registration_asks_anew`,
 `a_request_whose_send_panics_fails_as_its_transport_s_throw_would_and_the_router_answers_the_next`,
 `a_request_whose_codec_panics_as_it_reads_is_answered_procedure_failed_with_no_detail_and_reported_never_reaching_the_callback`
 and

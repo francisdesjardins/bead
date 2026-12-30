@@ -602,7 +602,8 @@ impl ServiceManager {
     }
 
     /// Hears each subscription of a notification dropped from now on; the id given takes it off
-    /// again, with [`ServiceManager::off`]. What a listener panics is reported through its router and
+    /// again, with [`ServiceManager::off`]. Register each notification again as its own drop is told:
+    /// one whose drop is still to be told is dropped again. What a listener panics is reported through its router and
     /// changes nothing.
     pub fn on_dropped(&self, listener: DroppedListener) -> ListenerId {
         self.inner.dropped.add(listener)
@@ -622,8 +623,9 @@ impl ServiceManager {
     /// The notification of `procedure`, a client's router's alone, one per procedure: asked for
     /// again, the same is given, typed by the codecs it is asked for with. Two types generated from
     /// one protobuf message are one payload, told by the message's full name: their callbacks share
-    /// one subscription, and each hears what its own copy reads. The first registration of any copy
-    /// subscribes for them all, and the payloads given to the others go nowhere.
+    /// one subscription, and each hears what its own copy reads. The first registration subscribes
+    /// for them all, by the rules of its ask, and the last one taken away leaves by the
+    /// `unsubscribe` of that ask. The payloads given to the others go nowhere.
     ///
     /// # Errors
     ///

@@ -22,7 +22,7 @@ use crate::service::manager::{
 use crate::testing::pair::echo;
 use crate::testing::service_port::FakeRouter;
 
-type News = Notification<TextCodec, TextCodec, TextCodec>;
+pub(super) type News = Notification<TextCodec, TextCodec, TextCodec>;
 pub(super) type Heard = Arc<Mutex<Vec<String>>>;
 
 pub(super) fn procedure() -> Procedure {

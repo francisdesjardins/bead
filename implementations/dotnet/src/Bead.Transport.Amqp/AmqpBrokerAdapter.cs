@@ -646,6 +646,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// Lets the subscription to <paramref name="topic"/> go (spec 15.34). A name's within its connect
     /// timeout: once what it handed on was settled, none handed on after, and its receiver's DETACH
     /// came, its session then ended; past that bound its link is lost, an <see cref="IOException"/>.
+    /// One whose link ends before that DETACH came fails with that end, an <see cref="IOException"/>
+    /// too, once a loss was told (spec 15.24).
     /// A name's subscription under way, once its ATTACH is answered, given no credit and never held.
     /// A name its broker ended, attached again and given no credit yet, at once, its session ended
     /// (spec 15.33). Its inbox once its broker's management deleted it, answered 200 within its
@@ -805,9 +807,16 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
             throw lost;
         }
-        catch (OperationCanceledException reason)
+        catch (OperationCanceledException)
         {
-            throw new IOException(link.Ended?.Message ?? $"the link of {Id} went down", reason);
+            // its link ended first: judged below, its own bound passed since or not
+        }
+
+        // ! ended with its link, no DETACH nor END of its broker's read: this let-go fails with that link, once its
+        // loss is told (spec 15.24, 15.34)
+        if (receiving.End.Said is null && await LossOf((link, new IOException("its connection ended"))) is { } gone)
+        {
+            throw gone;
         }
 
         receiving.End.Close(receiving.Session);
@@ -1587,9 +1596,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         };
     }
 
-    // a subscription its broker refused by the end of its session or of its receiver, kept until its call
-    // fails by it or its link ends; none where its link ended or is stopping, or its name was let go, whose
-    // ends refuse nothing
+    // a subscription its broker refused, by the end of its session or of its receiver or by its management's
+    // answer, the first told alone, kept until its call fails by it or its link ends; none where its link
+    // ended or is stopping, or its name was let go, whose ends refuse nothing
     private void Refuse((Naming Naming, string Name) refused, string words)
     {
         var (naming, name) = refused;
@@ -1599,7 +1608,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             if (refusing is not null && !link.IsEnded && !link.IsStopping && !link.LetGo.Contains(name))
             {
-                link.Refusals[refusing] = new BrokerDeniedException(words);
+                link.Refusals.TryAdd(refusing, new BrokerDeniedException(words));
             }
         }
     }
@@ -1831,7 +1840,18 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
         catch (Exception reason)
         {
-            End((link, null), reason);
+            // ! asked again while its link is up: that link's loss, told as any other (spec 15.33). A first one's
+            // link was not up, and tells none
+            End((link, new BrokerDown()), reason);
+
+            // ! its link's loss told first, as to each call that link held (spec 15.24). A refusal kept has failed
+            // this call ahead of that loss, and what fails it behind a loss, a refusal among it, is that loss
+            await link.Told.Task;
+
+            if (reason is IOException && link.Ended != reason)
+            {
+                throw new IOException(link.Ended?.Message ?? $"the link of {Id} went down", reason);
+            }
 
             throw;
         }
@@ -1846,8 +1866,41 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         var link = naming.Link;
         using var timeout = new CancellationTokenSource(_options.ConnectTimeout, _platform);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token, link.Life.Token);
-        var ending = new SessionEnd((_) => { });
+        var ending = new SessionEnd((reason) =>
+        {
+            // ! never by the END that answers this side's own, which goes as what waits here is given up
+            if (!linked.IsCancellationRequested)
+            {
+                Refuse((naming, queue), RefusedBy(reason));
+            }
+        });
         AmqpManagement? management = null;
+
+        string RefusedBy(string reason)
+        {
+            return $"its broker refused the queue {queue} of {Id}: {reason}";
+        }
+
+        // * 400 where another connection of its id holds the inbox: the earlier keeps it
+        string? DeclarationRefused(AmqpManagementAnswer answer)
+        {
+            return answer.Status is "200" or "201" ? null : $"its broker refused to declare the queue {queue} of {Id}: {answer.Said}";
+        }
+
+        string? BindingRefused(AmqpManagementAnswer answer)
+        {
+            if (answer.Status != "204")
+            {
+                return $"its broker refused to bind the queue {queue} of {Id}: {answer.Said}";
+            }
+
+            // * all its management was asked is granted: that session's end refuses nothing from here
+            ending.IsOver = true;
+
+            return null;
+        }
+
+        Func<AmqpManagementAnswer, string?> refusalOf = DeclarationRefused;
 
         try
         {
@@ -1863,15 +1916,23 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                     },
                 });
 
+                // ! a refusal kept as it is read: a CLOSE right behind it tells the loss after it (spec 15.24)
+                management.Answering = (read) =>
+                {
+                    if (refusalOf(read) is { } words)
+                    {
+                        Refuse((naming, queue), words);
+                    }
+                };
+
                 var answer = await management.Request(
                     ("PUT", $"/queues/{Uri.EscapeDataString(queue)}"),
                     new Map { ["durable"] = false, ["exclusive"] = true, ["auto_delete"] = false, ["arguments"] = new Map { ["x-queue-type"] = "classic" } },
                     linked.Token);
 
-                // * 400 where another connection of its id holds the inbox: the earlier keeps it
-                if (answer.Status is not ("200" or "201"))
+                if (refusalOf(answer) is { } undeclared)
                 {
-                    throw new BrokerDeniedException($"its broker refused to declare the queue {queue} of {Id}: {answer.Said}");
+                    throw new BrokerDeniedException(undeclared);
                 }
 
                 linked.Token.ThrowIfCancellationRequested();
@@ -1881,19 +1942,24 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                     await isDeclared(linked.Token);
                 }
 
+                refusalOf = BindingRefused;
+
                 var bound = await management.Request(
                     ("POST", "/bindings"),
                     new Map { ["source"] = topic[0], ["destination_queue"] = queue, ["binding_key"] = AmqpMessages.TopicOf(topic), ["arguments"] = new Map() },
                     linked.Token);
 
-                if (bound.Status != "204")
+                if (refusalOf(bound) is { } unbound)
                 {
-                    throw new BrokerDeniedException($"its broker refused to bind the queue {queue} of {Id}: {bound.Said}");
+                    throw new BrokerDeniedException(unbound);
                 }
             }
             catch (Exception reason)
             {
                 var said = ending.Said;
+
+                // ! before its session is ended here, whose end is no refusal
+                ending.IsOver = true;
 
                 // * its END not awaited, so that its caller reads what failed at once: an inbox's ends its link
                 _ = management?.Close((_options.ConnectTimeout, _platform));
@@ -1902,7 +1968,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 // refuse is answered by no status (spec 15.33)
                 if (said is not null && reason is not BrokerDeniedException)
                 {
-                    throw new BrokerDeniedException($"its broker refused the queue {queue} of {Id}: {said}");
+                    throw new BrokerDeniedException(RefusedBy(said));
                 }
 
                 throw;
@@ -2512,6 +2578,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             refusing.Told.TrySetException(denied);
         }
 
+        // ! closed before its down is told: a live connection kept for as long as a listener takes would have its
+        // broker hand this link what its names' queues hold, lost at most once (spec 15.33)
+        _ = LetGo(link);
+
         // * told before what its end fails, so that its participant hears its link down before any
         // failure of it; what its library failed as its connection ended waits for it on `Told`
         try
@@ -2534,7 +2604,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 // a registration's throw: what it cancelled ended all the same
             }
 
-            _ = LetGo(link);
             link.Tls?.Dispose();
         }
     }

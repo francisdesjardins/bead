@@ -436,10 +436,11 @@ internal sealed record RequesterJudging
 /// What judges a request before its requester writes it (spec 18.2): a value its rules refuse is a
 /// <see cref="FailureException"/> of <see cref="ProtocolCode.PayloadInvalid"/>, raised here, its
 /// detail written under its router's bound, which its service manager hands its router as the call's
-/// refusal, so that it fails before it goes, counted.
+/// refusal, so that it fails before it goes, counted. Two of the same rules, that stop alike, are
+/// equal.
 /// </summary>
 /// <typeparam name="TRequest">What a request carries.</typeparam>
-internal sealed class RequestJudge<TRequest>(RequestValidator<TRequest> validate, (bool FailFast, ServiceManager Services) judging)
+internal sealed record RequestJudge<TRequest>(RequestValidator<TRequest> Validate, (bool FailFast, ServiceManager Services) Judging)
 {
     /// <summary>The judge of a requester's requests, when its side validates and its procedure has rules; none otherwise.</summary>
     public static RequestJudge<TRequest>? Of(RequestValidator<TRequest>? validate, (RequesterJudging Judging, ServiceManager Services) made)
@@ -450,14 +451,14 @@ internal sealed class RequestJudge<TRequest>(RequestValidator<TRequest> validate
     /// <summary>Judges <paramref name="request"/>, and throws a PAYLOAD_INVALID where its rules refuse it.</summary>
     public void Judge(TRequest request)
     {
-        var bound = judging.Services.DetailBytes;
-        var judged = validate(request, new ValidateOptions { FailFast = judging.FailFast, MaximumBytes = bound });
+        var bound = Judging.Services.DetailBytes;
+        var judged = Validate(request, new ValidateOptions { FailFast = Judging.FailFast, MaximumBytes = bound });
 
         if (judged.Refuses)
         {
             throw new FailureException(
                 Failure.OfProtocol(ProtocolCode.PayloadInvalid, Violations.DetailOf(judged, bound)),
-                new FailureException.Raised(FailureOrigin.Local, judging.Services.Side));
+                new FailureException.Raised(FailureOrigin.Local, Judging.Services.Side));
         }
     }
 }

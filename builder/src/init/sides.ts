@@ -56,6 +56,13 @@ export const holds = (side: readonly IWiredTransport[], kind: TransportKind): bo
   });
 };
 
+/** Whether main reads a port: a broker's address holds its own. */
+export const readsPort = (project: IProject): boolean => {
+  const { every } = sidesOf(project);
+
+  return project.gateway || holds(every, 'websocket') || holds(every, 'http');
+};
+
 /** Whether init writes the resolver of `procedure` whole: its own contract's `echo` alone. */
 export const isWritten = (project: IProject, procedure: IProcedureEntry): boolean => {
   return project.own && procedure.procedureName === 'echo';

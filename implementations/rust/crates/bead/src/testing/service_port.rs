@@ -41,29 +41,49 @@ fn key_of(procedure: &Procedure) -> (u16, u16) {
 
 /// What a step waits on: open, it lets each through at once; closed, it holds each until it opens.
 #[derive(Debug)]
-pub(crate) struct Gate(watch::Sender<bool>);
+pub(crate) struct Gate(watch::Sender<Passage>);
+
+// how a gate stands, and how many times it let through what it held
+#[derive(Debug)]
+struct Passage {
+    is_open: bool,
+    released: u64,
+}
 
 impl Gate {
     fn opened() -> Self {
-        Self(watch::Sender::new(true))
+        Self(watch::Sender::new(Passage {
+            is_open: true,
+            released: 0,
+        }))
     }
 
     /// Holds each step from now on, until it opens.
     pub(crate) fn close(&self) {
-        self.0.send_replace(false);
+        self.0.send_modify(|passage| passage.is_open = false);
     }
 
     /// Lets through each step it holds, and each after.
     pub(crate) fn open(&self) {
-        self.0.send_replace(true);
+        self.0.send_modify(|passage| passage.is_open = true);
     }
 
-    // done once it is open
+    /// Lets through each step it holds, and holds each after.
+    pub(crate) fn release(&self) {
+        self.0
+            .send_modify(|passage| passage.released = passage.released.saturating_add(1));
+    }
+
+    // done once it is open, or let through what it holds
     fn passed(&self) -> impl Future<Output = ()> + Send + 'static {
         let mut seen = self.0.subscribe();
+        let held = seen.borrow_and_update().released;
 
         async move {
-            drop(seen.wait_for(|open| *open).await);
+            drop(
+                seen.wait_for(|passage| passage.is_open || passage.released != held)
+                    .await,
+            );
         }
     }
 }
@@ -76,6 +96,8 @@ pub(crate) struct Control {
     pub(crate) call_id: Mutex<Option<u32>>,
     /// What a request fails with instead of echoing its payload: none unless set.
     pub(crate) request_error: Mutex<Option<CallError>>,
+    /// What an answer waits on once its request was made: open unless closed.
+    pub(crate) answering: Gate,
     /// What a registration waits on once the router holds its notification, as a subscription
     /// would: open unless closed.
     pub(crate) subscribing: Gate,
@@ -123,6 +145,7 @@ impl FakeRouter {
                 control: Control {
                     call_id: Mutex::new(Some(7)),
                     request_error: Mutex::default(),
+                    answering: Gate::opened(),
                     subscribing: Gate::opened(),
                     subscribe_error: Mutex::default(),
                     unregistering: Gate::opened(),
@@ -179,6 +202,16 @@ impl FakeRouter {
             }
 
             notified.await;
+        }
+    }
+
+    /// Lets go of each notification it holds, then tells it that it was dropped, as a router does
+    /// whose connection closes.
+    pub(crate) fn drop_all(&self) {
+        let dropped = core::mem::take(&mut *locked(&self.shared.notifications));
+
+        for notification in dropped.into_values() {
+            notification.drop_with(None);
         }
     }
 
@@ -244,23 +277,26 @@ impl RouterLike for FakeRouter {
             return Ok(Call::refused(refusal));
         }
 
-        let error = locked(&self.shared.control.request_error).clone();
-        if let Some(error) = error {
-            return Ok(Call::refused(error));
-        }
-
-        let (answer, answered) = oneshot::channel();
-
-        drop(answer.send(Ok(RouterResult {
+        let echoed = Ok(RouterResult {
             header: ResultHeader {
                 call_id: 7,
                 total: None,
                 credential: None,
             },
             payload,
-        })));
+        });
+        let answered = locked(&self.shared.control.request_error)
+            .clone()
+            .map_or(echoed, Err);
+        let passed = self.shared.control.answering.passed();
+        let (answer, settled) = oneshot::channel();
 
-        Ok(Call::of(answered))
+        self.cover(Box::pin(async move {
+            passed.await;
+            drop(answer.send(answered));
+        }));
+
+        Ok(Call::of(settled))
     }
 
     fn cover(&self, future: BoxFuture<()>) {

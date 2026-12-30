@@ -236,7 +236,7 @@ describe('the broker the cases play against', () => {
       'max_packet_size 4096',
       'retain_available false',
       'max_queued_messages 0',
-      'max_inflight_messages 0',
+      'max_inflight_messages 65534',
       'listener 1883 0.0.0.0',
       'listener 9001 0.0.0.0',
       'protocol websockets',

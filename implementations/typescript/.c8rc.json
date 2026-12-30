@@ -13,7 +13,8 @@
     "src/server-types.ts",
     "src/transport/client-types.ts",
     "src/transport/server-types.ts",
-    "src/transport/types.ts"
+    "src/transport/types.ts",
+    "src/websocket/server-types.ts"
   ],
   "reporter": ["text-summary", "html", "lcov", "json"],
   "reportsDir": "coverage",

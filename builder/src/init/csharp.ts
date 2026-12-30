@@ -34,7 +34,7 @@ import {
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
 import { REPORT_LINES } from './reports.ts';
-import { holds, isWritten, leavesOf, sidesOf } from './sides.ts';
+import { holds, isWritten, leavesOf, readsPort, sidesOf } from './sides.ts';
 import { BEAD_RELEASES, CSHARP_VERSIONS } from './versions.ts';
 
 // constants
@@ -82,9 +82,9 @@ const LINES = [
   '            return Escaped.Of(text);',
   '        }',
   '',
-  '        if (value is System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } element)',
+  '        if (value is JsonElement { ValueKind: JsonValueKind.String } element && element.GetString() is { } held)',
   '        {',
-  '            return Escaped.Of(element.GetString()!);',
+  '            return Escaped.Of(held);',
   '        }',
   '',
   '        return Escaped.Of(value?.ToString() ?? "");',
@@ -219,7 +219,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         : [
             '        return new()',
             '        {',
-            `            Admissions = new ${typeOf(service, 'Admissions')}`,
+            `            Admissions = new()`,
             '            {',
             ...service.hooks.flatMap((hook) => {
               return [
@@ -264,7 +264,6 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       }),
       '    <!-- what the generated code of a message names -->',
       `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
-      `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
       '  </ItemGroup>',
       '',
       "  <!-- Fill NuGet's local Bead source before it collects package references. -->",
@@ -367,7 +366,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               '        _ = dependencies;',
               `        _ = ${givenOf(service)};`,
               '',
-              `        return new ${typeOf(service, record)}`,
+              `        return new()`,
               '        {',
               ...proceduresOf(service).flatMap((procedure) => {
                 return joined(`            ${upperFirst(procedure.procedureName)} = `, {
@@ -433,7 +432,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             ...(procedures.length === 0
               ? ['        _ = dependencies;', `        _ = ${givenOf(service)};`, '']
               : []),
-            `        return new ${typeOf(service, record)}`,
+            `        return new()`,
             '        {',
             ...procedures.map((procedure) => {
               const member = upperFirst(procedure.procedureName);
@@ -456,6 +455,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       'Lines.cs',
       [
         '// What a call answered, as the calls print it.',
+        'using System.Text.Json;',
         ...usings,
         `namespace ${root};`,
         '',
@@ -579,6 +579,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '// main, written once by beadc init: every decision read from the environment, a loopback default for',
       '// each, given to BeadWiring; the reports printed; the calls made; then served until SIGINT or',
       '// SIGTERM.',
+      ...(readsPort(project) ? ['using System.Globalization;'] : []),
       'using System.Runtime.InteropServices;',
       'using Bead;',
       `using ${root};`,
@@ -593,14 +594,14 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               `var commandDependencies = new ${dependencies}();`,
             ]
           : []),
-        `var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
+        `var wiring = new ${wiring}${data}(new()`,
         '{',
         ...indented('    ', REPORT_LINES.csharp),
-        `    Services = new ${wiring}Services${data}`,
+        `    Services = new()`,
         '    {',
         ...project.services.flatMap((service) => {
           return [
-            `        ${service.name} = new ${wiring}${service.name}Service${data}`,
+            `        ${service.name} = new()`,
             '        {',
             ...(service.serving
               ? [
@@ -636,31 +637,28 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           ];
         }),
         '    },',
-        `    Transports = new ${wiring}Transports`,
+        `    Transports = new()`,
         '    {',
         ...(server.length > 0
           ? [
-              `        Server = new ${wiring}ServerTransports`,
+              `        Server = new()`,
               '        {',
               ...server.flatMap((transport) => {
                 if (isBrokerKind(transport.kind)) {
                   const named = nameVariableOf(transport.key, project.name);
 
                   return [
-                    `            ${upperFirst(transport.key)} = new ${wiring}BrokerName { Name = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" },`,
+                    `            ${upperFirst(transport.key)} = new() { Name = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" },`,
                   ];
                 }
 
                 const { host, port } = serverVariablesOf(transport.key, transport.kind);
-                const http = transport.kind === 'http';
 
                 return [
-                  `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Server`,
+                  `            ${upperFirst(transport.key)} = new()`,
                   '            {',
-                  http
-                    ? '                Transport = new Bead.Transport.Http.HttpTransportServerOptions(),'
-                    : '                Transport = new Bead.Transport.WebSockets.WebSocketTransportServerOptions(),',
-                  `                Start = new TransportServerStartOptions { Address = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
+                  '                Transport = new(),',
+                  `                Start = new() { Address = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
                   '            },',
                 ];
               }),
@@ -669,24 +667,23 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           : []),
         ...(client.length > 0
           ? [
-              `        Client = new ${wiring}ClientTransports`,
+              `        Client = new()`,
               '        {',
               ...client.flatMap((transport) => {
                 if (isBrokerKind(transport.kind)) {
                   const named = nameVariableOf(transport.key, project.name);
 
                   return [
-                    `            ${upperFirst(transport.key)} = new ${wiring}BrokerClient { Connect = new BrokerTransportClientConnectOptions { Server = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" } },`,
+                    `            ${upperFirst(transport.key)} = new() { Connect = new() { Server = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" } },`,
                   ];
                 }
 
                 const { host, port } = clientVariablesOf(transport.key, transport.kind);
-                const http = transport.kind === 'http';
 
                 return [
-                  `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Client`,
+                  `            ${upperFirst(transport.key)} = new()`,
                   '            {',
-                  `                Connect = new Bead.Transport.${http ? 'Http.HttpTransportClientConnectOptions' : 'WebSockets.WebSocketTransportClientConnectOptions'} { Host = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
+                  `                Connect = new() { Host = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
                   '            },',
                 ];
               }),
@@ -695,7 +692,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           : []),
         ...(brokers.length > 0
           ? [
-              `        Brokers = new ${wiring}Brokers`,
+              `        Brokers = new()`,
               '        {',
               ...brokers.flatMap((kind) => {
                 const variables = brokerVariablesOf(kind, project.name);
@@ -705,15 +702,15 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
                   const named = side === 'server' ? 'Server' : 'Client';
 
                   return [
-                    `                ${named} = new ${wiring}${type}${named}`,
+                    `                ${named} = new()`,
                     '                {',
-                    `                    Adapter = new Bead.Transport.${type}.${type}BrokerAdapterOptions { Uri = new Uri(Environment.GetEnvironmentVariable("${variables.broker.name}") ?? "${String(variables.broker.fallback)}"), Id = Environment.GetEnvironmentVariable("${user.name}") ?? "${String(user.fallback)}", Password = SecretOf("${password.name}") },`,
+                    `                    Adapter = new() { Uri = new Uri(Environment.GetEnvironmentVariable("${variables.broker.name}") ?? "${String(variables.broker.fallback)}"), Id = Environment.GetEnvironmentVariable("${user.name}") ?? "${String(user.fallback)}", Password = SecretOf("${password.name}") },`,
                     '                },',
                   ];
                 };
 
                 return [
-                  `            ${type} = new ${wiring}${type}`,
+                  `            ${type} = new()`,
                   '            {',
                   ...(holds(server, kind) ? sideOf('server') : []),
                   ...(holds(client, kind) ? sideOf('client') : []),
@@ -725,9 +722,9 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           : []),
         ...(project.gateway
           ? [
-              `        Gateway = new ${wiring}Gateway`,
+              `        Gateway = new()`,
               '        {',
-              `            Start = new Bead.Transcoding.Http.HttpGatewayStartOptions { Address = Environment.GetEnvironmentVariable("${gatewayVariablesOf().host.name}") ?? "${String(gatewayVariablesOf().host.fallback)}", Port = PortOf("${gatewayVariablesOf().port.name}", ${String(gatewayVariablesOf().port.fallback)}) },`,
+              `            Start = new() { Address = Environment.GetEnvironmentVariable("${gatewayVariablesOf().host.name}") ?? "${String(gatewayVariablesOf().host.fallback)}", Port = PortOf("${gatewayVariablesOf().port.name}", ${String(gatewayVariablesOf().port.fallback)}) },`,
               '        },',
             ]
           : []),
@@ -778,23 +775,27 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       `    Console.Error.Write($"${project.name}: {ErrorLine.Of(exception)}\\n");`,
       '    Environment.ExitCode = 1;',
       '}',
-      '',
-      'static int PortOf(string name, int fallback)',
-      '{',
-      '    var given = Environment.GetEnvironmentVariable(name);',
-      '',
-      '    if (given is null)',
-      '    {',
-      '        return fallback;',
-      '    }',
-      '',
-      '    if (!int.TryParse(given, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var port) || port < 1 || port > 65535)',
-      '    {',
-      '        throw new ArgumentException($"{name} is a port, from 1 to 65535");',
-      '    }',
-      '',
-      '    return port;',
-      '}',
+      ...(readsPort(project)
+        ? [
+            '',
+            'static int PortOf(string name, int fallback)',
+            '{',
+            '    var given = Environment.GetEnvironmentVariable(name);',
+            '',
+            '    if (given is null)',
+            '    {',
+            '        return fallback;',
+            '    }',
+            '',
+            '    if (!int.TryParse(given, NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port < 1 || port > 65535)',
+            '    {',
+            '        throw new ArgumentException($"{name} is a port, from 1 to 65535");',
+            '    }',
+            '',
+            '    return port;',
+            '}',
+          ]
+        : []),
       ...(brokers.length > 0
         ? [
             '',

@@ -124,18 +124,22 @@ const LETTER_T = 0x74;
 // helpers
 
 // ! kept by the function, not by the codec: a serializer is given a codec's functions, never the codec
-const payloads = new WeakMap<object, string>();
+const payloads = new WeakMap<object, { name: string; schema: object | undefined }>();
 
 /**
  * Marks the two functions of a codec Bead makes with what they read and write: an encoding's name,
- * or `proto` and a protobuf message's full name. An application's own codec is marked with nothing.
+ * or `proto` and a protobuf message's full name, and the schema that tells its codecs alike. An
+ * application's own codec is marked with nothing.
  */
 export const markPayload = <Codec extends IPayloadCodec<unknown, never>>(
   codec: Codec,
-  payload: string
+  name: string,
+  options?: { schema?: object }
 ): Codec => {
-  payloads.set(codec.decode, payload);
-  payloads.set(codec.encode, payload);
+  const mark = { name, schema: options?.schema };
+
+  payloads.set(codec.decode, mark);
+  payloads.set(codec.encode, mark);
 
   return codec;
 };
@@ -146,10 +150,28 @@ export const markPayload = <Codec extends IPayloadCodec<unknown, never>>(
  * from none.
  */
 export const isOtherPayload = (known: object, asked: object): boolean => {
-  const held = payloads.get(known);
-  const given = payloads.get(asked);
+  const held = payloads.get(known)?.name;
+  const given = payloads.get(asked)?.name;
 
   return held !== undefined && given !== undefined && held !== given;
+};
+
+/** Whether a function is one of a codec Bead made, which names its payload. */
+export const isNamedPayload = (given: object): boolean => {
+  return payloads.has(given);
+};
+
+/** Whether two functions of codecs read or write alike: one function, or two made of one schema. */
+export const isSamePayload = (known: unknown, asked: unknown): boolean => {
+  if (known === asked) {
+    return true;
+  }
+
+  const schema = typeof known === 'function' ? payloads.get(known)?.schema : undefined;
+
+  return (
+    schema !== undefined && typeof asked === 'function' && payloads.get(asked)?.schema === schema
+  );
 };
 
 /** The index of the quotation mark that closes the string opening at `index`; the length when none does. */
@@ -553,7 +575,7 @@ const kindOf = (value: unknown): string => {
 };
 
 /** Whether `value` is an object of the plain kind, whose prototype is `Object`'s or none. */
-const isPlain = (value: object): boolean => {
+export const isPlain = (value: object): boolean => {
   const prototype: unknown = Object.getPrototypeOf(value);
 
   return prototype === Object.prototype || prototype === null;

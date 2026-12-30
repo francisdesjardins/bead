@@ -29,7 +29,7 @@ import {
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
 import { REPORT_LINES } from './reports.ts';
-import { holds, leavesOf, sidesOf } from './sides.ts';
+import { holds, leavesOf, readsPort, sidesOf } from './sides.ts';
 import { BEAD_RELEASES, TYPESCRIPT_VERSIONS } from './versions.ts';
 
 // constants
@@ -605,18 +605,22 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       ...imports,
       '',
       'const env = process.env;',
-      '',
-      'const portOf = (name: string, fallback: number): number => {',
-      '  const given = env[name] ?? String(fallback);',
-      '  const port = Number(given);',
-      '',
-      "  // digits alone: Number would take '0x50', '8e3' and ' 80 '",
-      '  if (!/^\\d+$/u.test(given) || port < 1 || port > 65_535) {',
-      '    throw new Error(`${name} is a port, from 1 to 65535`);',
-      '  }',
-      '',
-      '  return port;',
-      '};',
+      ...(readsPort(project)
+        ? [
+            '',
+            'const portOf = (name: string, fallback: number): number => {',
+            '  const given = env[name] ?? String(fallback);',
+            '  const port = Number(given);',
+            '',
+            "  // digits alone: Number would take '0x50', '8e3' and ' 80 '",
+            '  if (!/^\\d+$/u.test(given) || port < 1 || port > 65_535) {',
+            '    throw new Error(`${name} is a port, from 1 to 65535`);',
+            '  }',
+            '',
+            '  return port;',
+            '};',
+          ]
+        : []),
       ...(brokers.length > 0
         ? [
             '',

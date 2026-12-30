@@ -22,7 +22,7 @@
 //
 // It also holds the dependencies a service's init writes, `builder/src/init/versions.ts`, to the
 // floors the sides state: the TypeScript side's `peerDependencies`, devDependency ranges and
-// `engines.node`, `protoc.json`'s Google.Protobuf, `protoc-gen-buffa.json`'s Buffa, the C# side's
+// `engines.node`, `protoc-gen-buffa.json`'s Buffa, the C# side's
 // target framework, and the Rust workspace's edition, `rust-version` and tokio's major.
 //
 // And it holds each of the TypeScript side's `peerDependencies` to `^` the version its own tests
@@ -380,11 +380,10 @@ export const judgeExample = ({ folder, paths, read, expected }) => {
 
 // the problems of the dependencies' table a service's init writes, held to the sides' floors:
 // `versions` the table's three records, `sources` the texts of the TypeScript side's
-// `package.json` (`packageJson`), `protoc.json` (`protoc`), `protoc-gen-buffa.json` (`buffa`), the
+// `package.json` (`packageJson`), `protoc-gen-buffa.json` (`buffa`), the
 // C# side's `Directory.Build.props` (`dotnetProps`) and the Rust workspace's `Cargo.toml` (`cargo`)
 export const versionDifferences = (versions, sources) => {
   const side = JSON.parse(sources.packageJson);
-  const protoc = JSON.parse(sources.protoc);
   const buffa = JSON.parse(sources.buffa);
   const framework = /<TargetFramework>([^<]+)<\/TargetFramework>/.exec(sources.dotnetProps)?.[1];
   const workspace = (key) => {
@@ -417,12 +416,6 @@ export const versionDifferences = (versions, sources) => {
       cs.framework,
       framework,
       "implementations/dotnet/Directory.Build.props's TargetFramework",
-    ],
-    [
-      'googleProtobuf',
-      cs.googleProtobuf,
-      protoc.googleProtobuf,
-      "builder/protoc.json's googleProtobuf",
     ],
     [
       'rustVersion',
@@ -618,7 +611,6 @@ export const checkVersions = async (root) => {
   return [
     ...versionDifferences(versions, {
       packageJson,
-      protoc: text('builder/protoc.json'),
       buffa: text('builder/protoc-gen-buffa.json'),
       dotnetProps: text('implementations/dotnet/Directory.Build.props'),
       cargo: text('implementations/rust/Cargo.toml'),

@@ -1,11 +1,21 @@
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
+
 namespace Bead;
 
-/// <summary>One copy of a notification as what it shares sees it, its types set aside.</summary>
-internal interface INotificationCopy : INotificationLike
+/// <summary>A handle of a notification as its router sees it, its types set aside.</summary>
+internal interface INotificationHandle : INotificationLike
 {
-    /// <summary>The one its router holds for every copy: the first asked for.</summary>
+    /// <summary>The one its router holds for every handle: the first given.</summary>
     INotificationLike Held { get; }
 
+    /// <summary>What triggers the subscription asked for now, and no other: its router binds its call to it.</summary>
+    Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Binding { get; }
+}
+
+/// <summary>One copy of a notification as what it shares sees it, its types set aside.</summary>
+internal interface INotificationCopy
+{
     /// <summary>Its three payloads, by which another asked for is one of its copies or is refused.</summary>
     NotificationPayloads Payloads { get; }
 
@@ -25,6 +35,9 @@ internal interface INotificationCallback
 {
     /// <summary>The copy it was registered on.</summary>
     INotificationCopy Copy { get; }
+
+    /// <summary>The handle it was registered on, held as long as it listens, so that the same ask is given it again.</summary>
+    INotificationHandle Handle { get; }
 
     /// <summary>Calls it with what its copy read.</summary>
     Task Call(INotificationReading read);
@@ -77,26 +90,27 @@ internal sealed record NotificationSharing
 
 /// <summary>
 /// What the copies of one procedure's notification share, one for each set of types it was asked for
-/// with: its subscription, its callbacks in the order they registered, whichever copy reads for each,
-/// and its state, each field answering one question — is the registration that subscribes in flight,
-/// is its last callback leaving, what tells the other end, how many times it was dropped — guarded by
-/// one lock, since callbacks register from any thread.
+/// with: its copies, and its subscriptions, the one a callback joins and the one whose request went
+/// last, guarded by one lock, since callbacks register from any thread.
 /// </summary>
-internal sealed class NotificationShared(Procedure procedure, NotificationSharing sharing)
+internal sealed class NotificationShared
 {
-    private readonly NotificationSharing _sharing = sharing;
+    private readonly NotificationSharing _sharing;
     private readonly Lock _gate = new();
-    private readonly List<INotificationCallback> _callbacks = [];
-    // the first there from its making, for its router to hold
     private volatile INotificationCopy[] _copies = [];
-    private (Task Subscription, Task Registration)? _registering;
-    private Task? _unregistering;
-    private Func<Task>? _unsubscribe;
-    // the copy whose request subscribed last
-    private INotificationCopy? _subscriber;
-    private int _generation;
+    private volatile INotificationLike? _held;
+    // * one that ends is replaced as it does, by one that waits for what it has under way
+    private volatile Subscription _current;
+    private volatile Subscription _asked;
 
-    public Procedure Procedure { get; } = procedure;
+    public NotificationShared(Procedure procedure, NotificationSharing sharing)
+    {
+        Procedure = procedure;
+        _sharing = sharing;
+        _current = _asked = new Subscription(this, Task.FromResult<Exception?>(null));
+    }
+
+    public Procedure Procedure { get; }
 
     public int? Window
     {
@@ -106,12 +120,17 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
         }
     }
 
-    // * what its router holds: the first copy, so a notification of one copy is held as it is given
-    public INotificationCopy Held
+    // * what its router holds: the first handle, so a notification asked for once is held as it is given
+    public INotificationLike Held
     {
         get
         {
-            return _copies[0];
+            return _held ?? throw new UnreachableException("a notification is given its first handle as it is made");
+        }
+
+        set
+        {
+            _held = value;
         }
     }
 
@@ -120,6 +139,18 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
         get
         {
             return _sharing.Router;
+        }
+    }
+
+    // the one asked for now: under the gate, so one that is giving its place up is not given
+    private Subscription Asked
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _asked;
+            }
         }
     }
 
@@ -146,51 +177,86 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
         return copy;
     }
 
+    public Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Binding
+    {
+        get
+        {
+            return Asked.Trigger;
+        }
+    }
+
     // `subscribe` sends the callback's own request where it is the first, and gives what unsubscribes
     public Task<INotificationRegistration> Register(INotificationCallback callback, Func<Task<Func<Task>?>> subscribe)
     {
-        // ! its outcome made before it runs, the very task its caller holds: a registration waiting
-        // on this one resumes once this one has settled, not as its subscription does
-        var settled = new TaskCompletionSource<INotificationRegistration>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Subscription joined;
+        Task<Exception?> underWay;
+        TaskCompletionSource<Exception?>? asked = null;
 
-        _ = Settle(Registering(callback, (subscribe, settled.Task)), settled);
-
-        return settled.Task;
-    }
-
-    public async Task<IReadOnlyList<Exception>> Trigger(ReadOnlyMemory<byte> payload)
-    {
-        if (!Router.HasNotification(Held))
-        {
-            throw new InvalidOperationException($"{Procedure.ProcedureName} should not have been triggered");
-        }
-
-        var faults = new List<Exception>();
-
-        foreach (var settling in Hear(payload))
-        {
-            try
-            {
-                await settling;
-            }
-            catch (Exception reason)
-            {
-                faults.Add(reason);
-            }
-        }
-
-        return faults;
-    }
-
-    public void Drop(Failure? failure)
-    {
-        // the other end forgot the subscription: the callbacks hear nothing more, their
-        // registrations have nothing left to take away, and the next asks anew
+        // ! decided as it is made, before any wait: the first to register asks for all, also while the
+        // subscription before is being left, when the router still holds what it is about to let go of
         lock (_gate)
         {
-            _generation += 1;
-            _unsubscribe = null;
-            _callbacks.Clear();
+            joined = _current;
+            underWay = joined.UnderWay;
+
+            if (underWay.IsCompleted ? !Router.HasNotification(Held) : joined.Copy is null)
+            {
+                asked = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                joined.UnderWay = asked.Task;
+                joined.Copy = callback.Copy;
+                joined.HasAsked = false;
+            }
+
+            // listening first, so a notification the registration lets through is not lost
+            joined.Callbacks.Add(callback);
+        }
+
+        if (asked is null)
+        {
+            return Registering((joined, callback), underWay);
+        }
+
+        // ! its outcome made before it runs: a registration that joined it resumes once this one settled
+        var settled = new TaskCompletionSource<INotificationRegistration>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _ = Asking();
+
+        return settled.Task;
+
+        async Task Asking()
+        {
+            await underWay;
+            _asked = joined;
+
+            var refused = await Subscribing(joined, subscribe);
+
+            // ! in one hold of the gate: a caller told that it was refused can subscribe by hand at once. With
+            // this one still in its place, its callback would be refused, or hear nothing and not be told
+            lock (_gate)
+            {
+                settled.TrySetFromTask(Registering((joined, callback), Task.FromResult(refused)));
+                Settle(joined, (asked, refused));
+            }
+        }
+    }
+
+    public Task<IReadOnlyList<Exception>> Trigger(ReadOnlyMemory<byte> payload)
+    {
+        return Router.HasNotification(Held)
+            ? Asked.Trigger(payload)
+            : throw new InvalidOperationException($"{Procedure.ProcedureName} should not have been triggered");
+    }
+
+    // the other end forgot the subscription: its registrations have nothing left to take away, and the
+    // next asks anew. What its router took before is still its callbacks' to hear
+    public void Drop(Failure? failure)
+    {
+        lock (_gate)
+        {
+            var ended = _current;
+
+            End(ended);
+            LetGoOf(ended);
         }
 
         _sharing.OnDropped(failure);
@@ -198,19 +264,19 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
 
     // a notification read once by each copy a callback listens by, then every callback called in the
     // order they registered, their tasks given back
-    private List<Task> Hear(ReadOnlyMemory<byte> payload)
+    private List<Task> Hear(Subscription subscription, ReadOnlyMemory<byte> payload)
     {
         INotificationCopy earliest;
         // * empty for a program of one copy, and an empty array allocates nothing
         INotificationCopy[] rest = [];
 
-        // ! as the last callback leaves, none listens and the copy that subscribed reads: another may
+        // ! as its last callback leaves, none listens and the copy that subscribed reads: another may
         // never have been listened on
         lock (_gate)
         {
-            earliest = _callbacks is [var listening, ..] ? listening.Copy : _subscriber ?? Held;
+            earliest = subscription.Callbacks is [var listening, ..] ? listening.Copy : subscription.Copy ?? _copies[0];
 
-            foreach (var callback in _callbacks)
+            foreach (var callback in subscription.Callbacks)
             {
                 if (!ReferenceEquals(callback.Copy, earliest) && !rest.Contains(callback.Copy))
                 {
@@ -251,11 +317,11 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
 
         INotificationCallback[] callbacks;
 
-        // ! once it is read and traced, never before: one taken away meanwhile, or dropped with its
-        // connection, hears nothing more. One registered meanwhile hears it when its copy read it
+        // ! once it is read and traced, never before: one taken away meanwhile hears nothing more. One
+        // registered meanwhile hears it when its copy read it
         lock (_gate)
         {
-            callbacks = [.. _callbacks];
+            callbacks = [.. subscription.Callbacks];
         }
 
         var returned = new List<Task>();
@@ -334,155 +400,151 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
         }
     }
 
-    private async Task<INotificationRegistration> Registering(INotificationCallback callback, (Func<Task<Func<Task>?>> Subscribe, Task Settled) registration)
+    // a registration's outcome, once the subscription it joined is answered, or refused, and why
+    private async Task<INotificationRegistration> Registering((Subscription Subscription, INotificationCallback Callback) joined, Task<Exception?> answered)
     {
-        var (subscribe, settled) = registration;
-        int own;
+        var refused = await answered;
 
-        // listening first, so a notification the registration lets through is not lost
         lock (_gate)
         {
-            own = _generation;
-            _callbacks.Add(callback);
-        }
-
-        try
-        {
-            Task? unregistering;
-
-            lock (_gate)
+            if (!IsOver(joined.Subscription))
             {
-                unregistering = _unregistering;
+                return new Registration(this, joined);
             }
 
-            // what leaving says is the leaver's to hear: a registration only waits for it
-            if (unregistering is not null)
+            // ! once its request went, what came between its answer and its end is its callbacks' to hear, though
+            // their registrations fail. Before that, only what another subscription left can still come. With no
+            // refusal, its own request was answered: told late, it can find `HasAsked` set back by a newer one
+            if (refused is not null && !joined.Subscription.HasAsked)
             {
-                await Quietly(unregistering);
-            }
-
-            TaskCompletionSource? subscribing = null;
-            (Task Subscription, Task Registration)? registering;
-
-            // decided and marked at once, so two registering together send one request; a
-            // registration in flight, until it has settled, is waited on even when the router
-            // already holds it
-            lock (_gate)
-            {
-                if (_registering is not { Registration.IsCompleted: false } && !Router.HasNotification(Held))
-                {
-                    subscribing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    _registering = (subscribing.Task, settled);
-                    _subscriber = callback.Copy;
-                }
-
-                registering = _registering is { Registration.IsCompleted: false } inFlight ? inFlight : null;
-            }
-
-            if (subscribing is not null)
-            {
-                await Settle(Subscribing(subscribe), subscribing);
-            }
-            else if (registering is { } first)
-            {
-                // the first settles before those that waited on it, whichever way it settles
-                await Quietly(first.Registration);
-            }
-
-            // what the subscription said is every waiter's to hear, not what the first heard after it
-            if (registering is { } subscribed)
-            {
-                await subscribed.Subscription;
-            }
-
-            // dropped with its connection meanwhile: nothing is left to listen to
-            lock (_gate)
-            {
-                if (own != _generation)
-                {
-                    throw new DisconnectException($"{Procedure.ProcedureName} was dropped with its connection");
-                }
+                joined.Subscription.Callbacks.Remove(joined.Callback);
             }
         }
-        catch
-        {
-            lock (_gate)
-            {
-                _callbacks.Remove(callback);
-            }
 
-            throw;
-        }
+        ExceptionDispatchInfo.Throw(refused ?? Dropped());
 
-        return new Registration(this, (callback, own));
+        throw refused;
     }
 
     // the one request that subscribes, held by the router before it is asked for, so a notification
-    // sent right behind the answer is heard. It presents no credential: its subscription is the
-    // connection's, whichever registration asks it
-    private async Task Subscribing(Func<Task<Func<Task>?>> subscribe)
+    // sent right behind the answer is heard: why it was refused, if it was. It presents no credential:
+    // its subscription is the connection's, whichever registration asks it
+    private async Task<Exception?> Subscribing(Subscription subscription, Func<Task<Func<Task>?>> subscribe)
     {
         try
         {
             await Router.RegisterNotification(Held);
 
-            var unsubscribe = await subscribe();
+            // ! a subscription made for callbacks dropped would reach none, and nothing would leave it
+            ThrowIfOver(subscription);
+            subscription.HasAsked = true;
 
-            // ! none set too, over what a subscription dropped as it was answered may have left
-            lock (_gate)
+            try
             {
-                _unsubscribe = unsubscribe;
+                subscription.Unsubscribe = await subscribe();
             }
+            catch (InvalidOperationException) when (!Router.HasNotification(Held))
+            {
+                // ! a router refuses as a programmer's error the call for a notification it holds no more:
+                // one let go of as it was about to ask went with its connection
+                throw Dropped();
+            }
+
+            ThrowIfOver(subscription);
+
+            return null;
         }
-        catch
+        catch (Exception reason)
         {
-            // a router may hold it when what follows fails, as a subscription can
+            // ! a router may hold it when what follows fails, as a subscription can, or tell it dropped
+            // once it was registered again: let go before this settles, for the next to register it
             if (Router.HasNotification(Held))
             {
                 await Quietly(Router.UnregisterNotification(Held, true));
             }
 
-            throw;
+            lock (_gate)
+            {
+                End(subscription);
+            }
+
+            return reason;
         }
     }
 
-    // a gate opened as its work settles, whichever way: the work's failure is the gate's
-    private static async Task Settle(Task work, TaskCompletionSource gate)
+    private void ThrowIfOver(Subscription subscription)
     {
-        try
+        if (IsOver(subscription))
         {
-            await work;
-            gate.TrySetResult();
-        }
-        catch (Exception reason)
-        {
-            gate.TrySetException(reason);
+            throw Dropped();
         }
     }
 
-    // the same, the gate settling as its work did: with its result, its failure or its cancellation
-    private static async Task Settle<T>(Task<T> work, TaskCompletionSource<T> gate)
+    private DisconnectException Dropped()
     {
-        await Quietly(work);
-        gate.TrySetFromTask(work);
+        return new DisconnectException($"{Procedure.ProcedureName} was dropped with its connection");
+    }
+
+    // whether it was left, dropped or refused
+    private bool IsOver(Subscription subscription)
+    {
+        return !ReferenceEquals(_current, subscription);
+    }
+
+    // ! under the gate: none joins it from now on, and the next waits for what it has under way
+    private void End(Subscription subscription)
+    {
+        if (!IsOver(subscription))
+        {
+            _current = new Subscription(this, subscription.UnderWay);
+        }
+    }
+
+    // ! under the gate: one that is over keeps its place while it has something under way, a request that its
+    // router may still bind or a leave. Then what is bound next, whoever asks for it, is for the one that
+    // callbacks join, and nothing holds what the application gave this one
+    private void LetGoOf(Subscription subscription)
+    {
+        if (subscription.UnderWay.IsCompleted)
+        {
+            _asked = _current;
+        }
+    }
+
+    // what a subscription had under way is done, which the next one waits for
+    private void Settle(Subscription subscription, (TaskCompletionSource<Exception?> UnderWay, Exception? Refused) done)
+    {
+        // ! in one hold of the gate: a drop between the two would leave this one its place
+        lock (_gate)
+        {
+            done.UnderWay.SetResult(done.Refused);
+            LetGoOf(subscription);
+        }
     }
 
     // the last callback out stops the notification: at the other end first, when it can be told, so
     // none comes for it after, then in the router
-    private async Task Leave()
+    private async Task Leave((Subscription Subscription, INotificationCallback Callback) joined)
     {
-        Func<Task>? unsubscribe;
+        var (subscription, callback) = joined;
+        var left = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var isAcknowledged = false;
 
         lock (_gate)
         {
-            unsubscribe = _unsubscribe;
-            _unsubscribe = null;
+            // taken away already, dropped with its connection, or not the last
+            if (!subscription.Callbacks.Remove(callback) || IsOver(subscription) || subscription.Callbacks.Count > 0)
+            {
+                return;
+            }
+
+            subscription.UnderWay = left.Task;
+            End(subscription);
         }
 
         try
         {
-            if (unsubscribe is not null)
+            if (subscription.Unsubscribe is { } unsubscribe)
             {
                 await unsubscribe();
                 isAcknowledged = true;
@@ -491,6 +553,7 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
         finally
         {
             await Quietly(Router.UnregisterNotification(Held, !isAcknowledged));
+            Settle(subscription, (left, null));
         }
     }
 
@@ -516,41 +579,51 @@ internal sealed class NotificationShared(Procedure procedure, NotificationSharin
         public FailureException? Refused { get; init; }
     }
 
-    // one callback registered, of one generation
-    private sealed class Registration(NotificationShared notification, (INotificationCallback Callback, int Generation) own)
+    // * one subscription, from the first registration that asks for it to its end: what comes for it, ends
+    // it or leaves it is this one's, and no other's
+    private sealed class Subscription(NotificationShared notification, Task<Exception?> underWay)
+    {
+        // in the order they registered, whichever copy reads for each
+        public List<INotificationCallback> Callbacks { get; } = [];
+
+        // the copy whose request subscribes; none until a callback asks
+        public INotificationCopy? Copy { get; set; }
+
+        // what the next one waits for, and why it was refused if it was: its request, then its leave. It
+        // never fails
+        public Task<Exception?> UnderWay { get; set; } = underWay;
+
+        // whether the request asked for last went
+        public bool HasAsked { get; set; }
+
+        public Func<Task>? Unsubscribe { get; set; }
+
+        public async Task<IReadOnlyList<Exception>> Trigger(ReadOnlyMemory<byte> payload)
+        {
+            var faults = new List<Exception>();
+
+            foreach (var settling in notification.Hear(this, payload))
+            {
+                try
+                {
+                    await settling;
+                }
+                catch (Exception reason)
+                {
+                    faults.Add(reason);
+                }
+            }
+
+            return faults;
+        }
+    }
+
+    private sealed class Registration(NotificationShared notification, (Subscription Subscription, INotificationCallback Callback) joined)
         : INotificationRegistration
     {
-        private bool _isRegistered = true;
-
-        public async Task Unregister()
+        public Task Unregister()
         {
-            TaskCompletionSource? leaving = null;
-
-            lock (notification._gate)
-            {
-                // taken away already, or dropped with its connection
-                if (!_isRegistered || own.Generation != notification._generation)
-                {
-                    return;
-                }
-
-                _isRegistered = false;
-                notification._callbacks.Remove(own.Callback);
-
-                // the last out of every copy marks the notification leaving, for a registration
-                // meanwhile to wait on
-                if (notification._callbacks.Count == 0)
-                {
-                    leaving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    notification._unregistering = leaving.Task;
-                }
-            }
-
-            if (leaving is not null)
-            {
-                await Settle(notification.Leave(), leaving);
-                await leaving.Task;
-            }
+            return notification.Leave(joined);
         }
 
         public async ValueTask DisposeAsync()

@@ -9,14 +9,77 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- On the TypeScript side, two client sides generated from two versions of one contract, at one revision, each
+  write and read by their own codec over one client, as on the C# and Rust sides. The second's request was
+  written, and its answer and notifications read, by the first's codec, so a field its version adds was lost
+  with no error. The first to register still asks for both, and what the other gives goes nowhere. A
+  notification that one side's codec refuses now reaches the other, its failure reported once a codec. The
+  first callback of a second side, registered while a notification is read, hears the next one, where it
+  heard that one.
+- **Breaking:** on the TypeScript side, `getNotification` gives the same notification for the same serializer,
+  `validate`, `failFast` and `unsubscribe`, and another for any other. It gave one a procedure, whatever you
+  asked with. The options of the client side that subscribes now decide whether its request is judged, where
+  those of the side built first did. A side that joins a subscription sends no request, so nothing is judged.
+  Move a serializer, a `validate` or an `unsubscribe` you write in place out of what asks. Otherwise each
+  ask gives another notification: code that asks again, and subscribes again when what it is given changes,
+  does so each time, and can miss what is sent meanwhile. Each serializer written in place also reads every
+  notification for itself. Where your own codec asks first, a codec of Bead's for one payload and then one
+  for another no longer both get a notification. The second is refused with a `ProgrammerError`,
+  `already a notification of other payloads`.
+- **Breaking:** on the C# and Rust sides, as on the TypeScript side, each client side of a shared client goes by its
+  own rules. The options of the one that subscribes, `Validates` and `FailFast` or `validates` and `fail_fast`, decide
+  whether its request is judged, and the unsubscription it was asked for with leaves its subscription. Those of the
+  side built first did, and the later ones went nowhere, with no error. On the C# side, `GetNotification` gives another
+  object for other rules or another `Unsubscribe`, where it gave one for each set of types. Keep an `Unsubscribe`
+  outside of what asks if your code compares what it is given.
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build
   it, and its `.gitignore` leaves that folder out, where 0.22.0 had you download and commit them. Commit
   `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
   github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
   for its `.csproj`.
+- The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
 
 ### Fixed
 
+- On the Rust side, an `unsubscribe` that panics fails the leave with what it said, and the next registration asks
+  anew. The leave said that the router was disposed, and every later registration of that notification waited for ever.
+- On the TypeScript and C# sides, where two callbacks of a notification register around the leave of the last
+  one, the request that goes is that of the first to register. It could be the other's, sent as soon as the
+  leave had ended, and the first then heard what the other had asked for.
+- On the three sides, a callback registered again as its notification is told `dropped` hears it, also when a
+  registration was still under way. It was told that it had registered, no request went, and it heard nothing.
+  A registration that a drop finds waiting for the last callback to leave no longer subscribes either: it
+  failed, and its subscription stayed at the server with nobody to hear it. On the TypeScript side, a callback
+  that the `unsubscribe` of its notification registers before it waits for anything hears it as well. That
+  registration now waits for the leave, as on the C# and Rust sides, so an `unsubscribe` that awaits it never
+  settles, and neither does any registration made after. That wait is outside of a registration's timeout and
+  its signal, and a new connection does not end it.
+- On the three sides, a callback registered while the last one leaves hears nothing of the subscription left. It
+  heard what came until the leave ended, which another callback had asked for, before it was told that it was
+  registered. A program that leaves and registers again for the same thing no longer hears what comes meanwhile.
+- On the C# side, a notification that came before its server ended the subscription, or before the connection
+  went, is heard by the callbacks it came for, also when they are still busy. It was lost, reported as one that
+  `should not have been triggered`, or heard by a callback registered since, for what another had asked for.
+  So a callback can be called after `Dropped` is told, or after its own registration has failed, with what came
+  before the end. One registered as another notification is told dropped can still hear what waited for the
+  subscription before its own, and its registration then fails. So can one registered after your own call of
+  `UnregisterNotification`.
+- On the C# and Rust sides, a notification that comes as the last callback leaves is dropped in silence. The router
+  could report it on its `Error` or `on_error` as one that `should not have been triggered`, a programmer's error
+  that the program had not made.
+- On the C# and Rust sides, a registration whose connection goes as it is about to ask fails as disconnected, with
+  a `DisconnectException` or a `CallError::Disconnected`. It could fail with a programmer's error, which says that
+  its router does not hold the notification. On the Rust side, its request also went on the next connection once
+  the notification was dropped, and the server kept a subscription that nobody held. It no longer goes.
+- On every side, an HTTP gateway answers a stream 502 when its connection closes as it subscribes. It could answer
+  500, and report a programmer's error that the program had not made.
+- The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
+  a spurious receive-quota warning on QoS 1 traffic.
+- C# projects from `beadc init` take their Google.Protobuf version through Bead.Protobuf.
+- A C# service from `beadc init` over MQTT or AMQP alone builds. Its `Program.cs` held a function that
+  nothing called, which the project's build refuses.
+- Whole beadc outputs include protobuf extensions of their messages when the extension is declared
+  in a file nothing imports.
 - C# and Rust send MQTT 5 PUBACKs in PUBLISH receive order. When you stop with one message still
   unsettled, the PUBACKs of those settled behind it go before the DISCONNECT.
 - MQTT 5 reports a link lost during stop before failing requests awaiting SUBACK or PUBACK, on a
@@ -26,9 +89,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
   or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
   names both services and the type. Rename one service or change what the output selects.
+- A TypeScript project with `types: []`, a page's for example, compiles against the package without
+  `@types/node` or `skipLibCheck`. Only `websocket-server` and `websocket-transport-server` still need
+  Node's types.
 - A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
   every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
   at the former path and names any files it leaves because they differ.
+
+## [0.22.1] - 2026-12-29
+
+### Changed
+
+- The guides use 0.22.1's image, tarball and packages. Their scenario is built and run again against them.
+
+### Fixed
+
+- On the C# side, `Down` tells the loss of an AMQP link that ends because its inbox, let go and asked again, is
+  not held. The call failed and the link closed without it. A call the broker did not refuse now fails once that
+  loss was told, and in its words where the loss is what failed it.
+- On the C# side, an AMQP link that ends closes its connection before its `Down` is told. A listener that took
+  its time kept that connection open, and the broker handed it what came to the names the link served. At most
+  once, those messages were lost.
+- On the C# side, letting an AMQP name go fails when its link ends before the broker answered, once `Down` told
+  that loss, as on the TypeScript side. It settled as if the broker had let the name go, or failed ahead of
+  `Down` where its own `connectTimeout` passed while that loss was being told.
 
 ## [0.22.0] - 2026-12-29
 
@@ -5672,7 +5756,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.22.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.22.1...develop
+[0.22.1]: https://github.com/francisdesjardins/bead/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/francisdesjardins/bead/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0

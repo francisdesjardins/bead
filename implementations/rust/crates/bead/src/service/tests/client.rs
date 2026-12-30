@@ -18,7 +18,7 @@ use crate::failures::failure::{Failure, FailureOrigin, ProcedureAddress};
 use crate::failures::violations::{ReadViolations, Violation, violations_of};
 use crate::router::types::RouterError;
 use crate::service::manager::{
-    CommandOptions, DebugEvent, RegistrationOptions, RequestOptions, TracedError,
+    CommandOptions, DebugEvent, Notification, RegistrationOptions, RequestOptions, TracedError,
 };
 use crate::service::{
     AdmissionRule, DescriptorInit, ListedAdmissionRule, ListedFailure, NotifyingDescriptor,
@@ -596,6 +596,52 @@ async fn validates_a_subscribing_request_as_a_plain_one_when_its_options_say_so(
     pair.settle().await;
 
     assert!(locked(&subscribed).is_empty());
+}
+
+#[tokio::test]
+async fn a_second_client_side_of_one_contract_is_judged_by_its_rules_when_its_options_say_so_whatever_the_first_was_given()
+ {
+    let pair = pair().await;
+    let echo = Echo::new();
+    let server = ServiceServer::new(echo.procedures(), &ServiceServerOptions::default())
+        .expect("its server");
+
+    server.on(&echo.echo, answer()).expect("echo registered");
+    server
+        .on_notifying(
+            &echo.news,
+            Arc::new(|request, response| {
+                Box::pin(async move { response.answer(request.payload).await })
+            }),
+        )
+        .expect("news registered");
+    server.offer(&pair.server).expect("offered");
+
+    let news_of = |side: ServiceClient| side.notification_of(&echo.news).expect("its notification");
+    let first = news_of(client_of(&pair, echo.procedures()));
+    let second = news_of(validating(&pair, echo.procedures()));
+    let registering = |news: &Notification<TextCodec, TextCodec, TextCodec>, payload: &str| {
+        news.register(
+            payload.to_owned(),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+            &RegistrationOptions::default(),
+        )
+    };
+
+    // refused before it goes, where the first's reaches the server
+    for (news, origin) in [
+        (&second, FailureOrigin::Local),
+        (&first, FailureOrigin::Peer),
+    ] {
+        let refused = failure_of(registering(news, "").await);
+
+        assert_eq!(refused.protocol_code(), Some(ProtocolCode::PAYLOAD_INVALID));
+        assert_eq!(refused.origin(), origin);
+    }
+
+    // joining a subscription sends no request, so nothing is judged
+    let _subscribed = registering(&first, "flash").await.expect("subscribed");
+    let _joined = registering(&second, "").await.expect("joined");
 }
 
 #[tokio::test]

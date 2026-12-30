@@ -18,10 +18,11 @@ use crate::envelope::Envelope;
 use crate::envelope::constants::ProtocolCode;
 use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::violations::Judged;
 use crate::router::types::RouterError;
 use crate::service::manager::{
     Notification, NotificationCallback, NotificationDependencies, NotificationRegistration,
-    RegistrationOptions, Unsubscribe,
+    RegistrationOptions, Unsubscribe, Validate,
 };
 
 const TICK: &str = "test.Tick";
@@ -48,6 +49,7 @@ struct MessageCopy<T> {
     // which schema of its message it reads and writes by, one type serving several
     schema: u8,
     read: Arc<AtomicUsize>,
+    written: Arc<AtomicUsize>,
     refusal: Arc<Mutex<Option<&'static str>>>,
     of: PhantomData<fn() -> T>,
 }
@@ -58,6 +60,7 @@ impl<T> MessageCopy<T> {
             message,
             schema: 1,
             read: Arc::default(),
+            written: Arc::default(),
             refusal: Arc::default(),
             of: PhantomData,
         }
@@ -65,6 +68,10 @@ impl<T> MessageCopy<T> {
 
     fn read(&self) -> usize {
         self.read.load(Ordering::SeqCst)
+    }
+
+    fn written(&self) -> usize {
+        self.written.load(Ordering::SeqCst)
     }
 }
 
@@ -74,6 +81,7 @@ impl<T> Clone for MessageCopy<T> {
             message: self.message,
             schema: self.schema,
             read: Arc::clone(&self.read),
+            written: Arc::clone(&self.written),
             refusal: Arc::clone(&self.refusal),
             of: PhantomData,
         }
@@ -103,6 +111,8 @@ impl<T: From<String> + AsRef<str> + Send + 'static> PayloadCodec for MessageCopy
     }
 
     fn encode(&self, value: &T) -> Result<Bytes, CodecRefusal> {
+        self.written.fetch_add(1, Ordering::SeqCst);
+
         TextCodec.encode(&value.as_ref().to_owned())
     }
 
@@ -123,6 +133,7 @@ type Asked<T> = Notification<MessageCopy<T>, MessageCopy<T>, MessageCopy<T>>;
 
 struct Asking<'copy, T> {
     copy: &'copy MessageCopy<T>,
+    rules: Option<(Validate<T>, bool)>,
     unsubscribe: Option<Unsubscribe<T>>,
     window: Option<u64>,
 }
@@ -131,6 +142,7 @@ impl<'copy, T> Asking<'copy, T> {
     fn by(copy: &'copy MessageCopy<T>) -> Self {
         Self {
             copy,
+            rules: None,
             unsubscribe: None,
             window: None,
         }
@@ -145,6 +157,11 @@ where
         RequestDependencies::new(asking.copy.clone(), asking.copy.clone()),
         asking.copy.clone(),
     );
+
+    if let Some((validate, fail_fast)) = asking.rules {
+        dependencies.validate = Some(validate);
+        dependencies.fail_fast = fail_fast;
+    }
 
     dependencies.unsubscribe = asking.unsubscribe;
     dependencies.window = asking.window;
@@ -290,6 +307,117 @@ async fn one_codec_type_of_two_schemas_of_a_message_is_two_copies_and_of_one_sch
     assert_eq!(*locked(&heard), ["b 1", "a 1", "a again 1"]);
     // the answer of its request is read by the copy that asked
     assert_eq!((one.read(), again.read(), two.read()), (1, 0, 2));
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn a_notification_asked_for_again_by_the_same_codecs_goes_by_the_rules_and_the_unsubscribe_of_its_own_ask_and_is_read_once()
+ {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let left = Heard::default();
+    let judged = Arc::new(Mutex::new(Vec::new()));
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let leaving = |name: &'static str| -> Option<Unsubscribe<String>> {
+        let telling = Arc::clone(&left);
+
+        Some(Arc::new(move |call_id, answer| {
+            locked(&telling).push(format!("{name} {call_id} {answer}"));
+            Box::pin(async { Ok(()) })
+        }))
+    };
+    let ruled = |fail_fast| -> Option<(Validate<String>, bool)> {
+        let judging = Arc::clone(&judged);
+
+        Some((
+            Arc::new(move |_, options| {
+                locked(&judging).push(options.fail_fast);
+                Ok(Judged::default())
+            }),
+            fail_fast,
+        ))
+    };
+    let asked_again = |(name, rules)| {
+        asked(
+            &fixture,
+            Asking {
+                rules,
+                unsubscribe: leaving(name),
+                ..Asking::by(&one)
+            },
+        )
+        .expect("a handle of its copy")
+    };
+    let first = asked_again(("the first", None));
+    let again = asked_again(("again", ruled(false)));
+    let failing_fast = asked_again(("its own", ruled(true)));
+    let second = asked(&fixture, Asking::by(&two)).expect("its other copy");
+    let registered = subscribed(&fixture, (&failing_fast, callback(&heard, "failing fast "))).await;
+    let also = joined((&first, callback(&heard, "first "))).await;
+    let alike = joined((&again, callback(&heard, "again "))).await;
+    let alongside = joined((&second, hearing(&heard, "second "))).await;
+
+    // the one that asks is judged, by its own rules, and none that joins it
+    assert_eq!(*locked(&judged), [Some(true)]);
+
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(
+        *locked(&heard),
+        ["failing fast 1", "first 1", "again 1", "second 1"]
+    );
+    // the answer of its request too, by the first of them
+    assert_eq!((one.read(), two.read()), (2, 1));
+
+    // the one that asked is out first: what it was given leaves all the same, by its call and its
+    // answer
+    for registration in [registered, also, alike, alongside] {
+        assert!(locked(&left).is_empty());
+        registration.unregister().await.expect("out");
+    }
+
+    assert_eq!(*locked(&left), ["its own 1 subscribed"]);
+
+    // the next subscription goes by the ask of the one that makes it
+    let registered = subscribed(&fixture, (&again, callback(&heard, ""))).await;
+    let call_id = requests(&fixture).last().expect("its request").call_id();
+
+    registered.unregister().await.expect("out");
+    assert_eq!(*locked(&judged), [Some(true), Some(false)]);
+    assert_eq!(
+        *locked(&left),
+        [
+            "its own 1 subscribed".to_owned(),
+            format!("again {call_id} subscribed")
+        ]
+    );
+    assert_eq!(cancels(&fixture), 0);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn a_second_codec_of_one_type_goes_nowhere_the_first_writing_and_reading_for_both() {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<String>::of(TICK),
+    );
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(&fixture, Asking::by(&two)).expect("the same copy");
+    let _registered = subscribed(&fixture, (&second, callback(&heard, "second "))).await;
+    let _also = joined((&first, callback(&heard, "first "))).await;
+
+    // a server notifies in the form it was asked in: one codec writes the request, and reads its
+    // answer and the notifications
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["second 1", "first 1"]);
+    assert_eq!((one.written(), one.read()), (1, 2));
+    assert_eq!((two.written(), two.read()), (0, 0));
     fixture.router.dispose().await.expect("disposed");
 }
 
@@ -440,7 +568,7 @@ async fn a_notification_that_comes_as_the_last_callback_leaves_is_read_by_the_co
     );
     let (leave, left) = oneshot::channel::<()>();
     let left = Arc::new(Mutex::new(Some(left)));
-    let _first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
     let second = asked(
         &fixture,
         Asking {
@@ -468,9 +596,26 @@ async fn a_notification_that_comes_as_the_last_callback_leaves_is_read_by_the_co
     fixture.clock.settle().await;
     // the answer of its request, then the notification, by the copy that asked alone
     assert_eq!((one.read(), two.read()), (0, 2));
+    // also once another registered: its request has not gone
+    let mut joining = first.register(
+        "1".to_owned(),
+        callback(&heard, "a "),
+        &RegistrationOptions::default(),
+    );
+
+    pending(&mut joining).await;
+    deliver(&fixture, (1, "2"));
+    fixture.clock.settle().await;
+    assert_eq!((one.read(), two.read()), (0, 3));
     leave.send(()).expect("its leave waits");
     leaving.await.expect("left");
-    assert_eq!(*locked(&heard), Vec::<String>::new());
+    fixture.clock.settle().await;
+    fixture.transport.deliver(&result(3, b"subscribed"));
+    let _registration = joining.await.expect("registered anew");
+    deliver(&fixture, (3, "3"));
+    fixture.clock.settle().await;
+    assert_eq!((one.read(), two.read()), (2, 3));
+    assert_eq!(*locked(&heard), ["a 3"]);
     fixture.router.dispose().await.expect("disposed");
 }
 

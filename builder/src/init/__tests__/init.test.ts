@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 import { InputError } from '../../diagnostics.ts';
+import { protocPin } from '../../protoc.ts';
 import { beadcVersion } from '../../version.ts';
 import { WRAPPERS, wrapperText } from '../../wrappers.ts';
 import { needsProtoc } from '../../__tests__/pinned.ts';
@@ -716,17 +717,22 @@ test('restores the Bead release packages from a local address and reuses the fil
   });
   const assets = folderOf('release-assets');
   const otherFeed = folderOf('other-feed');
+  const { googleProtobuf } = protocPin();
   const fixtures = [...packages, 'Google.Protobuf'].map((id) => {
     const fixture = folderOf(`fixtures/${id}`);
     const library = join(fixture, 'lib', 'net10.0');
     const bead = id !== 'Google.Protobuf';
-    const release = bead ? version : CSHARP_VERSIONS.googleProtobuf;
+    const release = bead ? version : googleProtobuf;
     const archive = join(bead ? assets : otherFeed, `${id}.${release}.nupkg`);
     mkdirSync(library, { recursive: true });
     writeFileSync(join(library, '_._'), '');
+    const dependencies =
+      id === 'FrancisDesjardins.Bead.Protobuf'
+        ? `<dependencies><dependency id="Google.Protobuf" version="${googleProtobuf}" /></dependencies>`
+        : '';
     writeFileSync(
       join(fixture, `${id}.nuspec`),
-      `<package><metadata><id>${id}</id><version>${release}</version><authors>Test</authors><description>Restore fixture</description></metadata></package>`
+      `<package><metadata><id>${id}</id><version>${release}</version><authors>Test</authors><description>Restore fixture</description>${dependencies}</metadata></package>`
     );
     return `<Fixture Include="${fixture}"><Archive>${archive}</Archive></Fixture>`;
   });
@@ -811,7 +817,13 @@ test('restores the Bead release packages from a local address and reuses the fil
     expect(requests.toSorted()).toEqual(expected.toSorted());
 
     const lock = JSON.parse(readFileSync(join(folder, 'packages.lock.json'), 'utf8')) as {
-      readonly dependencies: Record<string, Record<string, { readonly contentHash: string }>>;
+      readonly dependencies: Record<
+        string,
+        Record<
+          string,
+          { readonly contentHash: string; readonly type: string; readonly resolved: string }
+        >
+      >;
     };
     const dependencies = lock.dependencies['net10.0'];
     for (const id of packages) {
@@ -822,6 +834,11 @@ test('restores the Bead release packages from a local address and reuses the fil
         createHash('sha512').update(published).digest('base64')
       );
     }
+
+    expect(dependencies?.['Google.Protobuf']).toMatchObject({
+      type: 'Transitive',
+      resolved: googleProtobuf,
+    });
 
     requests.length = 0;
     await dotnet([...restore, '--locked-mode', '--packages', join(folder, 'locked-cache')]);
@@ -882,9 +899,7 @@ test("writes no toolchain pin and each dependency at its side's floor, those a f
   expect(project).toContain(
     `<PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${version}" />`
   );
-  expect(project).toContain(
-    `<PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`
-  );
+  expect(project).not.toContain('<PackageReference Include="Google.Protobuf"');
   expect(project).toContain('<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>');
   expect(project).toContain('BeforeTargets="Restore;CollectPackageReferences"');
   expect(project).toContain(
@@ -1227,6 +1242,32 @@ test('writes what C# calls print of an answer in a file of its own, once the pro
   expect(both.get('Lines.cs')).toContain('namespace Demo;\n');
   expect(both.get('Calls.cs')).toContain('{Lines.Shown(answer)}');
   expect(both.get('Program.cs')).toBe(served.get('Program.cs'));
+});
+
+test('writes what reads a port only where the project has one', async () => {
+  for (const [language, main, reader] of [
+    ['typescript', 'src/main.ts', 'portOf'],
+    ['csharp', 'Program.cs', 'PortOf'],
+    ['rust', 'src/main.rs', 'port_of'],
+  ] as const) {
+    for (const [flags, reads] of [
+      [{ server: ['mqtt'], client: ['mqtt'] }, false],
+      [{ server: ['mqtt'], client: ['websocket'] }, true],
+      [{ server: ['mqtt'], gateway: true }, true],
+    ] as const) {
+      const folder = folderOf(`${language}-${Object.values(flags).join('-')}`);
+
+      await initProject('demo', {
+        folder,
+        version: beadcVersion(),
+        flags: { language: [language], ...flags },
+      });
+      expect(
+        filesOf(folder).get(main)?.includes(reader),
+        `${language} ${JSON.stringify(flags)}`
+      ).toBe(reads);
+    }
+  }
 });
 
 test('gives a TypeScript server transport nothing to build a server with', async () => {
@@ -2038,6 +2079,9 @@ test("writes a broker's compose.yaml, its scripts LF, .env drawing each password
   ]);
   expect(example).toContain('BEAD_MQTT_SERVER_USER=\n');
   expect(example).toContain('# BEAD_AMQP_MORE_CLIENTS=\n');
+  expect(readFileSync(join(folder, 'broker/mosquitto.conf'), 'utf8')).toContain(
+    '\nmax_inflight_messages 65534\n'
+  );
   expect(readFileSync(join(folder, '.gitattributes'), 'utf8')).toContain('broker/*.sh text eol=lf');
   expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toContain('.env');
 
@@ -2529,7 +2573,7 @@ test("gives the wiring the services it holds, none its gateway holds alone, from
       language: 'csharp',
       main: 'Program.cs',
       wiring: 'generated/Stock/V1/BeadWiring.cs',
-      named: 'Orders = new global::Stock.V1.BeadWiringOrdersService<object>',
+      named: 'new global::Stock.V1.BeadWiring<object>(new()',
     },
     {
       language: 'rust',

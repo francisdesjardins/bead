@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Bead.Interop;
@@ -1278,6 +1279,670 @@ public sealed partial class RouterClientTests
         await scripted.Settle();
         Assert.Equal([(EnvelopeKind.Request, 1u), (EnvelopeKind.Cancel, 1u), (EnvelopeKind.Request, 3u)], transport.Calls);
         Assert.Empty(scripted.Errors);
+    }
+
+    // ! callbacks run apart from the router's turns, so a notification can wait for them past the end of
+    // its subscription, when the next one is there
+    [Theory]
+    [InlineData("ended", "a", "b")]
+    [InlineData("replaced", "a", "b")]
+    [InlineData("left", "", "b")]
+    public async Task A_notification_that_came_before_its_subscription_ended_is_heard_by_its_callbacks_alone(string way, string first, string second)
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        using var release = new ManualResetEventSlim();
+        var errors = new ConcurrentQueue<Exception>();
+        var heard = new[] { "", "" };
+        var notification = new ServiceManager(router).GetNotification(Service, new NotificationDependencies<string, string, string>
+        {
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+        });
+
+        router.Error += errors.Enqueue;
+
+        var last = await Register((1, 0));
+
+        callbacks.Post(() =>
+        {
+            release.Wait(Patience, Cancelled);
+        });
+        transport.Deliver(NotificationOf(1, (byte)'a'));
+
+        switch (way)
+        {
+            case "ended":
+                transport.Deliver(FailureOf(1, ProtocolCode.CapacityExceeded));
+                break;
+            case "replaced":
+                transport.Replace();
+                break;
+            default:
+                await last.Unregister().WaitAsync(Patience, Cancelled);
+                break;
+        }
+
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        await Register((3, 1));
+        release.Set();
+        transport.Deliver(NotificationOf(3, (byte)'b'));
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+        Assert.Equal([first, second], heard);
+        Assert.Empty(errors);
+
+        async Task<INotificationRegistration> Register((uint CallId, int Index) asked)
+        {
+            var registering = notification.Register("", (text) =>
+            {
+                heard[asked.Index] += text;
+
+                return Task.CompletedTask;
+            });
+
+            // bound once its request went: its result, and what follows, find it
+            while (!transport.Calls.Contains((EnvelopeKind.Request, asked.CallId)))
+            {
+                await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+            }
+
+            transport.Deliver(ResultOf(asked.CallId));
+
+            return await registering.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Theory]
+    [InlineData("left")]
+    [InlineData("refused")]
+    public async Task A_callback_that_joins_a_subscription_made_by_hand_hears_it_though_the_one_before_was_left_or_refused(string way)
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        var heard = "";
+        var notification = new ServiceManager(router).GetNotification(Service, new NotificationDependencies<string, string, string>
+        {
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+        });
+        var registering = notification.Register("", (_) =>
+        {
+            return Task.CompletedTask;
+        });
+
+        if (way == "left")
+        {
+            var last = await Told(ResultOf(1), registering);
+
+            await last.Unregister().WaitAsync(Patience, Cancelled);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<FailureException>(() =>
+            {
+                return Told(FailureOf(1, ProtocolCode.CapacityExceeded), registering);
+            });
+        }
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        await Told(ResultOf(3), router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification)));
+        await notification.Register("", (text) =>
+        {
+            heard += text;
+
+            return Task.CompletedTask;
+        }).WaitAsync(Patience, Cancelled);
+        transport.Deliver(NotificationOf(3, (byte)'a'));
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("a", heard);
+
+        async Task<T> Told<T>(Envelope answer, Task<T> asking)
+        {
+            // bound once its request went: its answer finds it
+            while (!transport.Calls.Contains((EnvelopeKind.Request, answer.Header.CallId)))
+            {
+                await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+            }
+
+            transport.Deliver(answer);
+
+            return await asking.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Theory]
+    [InlineData("ended")]
+    [InlineData("replaced")]
+    [InlineData("unread")]
+    public async Task A_notification_that_came_between_an_answer_and_an_end_is_heard_though_its_registration_fails(string way)
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        using var release = new ManualResetEventSlim();
+        var heard = "";
+        var notification = new ServiceManager(router).GetNotification(Service, new NotificationDependencies<string, string, string>
+        {
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+        });
+        var registering = notification.Register("", (text) =>
+        {
+            heard += text;
+
+            return Task.CompletedTask;
+        });
+
+        // bound once its request went: its result, and what follows, find it
+        while (!transport.Calls.Contains((EnvelopeKind.Request, 1)))
+        {
+            await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+        }
+
+        callbacks.Post(() =>
+        {
+            release.Wait(Patience, Cancelled);
+        });
+        // ! in one turn, so its registration learns of its answer once its subscription ended
+        router.Core.Post(() =>
+        {
+            // no UTF-8, which its copy does not read: its registration ends it
+            transport.Deliver(new Envelope { Header = new ResultHeader { CallId = 1 }, Payload = way == "unread" ? new byte[] { 0xff } : [] });
+            transport.Deliver(NotificationOf(1, (byte)'a'));
+
+            if (way == "ended")
+            {
+                transport.Deliver(FailureOf(1, ProtocolCode.CapacityExceeded));
+            }
+            else if (way == "replaced")
+            {
+                transport.Replace();
+            }
+        });
+
+        var reason = await Record.ExceptionAsync(() =>
+        {
+            return registering.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal(way == "unread" ? typeof(FailureException) : typeof(DisconnectException), reason?.GetType());
+        release.Set();
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("a", heard);
+    }
+
+    // what the side does today, an open row of docs/support.md: the request goes on the next connection
+    [Fact]
+    public async Task A_subscribing_request_queued_as_its_connection_is_replaced_fails_as_disconnected()
+    {
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport);
+        var notification = new ScriptedNotification(Service);
+        Task<RouterResult>? asking = null;
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        // in one turn: the request's own comes next, and the replacement's behind it
+        router.Core.Post(() =>
+        {
+            asking = router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
+            transport.Replace();
+        });
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return Assert.IsAssignableFrom<Task<RouterResult>>(asking).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal([(EnvelopeKind.Request, 1u)], transport.Calls);
+        Assert.False(router.HasNotification(notification));
+    }
+
+    [Fact]
+    public async Task A_notification_registered_before_its_router_took_a_replaced_connection_is_held_on_the_next()
+    {
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport);
+        var notification = new ScriptedNotification(Service);
+        Task<RouterResult>? asking = null;
+
+        // in one turn, so the replacement's own comes after what is asked here
+        router.Core.Post(() =>
+        {
+            transport.Replace();
+            _ = router.RegisterNotification(notification);
+            asking = router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
+        });
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        transport.Deliver(ResultOf(1));
+        await Assert.IsAssignableFrom<Task<RouterResult>>(asking).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal([(EnvelopeKind.Request, 1u)], transport.Calls);
+        Assert.True(router.HasNotification(notification));
+    }
+
+    [Fact]
+    public async Task A_registration_dropped_before_it_asks_hears_nothing_of_what_waits_for_the_subscription_before()
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        using var release = new ManualResetEventSlim();
+        var heard = "";
+        var services = new ServiceManager(router);
+        var texts = new NotificationDependencies<string, string, string>
+        {
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+        };
+        var first = services.GetNotification(Service, texts);
+        var second = services.GetNotification(Service with { ProcedureId = 9, ProcedureName = "second" }, texts);
+        var again = new List<Task<INotificationRegistration>>();
+
+        await Subscribed(1, first.Register("", Hears));
+        await Subscribed(3, second.Register("", Hears));
+
+        // as the drop of one is told, whichever comes first, the other is held no more and not dropped yet
+        services.Dropped += (procedure, _) =>
+        {
+            if (again.Count == 0)
+            {
+                again.Add((procedure == Service ? second : first).Register("", (_) =>
+                {
+                    heard += " again";
+
+                    return Task.CompletedTask;
+                }));
+            }
+        };
+        callbacks.Post(() =>
+        {
+            release.Wait(Patience, Cancelled);
+        });
+        transport.Deliver(NotificationOf(1, (byte)'a'));
+        transport.Deliver(NotificationOf(3, (byte)'b'));
+        transport.Replace();
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return Assert.Single(again).WaitAsync(Patience, Cancelled);
+        });
+        release.Set();
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("ab", heard);
+
+        Task Hears(string text)
+        {
+            heard += text;
+
+            return Task.CompletedTask;
+        }
+
+        async Task Subscribed(uint callId, Task registering)
+        {
+            // bound once its request went: its result finds it
+            while (!transport.Calls.Contains((EnvelopeKind.Request, callId)))
+            {
+                await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+            }
+
+            transport.Deliver(ResultOf(callId));
+            await registering.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
+    public async Task A_callback_told_late_that_it_is_registered_hears_what_came_for_it_though_its_notification_was_asked_for_again()
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        using var release = new ManualResetEventSlim();
+        var busy = new HeldContinuations((Patience, Cancelled));
+        var heard = new List<string>();
+        var services = new ServiceManager(router);
+        var texts = new NotificationDependencies<string, string, string>
+        {
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+        };
+        var first = services.GetNotification(Service, texts);
+        var second = services.GetNotification(Service with { ProcedureId = 9, ProcedureName = "second" }, texts);
+        var again = new List<Task<INotificationRegistration>>();
+        var firstLate = await Subscribed(1, first);
+        var secondLate = await Subscribed(3, second);
+
+        // as the drop of one is told, whichever comes first, the other is held no more and not dropped yet
+        services.Dropped += (procedure, _) =>
+        {
+            if (again.Count == 0)
+            {
+                again.Add((procedure == Service ? second : first).Register("", Hears("again")));
+            }
+        };
+        callbacks.Post(() =>
+        {
+            release.Wait(Patience, Cancelled);
+        });
+        transport.Deliver(NotificationOf(1, (byte)'a'));
+        transport.Deliver(NotificationOf(3, (byte)'b'));
+        transport.Replace();
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        await Dropped(Assert.Single(again));
+        await busy.RunOne();
+        await busy.RunOne();
+        await Dropped(firstLate);
+        await Dropped(secondLate);
+        release.Set();
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["asked a", "late a", "asked b", "late b"], heard);
+
+        Func<string, Task> Hears(string who)
+        {
+            return (text) =>
+            {
+                heard.Add($"{who} {text}");
+
+                return Task.CompletedTask;
+            };
+        }
+
+        static async Task Dropped(Task registering)
+        {
+            await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return registering.WaitAsync(Patience, Cancelled);
+            });
+        }
+
+        // registered twice: once here, and once on a thread that is busy as the answer comes
+        async Task<Task> Subscribed(uint callId, INotification<string, string> notification)
+        {
+            var registering = notification.Register("", Hears("asked"));
+            var late = busy.Begin(() =>
+            {
+                return notification.Register("", Hears("late"));
+            });
+
+            // bound once its request went: its result finds it
+            while (!transport.Calls.Contains((EnvelopeKind.Request, callId)))
+            {
+                await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+            }
+
+            transport.Deliver(ResultOf(callId));
+            await registering.WaitAsync(Patience, Cancelled);
+
+            return late;
+        }
+    }
+
+    // what the side does today, an open row of docs/support.md: it reads what it holds in the call's turn alone
+    [Fact]
+    public async Task A_subscribing_call_whose_connection_closes_before_its_turn_is_refused_as_a_programmer_s_error_and_not_counted()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { MetricsRegistry = registry });
+        var notification = new ScriptedNotification(Service);
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        transport.ReadyState = ReadyState.Closed;
+        transport.CloseConnection();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification)).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Empty(transport.Calls);
+        Assert.DoesNotContain(registry.Exposition().Text.Split('\n'), (line) =>
+        {
+            return line.StartsWith("bead_client_call_handled_total{", StringComparison.Ordinal) && !line.EndsWith(" 0", StringComparison.Ordinal);
+        });
+    }
+
+    // debugging 9.3: its router does not hold it as the call is taken, and no connection closed
+    [Fact]
+    public async Task A_subscribing_call_made_once_its_notification_was_let_go_of_by_hand_is_refused_as_a_programmer_s_error_and_counts_nothing()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { MetricsRegistry = registry });
+        var notification = new ScriptedNotification(Service);
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        var asking = await Task.Factory.StartNew(
+            () =>
+            {
+                // ! not waited for: its turn comes ahead of the request's
+                _ = router.UnregisterNotification(notification);
+
+                return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
+            },
+            Cancelled,
+            TaskCreationOptions.None,
+            router.Core.Loop);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return asking.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Empty(transport.Calls);
+        Assert.DoesNotContain(registry.Exposition().Text.Split('\n'), (line) =>
+        {
+            return line.StartsWith("bead_client_call_started_total{", StringComparison.Ordinal) && !line.EndsWith(" 0", StringComparison.Ordinal);
+        });
+    }
+
+    // an open row of docs/support.md: the Rust side sends nothing
+    [Fact]
+    public async Task A_subscribing_call_whose_notification_is_let_go_of_by_hand_right_behind_it_goes_and_is_cancelled()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { MetricsRegistry = registry });
+        var notification = new ScriptedNotification(Service);
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        var asking = await Task.Factory.StartNew(
+            () =>
+            {
+                var requested = router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
+
+                _ = router.UnregisterNotification(notification);
+
+                return requested;
+            },
+            Cancelled,
+            TaskCreationOptions.None,
+            router.Core.Loop);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return asking.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal([(EnvelopeKind.Request, 1u), (EnvelopeKind.Cancel, 1u)], transport.Calls);
+        Assert.EndsWith(" 1", Assert.Single(registry.Exposition().Text.Split('\n'), (line) =>
+        {
+            return line.StartsWith("bead_client_call_handled_total{", StringComparison.Ordinal)
+                && line.Contains("error_type=\"cancelled\"", StringComparison.Ordinal)
+                && !line.EndsWith(" 0", StringComparison.Ordinal);
+        }), StringComparison.Ordinal);
+    }
+
+    // what the side does today, an open row of docs/support.md: it asks again on the same subscription
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_callback_registered_once_its_notification_was_let_go_of_by_hand_hears_what_waited_for_the_one_before(bool isAnswered)
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        using var release = new ManualResetEventSlim();
+        var heard = new List<string>();
+        var notification = new ServiceManager(router).GetNotification(Service, new NotificationDependencies<string, string, string>
+        {
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+        });
+
+        await Told(ResultOf(1), notification.Register("", Hears("before")));
+        callbacks.Post(() =>
+        {
+            release.Wait(Patience, Cancelled);
+        });
+        transport.Deliver(NotificationOf(1, (byte)'a'));
+        await router.UnregisterNotification(notification).WaitAsync(Patience, Cancelled);
+
+        var reason = await Record.ExceptionAsync(() =>
+        {
+            return Told(isAnswered ? ResultOf(3) : FailureOf(3, ProtocolCode.CapacityExceeded), notification.Register("", Hears("after")));
+        });
+
+        Assert.Equal(isAnswered ? null : typeof(FailureException), reason?.GetType());
+        release.Set();
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["before a", "after a"], heard);
+
+        Func<string, Task> Hears(string who)
+        {
+            return (text) =>
+            {
+                heard.Add($"{who} {text}");
+
+                return Task.CompletedTask;
+            };
+        }
+
+        async Task Told(Envelope answer, Task registering)
+        {
+            // bound once its request went: its answer finds it
+            while (!transport.Calls.Contains((EnvelopeKind.Request, answer.Header.CallId)))
+            {
+                await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+            }
+
+            transport.Deliver(answer);
+            await registering.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
+    public async Task A_registration_whose_connection_is_replaced_as_it_asks_opens_no_subscription_on_the_next()
+    {
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport);
+        var notification = new ServiceManager(router).GetNotification(Service, new NotificationDependencies<string, string, string>
+        {
+            Serializer = new Replacing(transport),
+        });
+
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return notification.Register("", (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        });
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Empty(transport.Calls);
+    }
+
+    // ! as the gateway's is, whose stream's last events wait with it
+    [Theory]
+    [InlineData("ended")]
+    [InlineData("replaced")]
+    [InlineData("disposed")]
+    public async Task A_notification_written_by_hand_is_triggered_with_what_came_before_its_subscription_ended(string way)
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        using var release = new ManualResetEventSlim();
+        var notification = new ScriptedNotification(Service);
+        var disposing = Task.CompletedTask;
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+
+        var subscribing = router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
+
+        transport.Deliver(ResultOf(1));
+        await subscribing.WaitAsync(Patience, Cancelled);
+        callbacks.Post(() =>
+        {
+            release.Wait(Patience, Cancelled);
+        });
+        transport.Deliver(NotificationOf(1, 7));
+
+        switch (way)
+        {
+            case "ended":
+                transport.Deliver(FailureOf(1, ProtocolCode.CapacityExceeded));
+                break;
+            case "replaced":
+                transport.Replace();
+                break;
+            default:
+                disposing = router.DisposeAsync().AsTask();
+                break;
+        }
+
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        Assert.Single(notification.Dropped);
+        release.Set();
+        await disposing.WaitAsync(Patience, Cancelled);
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal([7], notification.Triggered);
+    }
+
+    [Fact]
+    public async Task A_notification_still_waiting_as_its_router_is_disposed_is_heard_by_nobody()
+    {
+        var callbacks = new SerialScheduler();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { ResolverScheduler = callbacks });
+        using var release = new ManualResetEventSlim();
+        var heard = "";
+        var notification = new ServiceManager(router).GetNotification(Service, new NotificationDependencies<string, string, string>
+        {
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+        });
+        var registering = notification.Register("", (text) =>
+        {
+            heard += text;
+
+            return Task.CompletedTask;
+        });
+
+        // bound once its request went: its result finds it
+        while (!transport.Calls.Contains((EnvelopeKind.Request, 1)))
+        {
+            await Task.Delay(1, Cancelled).WaitAsync(Patience, Cancelled);
+        }
+
+        transport.Deliver(ResultOf(1));
+        await registering.WaitAsync(Patience, Cancelled);
+        callbacks.Post(() =>
+        {
+            release.Wait(Patience, Cancelled);
+        });
+        transport.Deliver(NotificationOf(1, (byte)'a'));
+        await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        var disposing = router.DisposeAsync().AsTask();
+
+        release.Set();
+        await disposing.WaitAsync(Patience, Cancelled);
+        await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("", heard);
     }
 
     [Fact]
@@ -3541,6 +4206,27 @@ public sealed partial class RouterClientTests
         public void Dispose()
         {
             Router.Dispose();
+        }
+    }
+
+    // a codec that writes its request as its connection is replaced
+    private sealed class Replacing(ScriptedTransport transport) : INotificationSerializerClient<string, string, string>
+    {
+        public ReadOnlyMemory<byte> Encode(string request)
+        {
+            transport.Replace();
+
+            return ReadOnlyMemory<byte>.Empty;
+        }
+
+        public string Decode(ReadOnlyMemory<byte> response)
+        {
+            return "";
+        }
+
+        public string DecodeNotification(ReadOnlyMemory<byte> notification)
+        {
+            return "";
         }
     }
 

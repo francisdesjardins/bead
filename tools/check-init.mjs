@@ -42,7 +42,8 @@
 //
 // - npm takes no version published past the commit's date less Yarn's npmMinimalAgeGate, 3 days;
 // - Cargo's lock is seeded from the Rust side's, and `cargo fetch` keeps each locked version the
-//   manifest allows;
+//   manifest allows. If its cache holds a different commit of the tag, a precise update takes the
+//   working tree's commit for the Bead crates;
 // - NuGet's references are exact.
 //
 // Row 1, inited again with the same flags, writes nothing, and git sees no change. Rows 1 and 2,
@@ -1160,18 +1161,33 @@ const prepare = (context, row, number) => {
   } else {
     const mirror = context.mirror();
 
-    cpSync(join(root, 'implementations/rust/Cargo.lock'), join(folder, 'Cargo.lock'));
+    const lock = join(folder, 'Cargo.lock');
+
+    cpSync(join(root, 'implementations/rust/Cargo.lock'), lock);
     timed('cargo fetch, seeded', () => {
       return runTo(log('resolve'), 'cargo', ['fetch'], { cwd: folder, env });
     });
 
-    const locked = lockedCommitOf(readFileSync(join(folder, 'Cargo.lock'), 'utf8'));
+    if (lockedCommitOf(readFileSync(lock, 'utf8')) !== mirror.commit) {
+      // Cargo can resolve a tag from its shared cache before Git sees the URL rewrite.
+      // Pin this row's lock to the mirror's commit without removing the cached tag.
+      timed('cargo update Bead to the working tree', () => {
+        return runTo(
+          log('pin'),
+          'cargo',
+          ['update', '--package', 'francisdesjardins-bead', '--precise', mirror.commit],
+          { cwd: folder, env }
+        );
+      });
 
-    if (locked !== mirror.commit) {
-      throw new StepError(
-        `Cargo.lock takes Bead at ${locked ?? 'no commit'}, not the working tree's ${mirror.commit}`,
-        log('resolve')
-      );
+      const locked = lockedCommitOf(readFileSync(lock, 'utf8'));
+
+      if (locked !== mirror.commit) {
+        throw new StepError(
+          `Cargo.lock takes Bead at ${locked ?? 'no commit'}, not the working tree's ${mirror.commit}`,
+          log('pin')
+        );
+      }
     }
     timed('cargo clippy, locked', () => {
       return runTo(

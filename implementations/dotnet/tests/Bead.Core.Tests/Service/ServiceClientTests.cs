@@ -494,6 +494,56 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
+    public async Task A_second_client_side_of_one_contract_is_judged_by_its_rules_when_its_options_say_so_whatever_the_first_was_given()
+    {
+        await using var link = await ServiceLink.Open();
+        var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
+
+        server.On(CheckedProcedures.News, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        server.Offer(link.Server);
+
+        var first = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
+        var second = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client, new ServiceClientOptions<CheckedProcedures> { Validates = true });
+
+        // refused before it goes, where the first's reaches the server
+        Assert.Equal(((ushort)ProtocolCode.PayloadInvalid, FailureOrigin.Local), await RefusedBy(second));
+        Assert.Equal(((ushort)ProtocolCode.PayloadInvalid, FailureOrigin.Peer), await RefusedBy(first));
+
+        // asked for alike, one notification
+        Assert.Same(
+            first.NotificationOf(CheckedProcedures.News),
+            new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client).NotificationOf(CheckedProcedures.News));
+        Assert.Same(
+            second.NotificationOf(CheckedProcedures.News),
+            new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client, new ServiceClientOptions<CheckedProcedures> { Validates = true }).NotificationOf(CheckedProcedures.News));
+
+        // joining a subscription sends no request, so nothing is judged
+        await using var subscribed = await Registering(first, "flash");
+        await using var joined = await Registering(second, "");
+
+        static Task<INotificationRegistration> Registering(ServiceClient<CheckedProcedures> client, string payload)
+        {
+            return client.NotificationOf(CheckedProcedures.News).Register(payload, (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        }
+
+        static async Task<(ushort Code, FailureOrigin Origin)> RefusedBy(ServiceClient<CheckedProcedures> client)
+        {
+            var refused = await Assert.ThrowsAsync<FailureException>(() =>
+            {
+                return Registering(client, "");
+            });
+
+            return (refused.Code, refused.Origin);
+        }
+    }
+
+    [Fact]
     public async Task Answers_PAYLOAD_INVALID_to_a_command_its_rules_refuse_before_its_resolver()
     {
         await using var link = await ServiceLink.Open();
