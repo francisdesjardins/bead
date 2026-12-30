@@ -112,7 +112,7 @@ test.describe('admissionOf', () => {
   });
 
   // spec 13.1
-  test("hands beforeRequest the connection, the header and the call's session alone, never a bearer credential its call came with", () => {
+  test("hands beforeRequest the connection, the client's address, the header and the call's session alone, never a bearer credential its call came with", () => {
     const asked: IAdmissionRequest<Handle>[] = [];
     const admitting: IBeforeRequest<Handle> = (admission) => {
       asked.push(admission);
@@ -122,7 +122,9 @@ test.describe('admissionOf', () => {
     const session = Object.freeze({ data: 'ada' });
     // a request as a destination's handler admits it: its header as it came, a JWT's token in it,
     // and what its transport carried beside it
+    const clientAddress = { address: '203.0.113.9', kind: 'ip' } as const;
     const carried = {
+      clientAddress,
       connectionHandle: 'a',
       header: { ...request.header, credential: { scheme: CredentialScheme.JWT, token: 'a.b.c' } },
       session,
@@ -132,11 +134,13 @@ test.describe('admissionOf', () => {
     expect(admissionOf(admitting, SERVER_FAILURES)(carried)).toBeUndefined();
     expect(asked).toHaveLength(1);
     expect(Object.keys(asked[0] ?? {}).toSorted()).toEqual([
+      'clientAddress',
       'connectionHandle',
       'header',
       'session',
     ]);
     expect(asked[0]).toStrictEqual({
+      clientAddress,
       connectionHandle: 'a',
       header: { ...request.header, credential: { scheme: CredentialScheme.JWT } },
       session,

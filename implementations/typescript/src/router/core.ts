@@ -3,10 +3,11 @@
 // dependencies
 
 import { PLATFORM_CLOCK, type TimeoutId } from '../runtime/clock';
+import { clientAddressTextOf } from '../transport/client-address';
 import { byteCountOf, CancelError, ProgrammerError, toError } from '../transport/errors';
 import { mergeGauges } from '../transport/gauges';
 import { noop } from '../runtime/noop';
-import type { CallerAddress, Data, ITransportMessage } from '../transport/types';
+import type { ClientAddress, Data, ITransportMessage } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
 import { toldOfAdmission } from '../credentials/admission';
 import { createAnsweringCalls } from './answering-calls';
@@ -76,7 +77,7 @@ import type {
  * call's session once its credential resolved.
  */
 interface IDispatched<Handle extends string> {
-  callerAddress?: CallerAddress | undefined;
+  clientAddress?: ClientAddress | undefined;
   connectionHandle: Handle;
   controller: AbortController;
   header: IHandedRequestHeader;
@@ -380,11 +381,11 @@ export const createRouterCore = <Handle extends string>(
   // the calls this side answered PROCEDURE_FAILED, its own failure, by the very header dispatched:
   // what their resolver fails with is reported, whatever tells it after (spec 9.0)
   const failedAnswered = new WeakSet<IHandedRequestHeader>();
-  // the address and port each request came from, as its transport handed them, by the very header
-  // dispatched, which a refusal told names (spec 13.12, 15.1)
+  // the client's address and the port each request came from, as its transport handed them, by the
+  // very header dispatched, which a refusal told names (spec 13.12, 15.1)
   const origins = new WeakMap<
     IHandedRequestHeader,
-    { address?: string | undefined; port?: number | undefined }
+    Pick<ITransportMessage, 'clientAddress' | 'port'>
   >();
 
   // ! the state's mark, set by the dispose's own turn: what skips an answer, gates a send and sends
@@ -883,11 +884,11 @@ export const createRouterCore = <Handle extends string>(
       return;
     }
 
-    const { address, port: from } = origins.get(header) ?? {};
+    const { clientAddress, port: from } = origins.get(header) ?? {};
     const { credential, destinationId, procedureId, serviceId } = header;
 
     const refusal = Object.freeze({
-      ...(address === undefined ? {} : { address }),
+      ...(clientAddress === undefined ? {} : { address: clientAddressTextOf(clientAddress) }),
       code,
       connectionHandle,
       ...(credential === undefined ? {} : { credentialScheme: credential.scheme }),
@@ -940,7 +941,7 @@ export const createRouterCore = <Handle extends string>(
     resolver: IRequestHandler<Handle>,
     dispatched: IDispatched<Handle> & { payload: Uint8Array }
   ): void => {
-    const { callerAddress, connectionHandle, controller, header, payload, session } = dispatched;
+    const { clientAddress, connectionHandle, controller, header, payload, session } = dispatched;
     const fail = (reason: unknown): void => {
       if (!controller.signal.aborted || failedAnswered.has(header)) {
         heard(() => {
@@ -969,7 +970,7 @@ export const createRouterCore = <Handle extends string>(
 
       try {
         const returned: unknown = resolver({
-          ...(callerAddress === undefined ? {} : { callerAddress }),
+          ...(clientAddress === undefined ? {} : { clientAddress }),
           connectionHandle,
           header,
           // admitted already, before its payload was read: the resolver asks nothing again
@@ -1165,10 +1166,10 @@ export const createRouterCore = <Handle extends string>(
   // nothing goes back, a payload past its limit, a transfer's opening refused — dispatched, or its
   // transfer opened, whose first credit goes only now
   const enter = ({ dispatched, openingBytes, payload, resolver }: IRouted<Handle>): void => {
-    const { callerAddress, connectionHandle, header, session } = dispatched;
+    const { clientAddress, connectionHandle, header, session } = dispatched;
     const { callId, total } = header;
     const refusal = refusalOf(resolver, {
-      ...(callerAddress === undefined ? {} : { callerAddress }),
+      ...(clientAddress === undefined ? {} : { clientAddress }),
       connectionHandle,
       header,
       session,
@@ -1460,15 +1461,13 @@ export const createRouterCore = <Handle extends string>(
   const receiveRequest = (
     envelope: Extract<Envelope, { kind: typeof EnvelopeKind.REQUEST }>,
     {
-      address,
-      callerAddress,
+      clientAddress,
       connectionHandle,
       port: from,
       sessionCameIn,
       transportCredential,
     }: {
-      address: string | undefined;
-      callerAddress: CallerAddress | undefined;
+      clientAddress: ClientAddress | undefined;
       connectionHandle: Handle;
       port: number | undefined;
       sessionCameIn: SessionCameIn | undefined;
@@ -1531,10 +1530,10 @@ export const createRouterCore = <Handle extends string>(
       ...(sessionCameIn === undefined ? {} : { sessionCameIn }),
       ...(carried === undefined ? {} : { transportCredential: carried }),
     };
-    const dispatched: IDispatched<Handle> = { ...request, callerAddress, controller };
+    const dispatched: IDispatched<Handle> = { ...request, clientAddress, controller };
 
-    if (address !== undefined || from !== undefined) {
-      origins.set(request.header, { address, port: from });
+    if (clientAddress !== undefined || from !== undefined) {
+      origins.set(request.header, { clientAddress, port: from });
     }
 
     // ! opened and refused in one turn, as HTTP/2 refuses a stream past those it lets its peer
@@ -1804,8 +1803,7 @@ export const createRouterCore = <Handle extends string>(
     }
 
     const {
-      address,
-      callerAddress,
+      clientAddress,
       credential: transportCredential,
       data,
       mayOvertake = false,
@@ -1868,11 +1866,8 @@ export const createRouterCore = <Handle extends string>(
       case EnvelopeKind.REQUEST:
         return (
           receiveRequest(envelope, {
-            address,
-            callerAddress:
-              failures.side === 'server' && callerAddress !== undefined
-                ? Object.freeze({ ...callerAddress })
-                : undefined,
+            // a server alone reads its client's; what a client's transport hands tells of no client
+            clientAddress: failures.side === 'server' ? clientAddress : undefined,
             connectionHandle,
             port: from,
             sessionCameIn: options?.sessionCameIn,

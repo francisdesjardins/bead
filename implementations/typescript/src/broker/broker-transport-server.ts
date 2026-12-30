@@ -339,6 +339,12 @@ export const createBrokerTransportServer = (
         const peer = openerOf(open);
         const { id } = peer;
         const entry: IHeld = { key, name, peer };
+        // its connection's, one for every envelope it brings
+        const clientAddress = Object.freeze({
+          kind: 'broker',
+          participantId: id,
+          transportType: port.adapter.type,
+        } as const);
 
         held.set(key, entry);
         entry.connection = port.connect(
@@ -384,15 +390,7 @@ export const createBrokerTransportServer = (
                 }
 
                 registered.lastActivity = clock.Date.now();
-                tell(MESSAGE_EVENT, [
-                  {
-                    address: id,
-                    callerAddress: { kind: 'broker', participant: id, binding: port.adapter.type },
-                    credential,
-                    data,
-                  },
-                  handle,
-                ]);
+                tell(MESSAGE_EVENT, [{ clientAddress, credential, data }, handle]);
               },
               end: (wasClean) => {
                 const { handle } = entry;

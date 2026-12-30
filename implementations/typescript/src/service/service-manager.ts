@@ -586,7 +586,7 @@ export { errorLineOf } from '../failures/error-line';
 export { DisconnectError, FailureError } from '../failures/errors';
 export { escapedOf } from '../failures/escaped';
 export { ProgrammerError } from '../transport/errors';
-export type { CallerAddress, IEventIteratorOptions } from '../transport/types';
+export type { ClientAddress, IEventIteratorOptions } from '../transport/types';
 export type {
   AdmissionFailure,
   Announcement,

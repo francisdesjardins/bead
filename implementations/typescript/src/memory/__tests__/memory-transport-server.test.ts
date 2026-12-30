@@ -84,6 +84,7 @@ test.describe('createMemoryTransportServer', () => {
     using client = createRouterClient(caller, {
       credential: { carried: 'Bearer token', scheme: CredentialScheme.ELSEWHERE },
     });
+    const clientAddress = { address: '192.0.2.7', kind: 'ip' } as const;
     const refusals: IAccessRefusal<TransportServerConnectionHandle>[] = [];
     const heard: unknown[] = [];
 
@@ -98,10 +99,10 @@ test.describe('createMemoryTransportServer', () => {
     router.on('accessRefused', (refusal) => {
       refusals.push(refusal);
     });
-    server.on('message', ({ address, port }, connectionHandle) => {
-      heard.push([address, port, connectionHandle]);
+    server.on('message', ({ clientAddress: from, port }, connectionHandle) => {
+      heard.push([from, port, connectionHandle]);
     });
-    await caller.connect({ address: '192.0.2.7', port: 50_000, server });
+    await caller.connect({ clientAddress, port: 50_000, server });
     await nameless.connect({ server });
     await nameless.send({ data: new Uint8Array([0]) });
 
@@ -120,8 +121,8 @@ test.describe('createMemoryTransportServer', () => {
       },
     ]);
     expect(heard).toEqual([
-      ['local', undefined, 'type=MEMORY;ip=local;ordinal=2'],
-      ['192.0.2.7', 50_000, 'type=MEMORY;ip=192.0.2.7;ordinal=1'],
+      [undefined, undefined, 'type=MEMORY;ip=local;ordinal=2'],
+      [clientAddress, 50_000, 'type=MEMORY;ip=192.0.2.7;ordinal=1'],
     ]);
     expect(server.clients).toEqual([
       {
@@ -140,10 +141,24 @@ test.describe('createMemoryTransportServer', () => {
       },
     ]);
 
+    // none given, none told: neither to the router nor by the access it refuses
+    await caller.disconnect();
+    await caller.connect({ server });
+    await expect(
+      createServiceManager(client).getRequest(echo, { serializer: PAYLOAD_CODECS.text })('hi')
+    ).rejects.toMatchObject({ code: ProtocolCode.CREDENTIAL_UNSUPPORTED });
+
+    expect(refusals).toHaveLength(2);
+    expect(refusals[1]).toMatchObject({ connectionHandle: 'type=MEMORY;ip=local;ordinal=3' });
+    expect(refusals[1]).not.toHaveProperty('address');
+    expect(refusals[1]).not.toHaveProperty('port');
+
     // what no handle could name, nor a socket carry, refused before anything moves
-    for (const address of ['', 'a;b', 'a b']) {
-      await expect(nameless.connect({ address, server })).rejects.toThrow(
-        "an in-memory connect's address"
+    for (const participantId of ['', 'a;b', 'a b']) {
+      const unnameable = { kind: 'broker', participantId, transportType: 'MQTT' } as const;
+
+      await expect(nameless.connect({ clientAddress: unnameable, server })).rejects.toThrow(
+        "an in-memory connect's client address"
       );
     }
 
@@ -162,7 +177,7 @@ test.describe('createMemoryTransportServer', () => {
     const drawn: unknown[] = [];
 
     server.on('connection', (...[{ request, socket: peer }, connectionHandle]) => {
-      drawn.push([peer.address, request, connectionHandle]);
+      drawn.push([peer.clientAddress, request, connectionHandle]);
     });
     await server.start();
     await first.connect({ server });
@@ -173,9 +188,9 @@ test.describe('createMemoryTransportServer', () => {
     await first.connect({ server });
 
     expect(drawn).toEqual([
-      ['local', undefined, 'type=MEMORY;ip=local;ordinal=1'],
-      ['local', undefined, 'type=MEMORY;ip=local;ordinal=2'],
-      ['local', undefined, 'type=MEMORY;ip=local;ordinal=3'],
+      [undefined, undefined, 'type=MEMORY;ip=local;ordinal=1'],
+      [undefined, undefined, 'type=MEMORY;ip=local;ordinal=2'],
+      [undefined, undefined, 'type=MEMORY;ip=local;ordinal=3'],
     ]);
     expect(
       server.clients.map(({ connectionHandle }) => {
@@ -192,8 +207,8 @@ test.describe('createMemoryTransportServer', () => {
     await first.connect({ server });
 
     expect(drawn.slice(3)).toEqual([
-      ['local', undefined, 'type=MEMORY;ip=local;ordinal=4'],
-      ['local', undefined, 'type=MEMORY;ip=local;ordinal=5'],
+      [undefined, undefined, 'type=MEMORY;ip=local;ordinal=4'],
+      [undefined, undefined, 'type=MEMORY;ip=local;ordinal=5'],
     ]);
     expect(
       server.clients.map(({ connectionHandle }) => {
@@ -226,7 +241,7 @@ test.describe('createMemoryTransportServer', () => {
     });
     await server.start();
     await first.connect({ server });
-    await second.connect({ address: '198.51.100.1', server });
+    await second.connect({ clientAddress: { address: '198.51.100.1', kind: 'ip' }, server });
     await server.stop();
     await turn();
 
@@ -332,7 +347,7 @@ test.describe('createMemoryTransportServer', () => {
     await server.start();
 
     const end = await server.accept({
-      address: 'local',
+      clientAddress: undefined,
       close: (wasClean) => {
         told.push(wasClean);
       },

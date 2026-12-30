@@ -10,6 +10,8 @@ import { createRouterServer } from '../../router/router-server';
 import { outcomeOf } from '../../router/__tests__/acting';
 import { CredentialScheme, ProtocolCode } from '../../envelope/constants';
 import { PAYLOAD_CODECS } from '../../envelope/payloads';
+import { createClient } from '../../client';
+import { createServer } from '../../server';
 import { createServiceManager } from '../../service/service-manager';
 import type { IProcedure, IProcedureAddress } from '../../router/types';
 import {
@@ -2069,4 +2071,47 @@ test.describe('createBrokerTransportServer', () => {
     await expect(refused, 'its words').rejects.toThrow('the participant ada is disposed');
     expect(server.isUninitialized(), 'its state kept').toBe(true);
   });
+});
+
+test('gives the broker client address to its admission and resolver, its request whole or split', async () => {
+  const broker = createMemoryBroker();
+  const serving = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
+  const transport = serving.server({ names: ['interop'] });
+  const server = createServer({ transport });
+  const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+  const client = createClient({ transport: ada.client() });
+  const procedure: IProcedure = {
+    procedureId: 1,
+    procedureName: 'whoAmI',
+    serviceId: 1,
+    serviceRevision: 1,
+  };
+  const serializer = PAYLOAD_CODECS.text;
+  const expected = { kind: 'broker', participantId: 'ada', transportType: 'BROKER' };
+  const admitted: unknown[] = [];
+
+  server.services.getRequestResolver(procedure, {
+    beforeRequest: ({ clientAddress }) => {
+      admitted.push(clientAddress);
+
+      return true;
+    },
+    serializer,
+  })((request, response) => {
+    return response(JSON.stringify([request.clientAddress, request.payload.length]));
+  });
+  await transport.start();
+  await client.connect({ server: 'interop' });
+
+  const request = client.services.getRequest(procedure, { serializer });
+
+  for (const length of [1, 300_000]) {
+    expect(JSON.parse(await request('x'.repeat(length)))).toEqual([expected, length]);
+  }
+
+  expect(admitted).toEqual([expected, expected]);
+  await client[Symbol.asyncDispose]();
+  await server[Symbol.asyncDispose]();
+  await ada[Symbol.asyncDispose]();
+  await serving[Symbol.asyncDispose]();
 });

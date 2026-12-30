@@ -2,6 +2,7 @@
 
 // dependencies
 
+import { clientAddressTextOf } from '../transport/client-address';
 import {
   CLOSE_EVENT,
   CONNECTION_EVENT,
@@ -30,6 +31,7 @@ import type {
 export type { IProcedureAddress } from '../router/types';
 export { TRANSPORT_MEMORY } from '../transport/constants';
 export type {
+  ClientAddress,
   IMemoryAcceptOptions,
   IMemoryEndLike,
   IMemoryPeerLike,
@@ -54,8 +56,8 @@ export const START_DEFAULTS = Object.freeze({
 /**
  * A transport server in memory, for a client's router of the same process (spec 15.13): a gateway
  * calling its application's server, a third language's core before it has a socket, a test. A
- * client's connect draws a connection, named `type=MEMORY;ip=<address>;ordinal=n` by the address its
- * client gave, `local` when none, and hands that address and port with each envelope. Each envelope
+ * client's connect draws a connection, named `type=MEMORY;ip=<address>;ordinal=n` by the client's
+ * address it gave, `local` when none, and hands that address and port, or none, with each envelope. Each envelope
  * crosses as a copy, whole, once and in order, in a later turn than its send; a credential its
  * client handed with a request crosses beside it, and none goes toward the client.
  *
@@ -68,7 +70,7 @@ export const START_DEFAULTS = Object.freeze({
  *
  * @example
  * const server = createMemoryTransportServer();
- * server.on('message', ({ address, credential, data }, connectionHandle) => {});
+ * server.on('message', ({ clientAddress, credential, data }, connectionHandle) => {});
  * await server.start();
  */
 export const createMemoryTransportServer = (
@@ -137,13 +139,18 @@ export const createMemoryTransportServer = (
               );
             }
 
+            const { clientAddress } = peer;
+            const address =
+              clientAddress === undefined
+                ? START_DEFAULTS.address
+                : clientAddressTextOf(clientAddress);
             const connectionHandle = generateHandle({
-              ip: peer.address,
+              ip: address,
               ordinal: (ordinal += 1),
               type: TRANSPORT_MEMORY,
             });
             const connection: ITransportServerClientAware<IMemoryPeerLike> = {
-              address: peer.address,
+              address,
               connectionHandle,
               lastActivity: undefined,
               port: peer.port ?? 0,
@@ -180,10 +187,7 @@ export const createMemoryTransportServer = (
 
                 connection.lastActivity = server.clock.Date.now();
                 holds.get(connection)?.offer({
-                  address: peer.address,
-                  ...(peer.callerAddress === undefined
-                    ? {}
-                    : { callerAddress: peer.callerAddress }),
+                  clientAddress,
                   credential,
                   data,
                   port: peer.port,

@@ -117,9 +117,9 @@ export const isAdmissionFailure = (failure: unknown, failures: IRouterFailures):
 };
 
 /**
- * The admission `beforeRequest` makes of a request, on its connection, its header and its call's
- * session alone, never a bearer credential its call came with: a `JWT` its header presents says its
- * scheme alone (spec 13.1). `undefined` admits it, and only `true` does — a composition that loses
+ * The admission `beforeRequest` makes of a request, on its connection, its client's address, its
+ * header and its call's session alone, never a bearer credential its call came with: a `JWT` its
+ * header presents says its scheme alone (spec 13.1). `undefined` admits it, and only `true` does — a composition that loses
  * its refusal, or a caller without types that returns nothing or a failure, is refused all the same,
  * with its `refusal` as it is, or `failures`' access denied. Its router answers a SESSION_REQUIRED
  * of a call whose header presents a credential ACCESS_DENIED, as it does every handler's (spec 9.2,
@@ -149,9 +149,9 @@ export const admissionOf = <Handle extends string>(
     };
   }
 
-  return ({ callerAddress, connectionHandle, header, session }) => {
+  return ({ clientAddress, connectionHandle, header, session }) => {
     const admission: unknown = beforeRequest({
-      ...(callerAddress === undefined ? {} : { callerAddress }),
+      ...(clientAddress === undefined ? {} : { clientAddress }),
       connectionHandle,
       header: handedHeaderOf(header),
       session,

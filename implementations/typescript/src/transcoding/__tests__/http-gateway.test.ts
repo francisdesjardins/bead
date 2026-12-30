@@ -619,6 +619,30 @@ test('serves a mounted route without a remote endpoint', async () => {
   expect(reported).toEqual([]);
 });
 
+// spec 15.12
+test('serves nothing to a client whose socket was reset, which no longer reports its address', async () => {
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer((request, response) => {
+        const handed = Object.create(request, {
+          // what Node gives on Linux of a socket its client reset behind its request
+          socket: { value: { localAddress: '127.0.0.1', localPort: 80 } },
+        }) as IHTTPRequestLike;
+
+        listener(handed, response);
+      });
+    },
+  });
+  const opened: string[] = [];
+
+  fixture.memory.on('connection', (_connection, connectionHandle) => {
+    opened.push(connectionHandle);
+  });
+
+  await expect(send(fixture.port, { method: 'GET', path: '/v1/books/2' })).rejects.toThrow();
+  expect(opened).toEqual([]);
+});
+
 test("hands each exchange's client address and socket port to its transport after its proxy policy", async () => {
   for (const { address, trustedProxies, unnamedProxies } of [
     { address: '127.0.0.1', trustedProxies: [], unnamedProxies: 0 },
@@ -647,13 +671,13 @@ test("hands each exchange's client address and socket port to its transport afte
     });
 
     const callers: unknown[] = [];
-    fixture.memory.on('message', ({ callerAddress, data }) => {
+    fixture.memory.on('message', ({ clientAddress, data }) => {
       const envelope = readEnvelope(bytesOf(data), {
         failures: SERVER_FAILURES,
         maximumEnvelopeBytes: LIMIT_DEFAULTS.maximumEnvelopeBytes,
       });
       if (envelope?.kind === EnvelopeKind.REQUEST) {
-        callers.push(callerAddress);
+        callers.push(clientAddress);
       }
     });
 
@@ -2804,13 +2828,13 @@ test('serves a request pipelined behind an answer that keeps its connection, in 
   await using fixture = await startTranscoding({ trustedProxies: ['127.0.0.1'] });
   const own = `127.0.0.1:${String(fixture.port)}`;
   const callers: unknown[] = [];
-  fixture.memory.on('message', ({ callerAddress, data }) => {
+  fixture.memory.on('message', ({ clientAddress, data }) => {
     const envelope = readEnvelope(bytesOf(data), {
       failures: SERVER_FAILURES,
       maximumEnvelopeBytes: LIMIT_DEFAULTS.maximumEnvelopeBytes,
     });
     if (envelope?.kind === EnvelopeKind.REQUEST) {
-      callers.push(callerAddress);
+      callers.push(clientAddress);
     }
   });
   const asked = (address: string): string => {

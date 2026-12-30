@@ -142,14 +142,13 @@ export interface ITlsOptions {
  * WebSocket and a Web Worker carry none, and what a listen brings back carries none either.
  */
 export interface ITransportMessage {
-  /** The receiving listener's address observation of this request, when known. */
-  readonly callerAddress?: CallerAddress | undefined;
   /**
-   * The client's address of what brought it, as a server's transport reads it: over HTTP its
-   * exchange's, over a WebSocket its connection's, in memory the one its client gave as it connected;
-   * none over a Web Worker, nor toward a client.
+   * The client's address of what brought it, as a server's transport reads it, frozen: over HTTP its
+   * exchange's, over a WebSocket or a broker its connection's, in memory the one its client gave as
+   * it connected; none over a Web Worker, nor toward a client. A transport that gives none leaves an
+   * access refused, an admission and a resolver with none.
    */
-  readonly address?: string | undefined;
+  readonly clientAddress?: ClientAddress | undefined;
   /** None when nothing was carried: an empty field carries none. */
   readonly credential?: string | undefined;
   /** Whether the envelope holds a credential in its payload (spec 15.22). */
@@ -164,17 +163,20 @@ export interface ITransportMessage {
    * which it may overtake: over HTTP, a listen's batch (spec 15.9). None for any other.
    */
   readonly mayOvertake?: boolean | undefined;
-  /** The port of what brought it, beside its `address`. */
+  /** The port of what brought it, its socket's own: behind a proxy, the proxy's connection's (spec 15.12). */
   readonly port?: number | undefined;
 }
 
 /**
- * The receiving listener's observation of its peer. An IP follows its proxy policy. A broker
- * participant follows the broker's access controls. Both values can be sensitive.
+ * A client's address, as a server's transport observed it. `ip` is that of spec 15.12, which every
+ * client behind it shares. `broker` is the id of the participant that opened the connection, its own
+ * only where its broker keeps each inbox to its participant (spec 15.31, 15.38), and its adapter's
+ * type. Absent, nothing is known of the client: what screens by address refuses it. A later version
+ * may add a `kind`. Either can be personal data, in a log above all.
  */
-export type CallerAddress =
+export type ClientAddress =
   | Readonly<{ kind: 'ip'; address: string }>
-  | Readonly<{ kind: 'broker'; participant: string; binding: string }>;
+  | Readonly<{ kind: 'broker'; participantId: string; transportType: string }>;
 
 /**
  * One end of an in-memory connection, as the other end reaches it (spec 15.13). The other end calls
@@ -192,8 +194,7 @@ export interface IMemoryEndLike {
 
 /** A client's end, as its connect hands it to its server: the address and port it gave, or none. */
 export interface IMemoryPeerLike extends IMemoryEndLike {
-  readonly callerAddress?: CallerAddress | undefined;
-  readonly address: string;
+  readonly clientAddress: ClientAddress | undefined;
   readonly port: number | undefined;
 }
 

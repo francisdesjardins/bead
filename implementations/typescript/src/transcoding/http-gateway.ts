@@ -296,7 +296,7 @@ interface IResponseLike extends IHTTPResponseLike {
 /** An exchange under way: its request, its response, and what it holds. */
 interface IExchange {
   readonly address: string;
-  readonly callerIp: string | undefined;
+  readonly clientIp: string | undefined;
   readonly port: number | undefined;
   readonly request: IHTTPRequestLike;
   readonly response: IResponseLike;
@@ -1536,10 +1536,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
 
     try {
       await client.connect({
-        address: exchange.address,
-        ...(exchange.callerIp === undefined
-          ? {}
-          : { callerAddress: { kind: 'ip', address: exchange.callerIp } }),
+        clientAddress:
+          exchange.clientIp === undefined ? undefined : { address: exchange.clientIp, kind: 'ip' },
         ...(exchange.port === undefined ? {} : { port: exchange.port }),
         server: transport,
       });
@@ -1895,9 +1893,17 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     { request, response }: IExchangeIn,
     { isDocument, matching, methods, path, target }: IRouted
   ): void => {
-    const { remoteAddress } = request.socket;
+    const { localAddress, remoteAddress } = request.socket;
+
+    // ! a socket its client reset reports its own end alone: nobody is left to answer, and its call
+    // would pass an admission that refuses its address. A Unix socket reports neither end, and is
+    // served
+    if (remoteAddress === undefined && localAddress !== undefined) {
+      return (cut(response), undefined);
+    }
+
     const forwarded = linesOf(request, 'x-forwarded-for');
-    const callerIp =
+    const clientIp =
       remoteAddress === undefined
         ? undefined
         : clientAddressOf(remoteAddress, {
@@ -1905,8 +1911,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
             trustedProxies: proxies,
           });
     const exchange: IExchange = {
-      address: callerIp ?? 'local',
-      callerIp,
+      address: clientIp ?? 'local',
+      clientIp,
       isBodyRead: false,
       port: request.socket.remotePort,
       request,
@@ -2066,7 +2072,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       answerUnforeseen(
         {
           address: 'local',
-          callerIp: undefined,
+          clientIp: undefined,
           isBodyRead: false,
           port: undefined,
           request,

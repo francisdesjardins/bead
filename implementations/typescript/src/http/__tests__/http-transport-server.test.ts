@@ -5651,6 +5651,26 @@ test.describe('createHTTPTransportServer, its edges', () => {
   });
 
   // spec 15.12
+  test('hands on no request whose socket was reset, which no longer reports its address: lost with its connection', async () => {
+    const { connectScripted, events, fake, server } = await startScripted();
+    const { connectionToken } = connectScripted();
+    const { request } = fake.exchange({
+      headers: { 'content-type': BEAD_MEDIA_TYPE, [CONNECTION_TOKEN_HEADER]: connectionToken },
+      socket: {},
+    });
+
+    fake.feed(request, [envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 })]);
+
+    expect(
+      events.filter(([name]) => {
+        return name === 'message';
+      })
+    ).toEqual([]);
+    expect(server.clients).toEqual([]);
+    await server.stop();
+  });
+
+  // spec 15.12
   test("takes a client's address from X-Forwarded-For only from a proxy it names, and bounds the connections of each address", async () => {
     const { connectScripted, fake, server } = await startScripted({
       maximumConnectionsPerAddress: 1,

@@ -354,6 +354,7 @@
   createMemoryBroker	src/broker/memory-broker.ts
 ./memory-transport-client
   CONNECT_DEFAULTS	src/memory/memory-transport-client.ts
+  ClientAddress	src/transport/types.ts
   IMemoryAcceptOptions	src/transport/types.ts
   IMemoryEndLike	src/transport/types.ts
   IMemoryPeerLike	src/transport/types.ts
@@ -364,6 +365,7 @@
   TRANSPORT_MEMORY	src/transport/constants.ts
   createMemoryTransportClient	src/memory/memory-transport-client.ts
 ./memory-transport-server
+  ClientAddress	src/transport/types.ts
   IMemoryAcceptOptions	src/transport/types.ts
   IMemoryEndLike	src/transport/types.ts
   IMemoryPeerLike	src/transport/types.ts
@@ -496,8 +498,8 @@
   Announcement	src/router/types.ts
   CLIENT_FAILURES	src/envelope/constants.ts
   CallId	src/router/types.ts
-  CallerAddress	src/transport/types.ts
   CancelError	src/transport/errors.ts
+  ClientAddress	src/transport/types.ts
   Credential	src/router/types.ts
   CredentialScheme	src/envelope/constants.ts
   DebugFilterSource	src/router/types.ts
@@ -678,7 +680,7 @@
   Announcement	src/router/types.ts
   CLIENT_FAILURES	src/envelope/constants.ts
   CallId	src/router/types.ts
-  CallerAddress	src/transport/types.ts
+  ClientAddress	src/transport/types.ts
   ConnectionHandle	src/router/types.ts
   Credential	src/router/types.ts
   CredentialScheme	src/envelope/constants.ts
@@ -921,6 +923,7 @@
 ./transport-client
   CLOSE_EVENT	src/transport/constants.ts
   CancelError	src/transport/errors.ts
+  ClientAddress	src/transport/types.ts
   ConnectError	src/transport/errors.ts
   ConnectParameters	src/transport/client-types.ts
   DEFAULTS	src/transport/transport-client.ts
@@ -960,6 +963,7 @@
   CLOSE_EVENT	src/transport/constants.ts
   CONNECTION_EVENT	src/transport/constants.ts
   CancelError	src/transport/errors.ts
+  ClientAddress	src/transport/types.ts
   ConnectError	src/transport/errors.ts
   Data	src/transport/types.ts
   ERROR_EVENT	src/transport/constants.ts
@@ -1833,7 +1837,7 @@ src/http/server-fields.ts HTTP_REFUSALS
 src/http/server-fields.ts routeExpectations
   const routeExpectations(instance: IHTTPServerLike): void
 src/memory/memory-transport-client.ts CONNECT_DEFAULTS
-  const CONNECT_DEFAULTS: Readonly<{address: string; timeout: number}>
+  const CONNECT_DEFAULTS: Readonly<{timeout: number}>
 src/memory/memory-transport-client.ts createMemoryTransportClient
   const createMemoryTransportClient({clock}: IMemoryTransportClientOptions = {}): MemoryTransportClient
 src/memory/memory-transport-server.ts START_DEFAULTS
@@ -2230,7 +2234,7 @@ src/router/types.ts IAccessRefusal
     readonly stage: AccessRefusalStage
 src/router/types.ts IAdmissionRequest
   interface IAdmissionRequest<Handle extends string = ConnectionHandle>
-    readonly callerAddress?: CallerAddress | undefined
+    readonly clientAddress?: ClientAddress | undefined
     connectionHandle: Handle
     header: Readonly<IHandedRequestHeader>
     session?: ICallSession | undefined
@@ -2501,7 +2505,7 @@ src/router/types.ts IRequestOptions
     timeout?: number | undefined
 src/router/types.ts IRequestProps
   interface IRequestProps<Payload, Handle extends string = ConnectionHandle>
-    readonly callerAddress?: CallerAddress | undefined
+    readonly clientAddress?: ClientAddress | undefined
     connectionHandle: Handle
     header: Readonly<IHandedRequestHeader>
     payload: Readonly<Payload>
@@ -2525,7 +2529,7 @@ src/router/types.ts IRequestResolverDependencies
     validate?: ((request: RequestPayload, options: IValidateOptions) => IJudged) | undefined
 src/router/types.ts IRequestResolverProps
   interface IRequestResolverProps<Handle extends string = ConnectionHandle>
-    readonly callerAddress?: CallerAddress | undefined
+    readonly clientAddress?: ClientAddress | undefined
     connectionHandle: Handle
     header: IHandedRequestHeader
     isAdmitted?: true | undefined
@@ -3223,8 +3227,7 @@ src/transport/client-types.ts IHTTPTransportClientOptions
     clock?: IClock | undefined
 src/transport/client-types.ts IMemoryTransportClientConnectOptions
   interface IMemoryTransportClientConnectOptions extends ITransportClientConnectOptions
-    callerAddress?: CallerAddress | undefined
-    address?: string | undefined
+    clientAddress?: ClientAddress | undefined
     port?: number | undefined
     server: IMemoryTransportServerLike
     signal?: AbortSignal | undefined
@@ -3525,7 +3528,7 @@ src/transport/server-types.ts IHTTPRequestLike
     readonly rawHeaders: readonly string[]
     readonly readableDidRead?: boolean | undefined
     readonly readableEnded?: boolean | undefined
-    readonly socket: Partial<ILingeringSocketLike> & {readonly destroyed?: boolean | undefined; readonly remoteAddress?: string | undefined; readonly remotePort?: number | undefined; readonly writableEnded?: boolean | undefined}
+    readonly socket: Partial<ILingeringSocketLike> & {readonly destroyed?: boolean | undefined; readonly localAddress?: string | undefined; readonly remoteAddress?: string | undefined; readonly remotePort?: number | undefined; readonly writableEnded?: boolean | undefined}
     readonly url?: string | undefined
     destroy(): unknown
     on(event: 'close' | 'end', listener: () => void): unknown
@@ -3766,8 +3769,8 @@ src/transport/types.ts BrokerPublished
   type BrokerPublished = (typeof BROKER_PUBLISHED)[keyof typeof BROKER_PUBLISHED]
 src/transport/types.ts BrokerTopic
   type BrokerTopic = readonly string[]
-src/transport/types.ts CallerAddress
-  type CallerAddress = | Readonly<{kind: 'ip'; address: string}> | Readonly<{kind: 'broker'; participant: string; binding: string}>
+src/transport/types.ts ClientAddress
+  type ClientAddress = | Readonly<{kind: 'ip'; address: string}> | Readonly<{kind: 'broker'; participantId: string; transportType: string}>
 src/transport/types.ts Data
   type Data = string | ArrayBuffer | ArrayBufferView | Blob
 src/transport/types.ts IBrokerAdapter
@@ -3835,8 +3838,7 @@ src/transport/types.ts IMemoryEndLike
     receive(message: ITransportMessage): void
 src/transport/types.ts IMemoryPeerLike
   interface IMemoryPeerLike extends IMemoryEndLike
-    readonly callerAddress?: CallerAddress | undefined
-    readonly address: string
+    readonly clientAddress: ClientAddress | undefined
     readonly port: number | undefined
     close(wasClean: boolean): void
     receive(message: ITransportMessage): void
@@ -3850,8 +3852,7 @@ src/transport/types.ts ITlsOptions
     key?: string | undefined
 src/transport/types.ts ITransportMessage
   interface ITransportMessage
-    readonly callerAddress?: CallerAddress | undefined
-    readonly address?: string | undefined
+    readonly clientAddress?: ClientAddress | undefined
     readonly credential?: string | undefined
     readonly isCredential?: boolean | undefined
     readonly data: Data

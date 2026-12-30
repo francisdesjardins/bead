@@ -22,7 +22,7 @@ export {
   TimeoutError,
 } from './errors';
 export { ReadyState } from './ready-state';
-export type { Data, IEventIteratorOptions, ITransportMessage } from './types';
+export type { ClientAddress, Data, IEventIteratorOptions, ITransportMessage } from './types';
 export type {
   ConnectParameters,
   ITransportClient,

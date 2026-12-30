@@ -2801,14 +2801,20 @@ test.describe('createRouterServer', () => {
 
       router.on('debug', ({ connectionHandle, direction, header }) => {
         if (direction === 'rx') {
-          const from = connectionHandle.includes('ip=flooding;') ? 'flooding' : 'other';
+          const from = connectionHandle.includes('ip=192.0.2.1;') ? 'flooding' : 'other';
 
           taken.push(`${from} ${String(header.callId)}`);
         }
       });
       await memory.start();
-      await flooding.connect({ address: 'flooding', server: memory });
-      await other.connect({ address: 'other', server: memory });
+      await flooding.connect({
+        clientAddress: { address: '192.0.2.1', kind: 'ip' },
+        server: memory,
+      });
+      await other.connect({
+        clientAddress: { address: '192.0.2.2', kind: 'ip' },
+        server: memory,
+      });
 
       // * 40 of one connection, then one of the other, sent before any is taken
       for (let callId = 1; callId <= 79; callId += 2) {
@@ -8180,7 +8186,7 @@ test.describe('createRouterServer, its metrics', () => {
 });
 
 test.describe('createRouterServer, the accesses it refuses', () => {
-  // where the requests of these tests come from, as their transport hands them
+  // where the requests of these tests come from, as a refusal tells it
   const FROM = { address: '192.0.2.1', port: 4_321 } as const;
   const guarded: IProcedure = { ...echo, procedureId: 9, procedureName: 'guarded' };
   const ELSEWHERE = Object.freeze({ scheme: CredentialScheme.ELSEWHERE });
@@ -8220,9 +8226,10 @@ test.describe('createRouterServer, the accesses it refuses', () => {
       scripted.emitter.emit(
         'message',
         {
-          ...FROM,
           ...(carried === undefined ? {} : { credential: carried }),
+          clientAddress: { address: FROM.address, kind: 'ip' },
           data: envelopeOf(envelope),
+          port: FROM.port,
         },
         connectionHandle
       );
@@ -8287,6 +8294,27 @@ test.describe('createRouterServer, the accesses it refuses', () => {
     expect(JSON.stringify(told)).not.toContain(token);
     expect(told.every(Object.isFrozen)).toBe(true);
     expect(errors).toEqual([]);
+  });
+
+  // spec 14.3, 15.1
+  test("hands beforeRoute the address of leg A's client", () => {
+    const asked: unknown[] = [];
+    const { open, router, send, told } = createRefusing({
+      relay: {
+        beforeRoute: ({ clientAddress }) => {
+          asked.push(clientAddress);
+
+          return false;
+        },
+      },
+    });
+
+    open(second);
+    router.registerDestination({ connectionHandle: second }, { destinationId: 7 });
+    send(requestOf(1, { destinationId: 7 }));
+
+    expect(asked).toEqual([{ address: FROM.address, kind: 'ip' }]);
+    expect(told).toMatchObject([{ ...FROM, destinationId: 7, stage: 'admission' }]);
   });
 
   test('tells a JWT refused by the step of section 13.8 that refused it, for every verdict of spec/vectors.json that refuses', async () => {

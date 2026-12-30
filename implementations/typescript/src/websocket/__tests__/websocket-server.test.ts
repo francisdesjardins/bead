@@ -1329,3 +1329,33 @@ test("builds a WebSocket server whose limits' sum passes 2⁵³ − 1", async ()
   });
   expect(server).toBeDefined();
 });
+
+test('gives the WebSocket client address to its admission and resolver, its request whole or split', async () => {
+  await using server = createWebSocketServer();
+  await using client = createWebSocketClient();
+  const procedure: IProcedure = { ...openSession, procedureName: 'whoAmI' };
+  const expected = { address: host, kind: 'ip' };
+  const admitted: unknown[] = [];
+
+  server.services.getRequestResolver(procedure, {
+    beforeRequest: ({ clientAddress }) => {
+      admitted.push(clientAddress);
+
+      return true;
+    },
+    serializer: text,
+  })((request, response) => {
+    return response(JSON.stringify([request.clientAddress, request.payload.length]));
+  });
+
+  const { port } = await server.transport.start({ address: host, findOpenPort: true });
+  await client.connect({ host, port });
+
+  const request = client.services.getRequest(procedure, { serializer: text });
+
+  for (const length of [1, 300_000]) {
+    expect(JSON.parse(await request('x'.repeat(length)))).toEqual([expected, length]);
+  }
+
+  expect(admitted).toEqual([expected, expected]);
+});

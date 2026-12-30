@@ -575,6 +575,7 @@ export interface IHTTPRequestLike {
   readonly socket: Partial<ILingeringSocketLike> & {
     /** Whether it is gone; Node's has it. */
     readonly destroyed?: boolean | undefined;
+    readonly localAddress?: string | undefined;
     readonly remoteAddress?: string | undefined;
     readonly remotePort?: number | undefined;
     /** Whether its write side ended, its connection closing; Node's has it. */

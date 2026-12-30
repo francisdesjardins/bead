@@ -63,10 +63,10 @@ const turn = (): Promise<void> => {
 };
 
 /** The bytes of a message as their numbers, and what came beside them. */
-const recordOf = ({ address, credential, data, port }: ITransportMessage) => {
+const recordOf = ({ clientAddress, credential, data, port }: ITransportMessage) => {
   return {
-    address,
     bytes: [...new Uint8Array(data as ArrayBuffer)],
+    clientAddress,
     credential,
     port,
   };
@@ -208,22 +208,22 @@ test.describe('createMemoryTransportClient', () => {
     expect(atServer).toEqual([
       [
         'message',
-        { address: 'local', bytes: [1, 2, 3], credential: undefined, port: undefined },
+        { bytes: [1, 2, 3], clientAddress: undefined, credential: undefined, port: undefined },
         connectionHandle,
       ],
       [
         'message',
-        { address: 'local', bytes: [4, 5], credential: undefined, port: undefined },
+        { bytes: [4, 5], clientAddress: undefined, credential: undefined, port: undefined },
         connectionHandle,
       ],
       [
         'message',
-        { address: 'local', bytes: [6, 7], credential: undefined, port: undefined },
+        { bytes: [6, 7], clientAddress: undefined, credential: undefined, port: undefined },
         connectionHandle,
       ],
     ]);
     expect(atClient).toEqual([
-      ['message', { address: undefined, bytes: [8], credential: undefined, port: undefined }],
+      ['message', { bytes: [8], clientAddress: undefined, credential: undefined, port: undefined }],
     ]);
 
     await turn();
@@ -263,7 +263,7 @@ test.describe('createMemoryTransportClient', () => {
       })
     ).toEqual(['Bearer token', undefined, undefined]);
     expect(atClient).toEqual([
-      ['message', { address: undefined, bytes: [5], credential: undefined, port: undefined }],
+      ['message', { bytes: [5], clientAddress: undefined, credential: undefined, port: undefined }],
     ]);
     expect(client.isOpen()).toBe(true);
 
@@ -313,7 +313,7 @@ test.describe('createMemoryTransportClient', () => {
       expect(atServer).toEqual([
         [
           'message',
-          { address: 'local', bytes: [1], credential: undefined, port: undefined },
+          { bytes: [1], clientAddress: undefined, credential: undefined, port: undefined },
           connectionHandle,
         ],
         ['close', true, connectionHandle],
@@ -337,7 +337,10 @@ test.describe('createMemoryTransportClient', () => {
       await turn();
 
       expect(atClient).toEqual([
-        ['message', { address: undefined, bytes: [2], credential: undefined, port: undefined }],
+        [
+          'message',
+          { bytes: [2], clientAddress: undefined, credential: undefined, port: undefined },
+        ],
         ['close', false, false],
       ]);
       expect(client.isClosed()).toBe(true);
@@ -913,7 +916,11 @@ test.describe('createMemoryTransportClient', () => {
     });
 
     await server.start();
-    await client.connect({ address: '10.0.0.1', port: 4_000, server });
+    await client.connect({
+      clientAddress: { address: '10.0.0.1', kind: 'ip' },
+      port: 4_000,
+      server,
+    });
     await client.reconnect();
     await turn();
 
@@ -1184,29 +1191,30 @@ test("refuses what a connect is given in 15.15's order, the first that fails", a
   const other = createMemoryTransportServer();
   const signal = AbortSignal.abort();
   const none = undefined as unknown as IMemoryTransportServerLike;
+  const unnameable = { kind: 'broker', participantId: 'a b', transportType: 'MQTT' } as const;
 
   await Promise.all([server.start(), other.start()]);
 
   for (const [given, refusal] of [
     // its dispose before its timeout
     [
-      { address: 'a b', port: 65_536, server: none, signal, timeout: 0 },
+      { clientAddress: unnameable, port: 65_536, server: none, signal, timeout: 0 },
       'the transport client is disposed',
     ],
     // its timeout before its server
     [
-      { address: 'a b', port: 65_536, server: none, signal, timeout: 0 },
+      { clientAddress: unnameable, port: 65_536, server: none, signal, timeout: 0 },
       "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
     ],
-    // its server before its address
+    // its server before its client's address
     [
-      { address: 'a b', port: 65_536, server: none, signal },
+      { clientAddress: unnameable, port: 65_536, server: none, signal },
       "an in-memory connect's server is an in-memory transport server",
     ],
-    // its address before its port
+    // its client's address before its port
     [
-      { address: 'a b', port: 65_536, server: other, signal },
-      "an in-memory connect's address is visible ASCII but ';', at least one character",
+      { clientAddress: unnameable, port: 65_536, server: other, signal },
+      "an in-memory connect's client address is visible ASCII but ';', at least one character",
     ],
     // its port before its state
     [

@@ -104,9 +104,7 @@ export interface IHTTPRequestExchangePort<Connection> {
    */
   message: (connection: Connection, message: ITransportMessage) => void;
   /** The client's address and port of an exchange, as the server reads them (spec 15.12). */
-  originOf: (
-    request: IHTTPRequestLike
-  ) => Pick<ITransportMessage, 'address' | 'callerAddress' | 'port'>;
+  originOf: (request: IHTTPRequestLike) => Pick<ITransportMessage, 'clientAddress' | 'port'>;
   /** A cancel's call ended: the response of its exchange to end empty, when its head went. */
   cancel: (connection: Connection, callId: number) => IHTTPResponseLike | undefined;
   /** Ends an exchange the transport answers itself. */
@@ -405,9 +403,16 @@ export const createHTTPRequestExchange = <Connection>(
       // a request is handed on with the credential its exchange carried; no other envelope is
       const handRequest = (): void => {
         const credential = credentialOf(authorizations);
+        const origin = port.originOf(request);
+
+        // ! a socket its client reset reports no address: its request is lost with it, never handed
+        // on from nowhere, past an admission that refuses its address
+        if (origin.clientAddress === undefined) {
+          return (port.lose(connection, state), undefined);
+        }
 
         port.beginHandOff(state);
-        port.message(connection, { ...port.originOf(request), credential, data: envelope });
+        port.message(connection, { ...origin, credential, data: envelope });
 
         // still waiting — not answered as it came — its head waits 40 ms for its answer, then
         // goes alone, so its client knows the router has it; and it waits for its answer no

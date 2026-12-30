@@ -873,6 +873,9 @@ export const createWebSocketTransportServer = (
           return (terminate(socket), undefined);
         }
 
+        // its connection's, one for every envelope it brings
+        const clientAddress = Object.freeze({ address, kind: 'ip' } as const);
+
         // * the listener `ws` reads its raw socket by, which the frame meter takes the place of
         const raw = request.socket;
         const readers = raw.listeners?.('data');
@@ -1075,8 +1078,7 @@ export const createWebSocketTransportServer = (
           // behind what is held while its router paused it, ws emitting the rest of its read
           return (
             holds.get(socket)?.offer({
-              address,
-              callerAddress: { kind: 'ip', address },
+              clientAddress,
               credential,
               data: delivered,
               port: remotePort,

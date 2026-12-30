@@ -146,7 +146,7 @@ export const createServiceResolver = <Handle extends string>(
     };
 
     const resolver = nameAfter(async (props: IRequestResolverProps<Handle>): Promise<void> => {
-      const { callerAddress, connectionHandle, header, session, signal } = props;
+      const { clientAddress, connectionHandle, header, session, signal } = props;
       // * the one check a request makes while nobody listens; traced, the call starts as it
       // arrives, its admission and its decoding counting in its duration
       const started = isDebugging() ? startedNow() : undefined;
@@ -164,7 +164,7 @@ export const createServiceResolver = <Handle extends string>(
         try {
           refusal = admit({
             ...target,
-            ...(callerAddress === undefined ? {} : { callerAddress }),
+            ...(clientAddress === undefined ? {} : { clientAddress }),
             session,
           });
         } catch (reason) {
@@ -248,9 +248,10 @@ export const createServiceResolver = <Handle extends string>(
         }
       }
 
-      // the callback is handed the request, decoded, its call's session, and no more
+      // the callback is handed the request, decoded, its client's address, its call's session, and
+      // no more
       const request: IRequestProps<RequestPayload, Handle> = Object.freeze({
-        ...(callerAddress === undefined ? {} : { callerAddress }),
+        ...(clientAddress === undefined ? {} : { clientAddress }),
         connectionHandle,
         header,
         payload: requestPayload,

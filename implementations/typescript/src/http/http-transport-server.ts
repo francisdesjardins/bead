@@ -1036,8 +1036,8 @@ export const createHTTPTransportServer = (
             const address = addressOf(request);
 
             return {
-              address,
-              ...(address === undefined ? {} : { callerAddress: { kind: 'ip', address } }),
+              clientAddress:
+                address === undefined ? undefined : Object.freeze({ address, kind: 'ip' }),
               port: request.socket.remotePort,
             };
           },

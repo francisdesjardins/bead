@@ -2,6 +2,7 @@
 
 // dependencies
 
+import { clientAddressTextOf } from '../transport/client-address';
 import { CLOSE_EVENT, MESSAGE_EVENT } from '../transport/constants';
 import { createPromise } from '../runtime/create-promise';
 import {
@@ -41,6 +42,7 @@ import type {
 
 export { TRANSPORT_MEMORY } from '../transport/constants';
 export type {
+  ClientAddress,
   IMemoryAcceptOptions,
   IMemoryEndLike,
   IMemoryPeerLike,
@@ -56,18 +58,17 @@ export type {
 
 /** What an omitted connect option resolves to: a server of the process answers at once, or not at all. */
 export const CONNECT_DEFAULTS = Object.freeze({
-  address: 'local',
   timeout: 10_000,
 } satisfies Omit<IMemoryTransportClientConnectOptions, 'server'>);
 
-// an address a handle can name: visible ASCII but `;`, which ends a handle's part
-const ADDRESS = /^[!-:<-~]+$/u;
+// what a handle can name: visible ASCII but `;`, which ends a handle's part
+const HANDLE_PART = /^[!-:<-~]+$/u;
 
 // definition
 
 /**
  * A transport client to an in-memory transport server of the same process (spec 15.13): `connect`
- * hands the server it is given an end of its own, with the address and port it is given, and opens
+ * hands the server it is given an end of its own, with the client's address and the port it is given, and opens
  * once the server drew the connection; a reconnection connects to that server again, as every
  * transport connects again where its last connect went. Each envelope crosses as a copy, whole,
  * once and in order, in a later turn than its send, with the credential a request presents beside
@@ -81,7 +82,7 @@ const ADDRESS = /^[!-:<-~]+$/u;
  * @example
  * const client = createMemoryTransportClient();
  * client.on('message', ({ data }) => {});
- * await client.connect({ address: '192.0.2.7', port: 50_000, server });
+ * await client.connect({ clientAddress: { address: '192.0.2.7', kind: 'ip' }, server });
  * await client.send({ credential: 'Bearer token', data: envelope });
  * await client.disconnect();
  */
@@ -115,7 +116,7 @@ export const createMemoryTransportClient = ({
         clock,
         isSecure: true,
 
-        assertConnect: ({ address = CONNECT_DEFAULTS.address, port, server }) => {
+        assertConnect: ({ clientAddress, port, server }) => {
           // what its type requires, and a caller in JavaScript may still leave out
           if (typeof (server as IMemoryTransportServerLike | undefined)?.accept !== 'function') {
             throw new ProgrammerError(
@@ -123,9 +124,12 @@ export const createMemoryTransportClient = ({
             );
           }
 
-          if (typeof address !== 'string' || !ADDRESS.test(address)) {
+          if (
+            clientAddress !== undefined &&
+            !HANDLE_PART.test(clientAddressTextOf(clientAddress))
+          ) {
             throw new ProgrammerError(
-              "an in-memory connect's address is visible ASCII but ';', at least one character"
+              "an in-memory connect's client address is visible ASCII but ';', at least one character"
             );
           }
 
@@ -138,8 +142,7 @@ export const createMemoryTransportClient = ({
         carries: isFieldValue,
 
         connect: async ({
-          address = CONNECT_DEFAULTS.address,
-          callerAddress,
+          clientAddress,
           port,
           server,
           signal,
@@ -162,10 +165,8 @@ export const createMemoryTransportClient = ({
           };
 
           const peer: IMemoryPeerLike = {
-            address,
-            ...(callerAddress === undefined
-              ? {}
-              : { callerAddress: Object.freeze({ ...callerAddress }) }),
+            clientAddress:
+              clientAddress === undefined ? undefined : Object.freeze({ ...clientAddress }),
             port,
 
             // the server closed it: CLOSED, as a socket the peer closed, not clean at this end

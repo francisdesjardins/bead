@@ -791,19 +791,19 @@ test("tells over HTTP the address and port of the exchange refused, not its conn
   }
 });
 
-test('gives the HTTP caller address to its admission and resolver', async () => {
+test('gives the HTTP client address to its admission and resolver', async () => {
   await using connected = await connectHTTP();
   const { client, server } = connected;
   const address = { kind: 'ip', address: '127.0.0.1' };
   server.services.getRequestResolver(echo, {
     beforeRequest: (request) => {
       return (
-        request.callerAddress?.kind === 'ip' && request.callerAddress.address === address.address
+        request.clientAddress?.kind === 'ip' && request.clientAddress.address === address.address
       );
     },
     serializer: text,
   })((request, response) => {
-    return response(JSON.stringify(request.callerAddress));
+    return response(JSON.stringify(request.clientAddress));
   });
 
   const actual = await client.services.getRequest(echo, { serializer: text })('');

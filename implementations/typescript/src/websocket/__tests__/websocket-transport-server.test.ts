@@ -215,10 +215,9 @@ const ordinalOf = (connectionHandle: string): number => {
 };
 
 // what a server's transport hands beside each envelope of a client on the loopback: its
-// connection's address and port (spec 15.1)
+// client's address and its port (spec 15.1)
 const FROM = {
-  address: host,
-  callerAddress: { kind: 'ip', address: host },
+  clientAddress: { kind: 'ip', address: host },
   port: expect.any(Number) as unknown,
 };
 

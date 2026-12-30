@@ -467,7 +467,11 @@ const createMemoryConnections = (
       transport.once('connection', (...[, connectionHandle]) => {
         handles.set(name, connectionHandle);
       });
-      await client.connect({ address: '127.0.0.1', port, server: transport });
+      await client.connect({
+        clientAddress: { address: '127.0.0.1', kind: 'ip' },
+        port,
+        server: transport,
+      });
     },
     start: async (): Promise<void> => {
       await transport.start();

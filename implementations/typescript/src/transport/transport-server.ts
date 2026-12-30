@@ -24,7 +24,13 @@ export {
   TimeoutError,
 } from './errors';
 export { ReadyState } from './ready-state';
-export type { Data, IEventIteratorOptions, IGauges, ITransportMessage } from './types';
+export type {
+  ClientAddress,
+  Data,
+  IEventIteratorOptions,
+  IGauges,
+  ITransportMessage,
+} from './types';
 export type {
   ITransportServer,
   ITransportServerAddress,

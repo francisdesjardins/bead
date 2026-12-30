@@ -3,7 +3,7 @@
 import type { IClock } from '../runtime/clock';
 import type { IJournal } from '../runtime/journal';
 import type {
-  CallerAddress,
+  ClientAddress,
   Data,
   EmitterListener,
   IEventIteratorOptions,
@@ -232,11 +232,14 @@ export interface IRouterLimits {
 /**
  * A call a server refused as its credential resolved or as it was admitted, as it tells it (spec
  * 13.12): its stage, the code answered, why in one word, the credential's scheme, what was called,
- * the connection, and the address and port of the request as its transport handed them. Never the
+ * the connection, and the client's address and the port of the request as its transport handed them. Never the
  * credential, any part of it, a claim of a token, or an admission's detail.
  */
 export interface IAccessRefusal<Handle extends string = ConnectionHandle> {
-  /** The client's address of the request, as its transport read it; none over a Web Worker. */
+  /**
+   * The client's address of the request, as its transport read it: an IP, or a broker participant's
+   * id; none where its transport hands none, over a Web Worker, say.
+   */
   readonly address?: string | undefined;
   /** The failure answered: `CREDENTIAL_UNSUPPORTED`, `SESSION_REQUIRED`, `ACCESS_DENIED`, … */
   readonly code: number;
@@ -395,8 +398,8 @@ export type SessionToken = string & { readonly [sessionTokenBrand]: 'SessionToke
  * session its call runs in; never a bearer credential it came with (spec 13.1).
  */
 export interface IAdmissionRequest<Handle extends string = ConnectionHandle> {
-  /** The receiving listener's caller address, when known. It is transport metadata. */
-  readonly callerAddress?: CallerAddress | undefined;
+  /** The client's address of the request; absent, nothing is known of it, and what screens by it refuses. */
+  readonly clientAddress?: ClientAddress | undefined;
   connectionHandle: Handle;
   header: Readonly<IHandedRequestHeader>;
   /** The call's session, its credential resolved (spec 13.1); none when the call runs in none. */
@@ -559,8 +562,8 @@ export interface IRequestResolver<Handle extends string = ConnectionHandle>
  * credential it came with (spec 13.1).
  */
 export interface IRequestResolverProps<Handle extends string = ConnectionHandle> {
-  /** The receiving listener's caller address, when known. It is transport metadata. */
-  readonly callerAddress?: CallerAddress | undefined;
+  /** The client's address of the request; absent, nothing is known of it, and what screens by it refuses. */
+  readonly clientAddress?: ClientAddress | undefined;
   connectionHandle: Handle;
   header: IHandedRequestHeader;
   /** Set by a router that asked the resolver's `admit` already: the resolver asks nothing again. */
@@ -1620,8 +1623,8 @@ export interface IBeforeRequest<Handle extends string = ConnectionHandle> {
 
 /** A request as a resolver's callback receives it: decoded, and frozen. */
 export interface IRequestProps<Payload, Handle extends string = ConnectionHandle> {
-  /** The receiving listener's caller address, as its admission read it. */
-  readonly callerAddress?: CallerAddress | undefined;
+  /** The client's address of the request, as its admission read it; absent, nothing is known of it. */
+  readonly clientAddress?: ClientAddress | undefined;
   connectionHandle: Handle;
   header: Readonly<IHandedRequestHeader>;
   payload: Readonly<Payload>;
