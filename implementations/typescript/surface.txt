@@ -1202,9 +1202,9 @@
   IProcedureAddress	src/router/types.ts
   IServerSocketLike	src/transport/server-types.ts
   IUpgradeSocketLike	src/transport/server-types.ts
-  IWebSocketServerConstructor	src/transport/server-types.ts
-  IWebSocketServerLike	src/transport/server-types.ts
-  IWebSocketTransportServerOptions	src/transport/server-types.ts
+  IWebSocketServerConstructor	src/websocket/server-types.ts
+  IWebSocketServerLike	src/websocket/server-types.ts
+  IWebSocketTransportServerOptions	src/websocket/server-types.ts
   MAXIMUM_CONNECTIONS	src/transport/server-bounds.ts
   MAXIMUM_CONNECTIONS_PER_ADDRESS	src/transport/server-bounds.ts
   MAXIMUM_MESSAGE_BYTES	src/websocket/websocket-transport-server.ts
@@ -3816,43 +3816,6 @@ src/transport/server-types.ts IUpgradeSocketLike
     end(data: string): unknown
     on(event: 'error', listener: () => void): unknown
     once(event: 'finish', listener: () => void): unknown
-src/transport/server-types.ts IWebSocketServerConstructor
-  interface IWebSocketServerConstructor
-    new (options: {closeTimeout?: number | undefined; handleProtocols: () => false; maxFragments?: number | undefined; maxPayload?: number | undefined; server: Server}): IWebSocketServerLike
-src/transport/server-types.ts IWebSocketServerLike
-  interface IWebSocketServerLike
-    address(): {address: string; port: number} | string | null
-    close(callback?: (error?: Error) => void): void
-    on(event: 'connection', listener: (socket: IServerSocketLike, request: IIncomingMessageLike) => void): unknown
-    on(event: 'error', listener: (error: Error) => void): unknown
-    on(event: 'listening', listener: () => void): unknown
-    on(event: 'wsClientError', listener: (error: Error, socket: IUpgradeSocketLike, request: IIncomingMessageLike) => void): unknown
-src/transport/server-types.ts IWebSocketTransportServerOptions
-  interface IWebSocketTransportServerOptions extends ITransportServerOptions
-    binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined
-    bodyGracePeriod?: number | undefined
-    closeTimeout?: number | undefined
-    headersTimeout?: number | undefined
-    heartbeat?: number | undefined
-    hosts?: readonly string[] | undefined
-    maximumMessageBytes?: number | undefined
-    maximumMessageFrames?: number | undefined
-    maximumConnections?: number | undefined
-    maximumConnectionsPerAddress?: number | undefined
-    maximumUnsentBytes?: number | undefined
-    messageBytesBudget?: number | undefined
-    minimumBodyBytesPerSecond?: number | undefined
-    minimumSendBytesPerSecond?: number | undefined
-    origins?: readonly string[] | undefined
-    secure?: boolean | undefined
-    sendGracePeriod?: number | undefined
-    trustedProxies?: readonly string[] | undefined
-    unnamedProxies?: number | undefined
-    WebSocketServer?: IWebSocketServerConstructor | undefined
-    readonly [PLATFORM]?: IClock | undefined
-    readonly [WS_IMPORT]?: (() => Promise<unknown>) | undefined
-    clock?: IClock | undefined
-    procedures?: readonly IProcedureAddress[] | undefined
 src/transport/server-types.ts IWorkerScopeLike
   interface IWorkerScopeLike
     addEventListener(type: 'message', listener: (event: IWorkerMessageEventLike) => void): void
@@ -3995,6 +3958,43 @@ src/transport/types.ts IWorkerPortLike
     close(): void
     postMessage(message: unknown, transfer?: readonly unknown[]): void
     start(): void
+src/websocket/server-types.ts IWebSocketServerConstructor
+  interface IWebSocketServerConstructor
+    new (options: {closeTimeout?: number | undefined; handleProtocols: () => false; maxFragments?: number | undefined; maxPayload?: number | undefined; server: Server}): IWebSocketServerLike
+src/websocket/server-types.ts IWebSocketServerLike
+  interface IWebSocketServerLike
+    address(): {address: string; port: number} | string | null
+    close(callback?: (error?: Error) => void): void
+    on(event: 'connection', listener: (socket: IServerSocketLike, request: IIncomingMessageLike) => void): unknown
+    on(event: 'error', listener: (error: Error) => void): unknown
+    on(event: 'listening', listener: () => void): unknown
+    on(event: 'wsClientError', listener: (error: Error, socket: IUpgradeSocketLike, request: IIncomingMessageLike) => void): unknown
+src/websocket/server-types.ts IWebSocketTransportServerOptions
+  interface IWebSocketTransportServerOptions extends ITransportServerOptions
+    binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined
+    bodyGracePeriod?: number | undefined
+    closeTimeout?: number | undefined
+    headersTimeout?: number | undefined
+    heartbeat?: number | undefined
+    hosts?: readonly string[] | undefined
+    maximumMessageBytes?: number | undefined
+    maximumMessageFrames?: number | undefined
+    maximumConnections?: number | undefined
+    maximumConnectionsPerAddress?: number | undefined
+    maximumUnsentBytes?: number | undefined
+    messageBytesBudget?: number | undefined
+    minimumBodyBytesPerSecond?: number | undefined
+    minimumSendBytesPerSecond?: number | undefined
+    origins?: readonly string[] | undefined
+    secure?: boolean | undefined
+    sendGracePeriod?: number | undefined
+    trustedProxies?: readonly string[] | undefined
+    unnamedProxies?: number | undefined
+    WebSocketServer?: IWebSocketServerConstructor | undefined
+    readonly [PLATFORM]?: IClock | undefined
+    readonly [WS_IMPORT]?: (() => Promise<unknown>) | undefined
+    clock?: IClock | undefined
+    procedures?: readonly IProcedureAddress[] | undefined
 src/websocket/websocket-client.ts IWebSocketClientOptions
   interface IWebSocketClientOptions extends IClientOptions
     transport?: | (Omit<IWebSocketTransportClientOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}) | undefined

@@ -281,8 +281,8 @@
   },
   "resolutions": {
     "cross-spawn": "^7.1.0",
-    "glob": "^14.0.6",
-    "minimatch": "^11.0.8"
+    "glob": "^15.0.17",
+    "minimatch": "^11.0.28"
   },
   "engines": {
     "node": ">=24.9"

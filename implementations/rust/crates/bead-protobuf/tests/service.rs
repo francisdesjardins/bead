@@ -500,6 +500,58 @@ async fn two_client_sides_generated_from_one_proto_share_a_subscription_and_each
     );
 }
 
+// the codecs of each are made anew, and are one: what they do not read is told once
+#[tokio::test]
+async fn two_client_sides_of_one_generated_descriptor_read_a_notification_once() {
+    let pair = pair().await.expect("a pair connected");
+    let raw = news_by(|| RawCodec);
+    let served = ServiceServer::new(vec![(&raw).into()], &ServiceServerOptions::default())
+        .expect("a server side");
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let reporting = Arc::clone(&reported);
+
+    pair.client.router().on_error(Arc::new(move |error| {
+        locked(&reporting).push(error.to_string());
+    }));
+    served
+        .on_notifying(
+            &raw,
+            Arc::new(|request, response| response.answer(request.payload)),
+        )
+        .expect("resolved");
+    served.offer(&pair.server).expect("offered");
+
+    for _ in 0..2 {
+        let news = news::<opened::Toned>();
+        let registering = ServiceClient::new(
+            vec![(&news).into()],
+            &pair.client,
+            &ServiceClientOptions::default(),
+        )
+        .expect("a client side")
+        .notification_of(&news)
+        .expect("its notification")
+        .register(
+            opened::Toned::default(),
+            Arc::new(|_toned| Box::pin(async { Ok(()) })),
+            &RegistrationOptions::default(),
+        );
+
+        tokio::time::timeout(PATIENCE, registering)
+            .await
+            .expect("answered within patience")
+            .expect("registered");
+    }
+
+    served
+        .notifier_of(&raw)
+        .expect("its notifier")
+        .notify(Bytes::from_static(b"\xff"), &NotifyOptions::default())
+        .await;
+    pair.settle().await;
+    assert_eq!(locked(&reported).len(), 1);
+}
+
 // `bead.test.Toned` of a pool of its own, its fields of text those named: a later version of its file
 // when it has `note`, which the generated one does not
 #[expect(clippy::expect_used, reason = "a file of one message, whole")]

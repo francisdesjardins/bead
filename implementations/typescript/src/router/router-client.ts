@@ -29,6 +29,7 @@ import {
 import { DisconnectError, FailureError } from '../failures/errors';
 import { checkDeclaration, checkProcedureKind } from '../service/identity';
 import { attachedTo, type IHearingSeries } from '../debug/metrics-registry';
+import { heldOf } from '../notifications/copies';
 import { createProcedureMap } from './procedure-map';
 import { createRouterCore } from './core';
 import { limitsOf } from './limits';
@@ -675,9 +676,10 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   // and goes once (spec 13.14); any other goes in this turn, and so does it while its session holds
   const request: IRouterClient<Transport>['request'] = (
     payload,
-    { onCallId, onSent, options, procedure, refusal: judged, series: counted, subscribes }
+    { onCallId, onSent, options, procedure, refusal: judged, series: counted, subscribes: given }
   ) => {
     const connectionHandle = SERVER_CONNECTION_HANDLE;
+    const subscribes = given === undefined ? undefined : heldOf(given);
 
     // ! a programmer's error first, before the call starts, so it is never counted: only the
     // notification held for the procedure is bound, or its notifications would reach none that
@@ -944,14 +946,16 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       return metrics?.declareRequester(procedure);
     },
     hasNotification: (notification) => {
-      return notifications.get(notification) === notification;
+      return notifications.get(notification) === heldOf(notification);
     },
     notify: () => {
       return Promise.reject(
         new ProgrammerError('only a server notifies; a client hears notifications')
       );
     },
-    registerNotification: (notification) => {
+    registerNotification: (given) => {
+      const notification = heldOf(given);
+
       // * spec 16.10: its identity first, then its kind, before the router's reasons and its
       // registry's
       try {
@@ -1027,7 +1031,9 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         'only a server subscribes a connection; a client asks with a request'
       );
     },
-    unregisterNotification: (notification, options) => {
+    unregisterNotification: (given, options) => {
+      const notification = heldOf(given);
+
       return telling.later(() => {
         // another's of the same procedure stays: only what registered takes itself away
         if (notifications.get(notification) !== notification) {

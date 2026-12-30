@@ -3,7 +3,10 @@
 //! the C# side's `ServiceClientTests`.
 
 use core::num::NonZeroU16;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
 
 use super::locked;
 use super::server::{
@@ -12,13 +15,14 @@ use super::server::{
 };
 use crate::debug::DebugDirection;
 use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
-use crate::envelope::payloads::TextCodec;
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::failures::errors::{CallError, ProgrammerError, Refusal, ResolverError};
 use crate::failures::failure::{Failure, FailureOrigin, ProcedureAddress};
 use crate::failures::violations::{ReadViolations, Violation, violations_of};
 use crate::router::types::RouterError;
 use crate::service::manager::{
-    CommandOptions, DebugEvent, RegistrationOptions, RequestOptions, TracedError,
+    CommandOptions, DebugEvent, Notification, NotifyOptions, RegistrationOptions, RequestOptions,
+    TracedError,
 };
 use crate::service::{
     AdmissionRule, DescriptorInit, ListedAdmissionRule, ListedFailure, NotifyingDescriptor,
@@ -596,6 +600,150 @@ async fn validates_a_subscribing_request_as_a_plain_one_when_its_options_say_so(
     pair.settle().await;
 
     assert!(locked(&subscribed).is_empty());
+}
+
+#[tokio::test]
+async fn a_second_client_side_of_one_contract_is_judged_by_its_rules_when_its_options_say_so_whatever_the_first_was_given()
+ {
+    let pair = pair().await;
+    let echo = Echo::new();
+    let server = ServiceServer::new(echo.procedures(), &ServiceServerOptions::default())
+        .expect("its server");
+
+    server.on(&echo.echo, answer()).expect("echo registered");
+    server
+        .on_notifying(
+            &echo.news,
+            Arc::new(|request, response| {
+                Box::pin(async move { response.answer(request.payload).await })
+            }),
+        )
+        .expect("news registered");
+    server.offer(&pair.server).expect("offered");
+
+    let news_of = |side: ServiceClient| side.notification_of(&echo.news).expect("its notification");
+    let first = news_of(client_of(&pair, echo.procedures()));
+    let second = news_of(validating(&pair, echo.procedures()));
+    let registering = |news: &Notification<TextCodec, TextCodec, TextCodec>, payload: &str| {
+        news.register(
+            payload.to_owned(),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+            &RegistrationOptions::default(),
+        )
+    };
+
+    // refused before it goes, where the first's reaches the server
+    for (news, origin) in [
+        (&second, FailureOrigin::Local),
+        (&first, FailureOrigin::Peer),
+    ] {
+        let refused = failure_of(registering(news, "").await);
+
+        assert_eq!(refused.protocol_code(), Some(ProtocolCode::PAYLOAD_INVALID));
+        assert_eq!(refused.origin(), origin);
+    }
+
+    // joining a subscription sends no request, so nothing is judged
+    let _subscribed = registering(&first, "flash").await.expect("subscribed");
+    let _joined = registering(&second, "").await.expect("joined");
+}
+
+// a text codec as an application writes one, which counts what it and its clones read
+#[derive(Debug, Clone, Default)]
+struct Counted(Arc<AtomicUsize>);
+
+impl PayloadCodec for Counted {
+    type Value = String;
+
+    fn decode(&self, bytes: &Bytes) -> Result<String, CodecRefusal> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        TextCodec.decode(bytes)
+    }
+
+    fn encode(&self, value: &String) -> Result<Bytes, CodecRefusal> {
+        TextCodec.encode(value)
+    }
+
+    fn encoding(&self) -> &'static str {
+        "text"
+    }
+}
+
+// what two client sides of one descriptor hear of a notification, the descriptor's codecs `codec`
+async fn heard_by_two_sides_of<C: PayloadCodec<Value = String> + Clone>(codec: &C) -> Vec<String> {
+    let pair = pair().await;
+    let DescriptorInit { procedure, .. } = checked((2, "news"));
+    let news = notifying_of(
+        DescriptorInit {
+            procedure,
+            admission: AdmissionRule::None,
+            failures: vec![],
+            request: codec.clone(),
+            result: codec.clone(),
+            validate: None,
+        },
+        codec.clone(),
+    )
+    .expect("news");
+    let procedures = || vec![ServiceProcedure::from(&news)];
+    let server =
+        ServiceServer::new(procedures(), &ServiceServerOptions::default()).expect("its server");
+    let heard = Arc::new(Mutex::new(Vec::new()));
+
+    server
+        .on_notifying(
+            &news,
+            Arc::new(|request, response| response.answer(request.payload)),
+        )
+        .expect("news registered");
+    server.offer(&pair.server).expect("offered");
+
+    for name in ["first", "second"] {
+        let hearing = Arc::clone(&heard);
+
+        // * dropped, its callback listens on
+        client_of(&pair, procedures())
+            .notification_of(&news)
+            .expect("its notification")
+            .register(
+                "news".to_owned(),
+                Arc::new(move |value| {
+                    locked(&hearing).push(format!("{name} {value}"));
+                    Box::pin(async { Ok(()) })
+                }),
+                &RegistrationOptions::default(),
+            )
+            .await
+            .expect("registered");
+    }
+
+    server
+        .notifier_of(&news)
+        .expect("its notifier")
+        .notify("flash".to_owned(), &NotifyOptions::default())
+        .await;
+    pair.settle().await;
+
+    locked(&heard).clone()
+}
+
+// a descriptor hands each client side a clone of its codecs. The twins read once on the two other
+// sides, whose descriptors hand over the codecs themselves
+#[tokio::test]
+async fn two_client_sides_of_one_descriptor_written_by_hand_each_read_a_notification_and_once_for_both_where_an_arc_holds_its_codec()
+ {
+    let (cloned, held) = (Counted::default(), Arc::new(Counted::default()));
+
+    // beside each notification, the request its server reads and the answer its client does
+    for (heard, read) in [
+        (heard_by_two_sides_of(&cloned).await, (&cloned, 2 + 2)),
+        (heard_by_two_sides_of(&held).await, (held.as_ref(), 2 + 1)),
+    ] {
+        let (codec, times) = read;
+
+        assert_eq!(heard, ["first flash", "second flash"]);
+        assert_eq!(codec.0.load(Ordering::SeqCst), times);
+    }
 }
 
 #[tokio::test]

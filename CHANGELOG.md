@@ -27,27 +27,103 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The debugging companion, `spec/debugging.md`, moves to 0.17.0.
-- A TypeScript `debug` listener is given a call's own payloads, as a C# one is. Until now it was given a
-  copy, made at each step. A listener that changes a payload, to hide a password it logs say, now changes
-  the call: its resolver and its caller read what the listener wrote. One that keeps a payload the
-  application goes on to change now sees the change. Copy the payload in the listener for either.
+- On the TypeScript side, two client sides generated from two versions of one contract, at one revision, each
+  write and read by their own codec over one client, as on the C# and Rust sides. The second's request was
+  written, and its answer and notifications read, by the first's codec, so a field its version adds was lost
+  with no error. The first to register still asks for both, and what the other gives goes nowhere. A
+  notification that one side's codec refuses now reaches the other, its failure reported once a codec. The
+  first callback of a second side, registered while a notification is read, hears the next one, where it
+  heard that one.
+- **Breaking:** on the TypeScript side, `getNotification` gives the same notification for the same serializer,
+  `validate`, `failFast` and `unsubscribe`, and another for any other. It gave one a procedure, whatever you
+  asked with. The options of the client side that subscribes now decide whether its request is judged, where
+  those of the side built first did. A side that joins a subscription sends no request, so nothing is judged.
+  Move a serializer, a `validate` or an `unsubscribe` you write in place out of what asks. Otherwise each
+  ask gives another notification: code that asks again, and subscribes again when what it is given changes,
+  does so each time, and can miss what is sent meanwhile. Each serializer written in place also reads every
+  notification for itself. Where your own codec asks first, a codec of Bead's for one payload and then one
+  for another no longer both get a notification. The second is refused with a `ProgrammerError`,
+  `already a notification of other payloads`.
+- **Breaking:** on the C# and Rust sides, as on the TypeScript side, each client side of a shared client goes by its
+  own rules. The options of the one that subscribes, `Validates` and `FailFast` or `validates` and `fail_fast`, decide
+  whether its request is judged, and the unsubscription it was asked for with leaves its subscription. Those of the
+  side built first did, and the later ones went nowhere, with no error. On the C# side, `GetNotification` gives another
+  object for other rules or another `Unsubscribe`, where it gave one for each set of types. Keep an `Unsubscribe`
+  outside of what asks if your code compares what it is given.
+- **Breaking:** on the C# and Rust sides, as on the TypeScript side, a codec or a serializer that you write yourself
+  works for the ask that gave it. When one client asked twice for a notification with the same types, the first
+  codec wrote and read for both, and the second never ran, with no error. The codec of the ask that subscribes now
+  writes the request, and each ask reads the notifications by its own. A server can notify in the form it was asked
+  in, so an ask that joins gets the other's form until the subscription ends, also once the ask that opened it has
+  left. What its codec refuses, its callback does not get, and the router reports a `PAYLOAD_UNDECODABLE` on `Error`
+  or `on_error`. What its codec misreads, degrees of another unit, say, its callback gets as a wrong value, with no
+  error. Both callbacks got the first codec's value before. Have each codec refuse the other's form or read both, or
+  give each a client. On the C# side, `GetNotification` gives another object for another serializer, and each one
+  that a callback listens by reads every notification: keep yours outside of what asks, and make it a class, since a
+  struct is another object each time you give it. On the Rust side, a clone is another codec, and each client side of a
+  descriptor that you write has a clone. To have one read for every ask, hold each of yours, the codecs of the request
+  and of its answer too, in an `Arc`, now a `PayloadCodec`, and clone that. The Rust side also takes two types of
+  codec for one type of value, one of them yours, where it refused the second. The codecs that beadc writes, and
+  Bead's own, work as before.
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build
   it, and its `.gitignore` leaves that folder out, where 0.22.0 had you download and commit them. Commit
   `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
   github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
   for its `.csproj`.
+- The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
+- The debugging companion, `spec/debugging.md`, moves to 0.17.0.
+- A TypeScript `debug` listener is given a call's own payloads, as a C# one is. Until now it was given a
+  copy, made at each step. A listener that changes a payload, to hide a password it logs say, now changes
+  the call: its resolver and its caller read what the listener wrote. One that keeps a payload the
+  application goes on to change now sees the change. Copy the payload in the listener for either.
 
 ### Fixed
 
+- On the Rust side, an `unsubscribe` that panics fails the leave with what it said, and the next registration asks
+  anew. The leave said that the router was disposed, and every later registration of that notification waited for ever.
+- On the TypeScript and C# sides, where two callbacks of a notification register around the leave of the last
+  one, the request that goes is that of the first to register. It could be the other's, sent as soon as the
+  leave had ended, and the first then heard what the other had asked for.
+- On the three sides, a callback registered again as its notification is told `dropped` hears it, also when a
+  registration was still under way. It was told that it had registered, no request went, and it heard nothing.
+  A registration that a drop finds waiting for the last callback to leave no longer subscribes either: it
+  failed, and its subscription stayed at the server with nobody to hear it. On the TypeScript side, a callback
+  that the `unsubscribe` of its notification registers before it waits for anything hears it as well. That
+  registration now waits for the leave, as on the C# and Rust sides, so an `unsubscribe` that awaits it never
+  settles, and neither does any registration made after. That wait is outside of a registration's timeout and
+  its signal, and a new connection does not end it.
+- On the three sides, a callback registered while the last one leaves hears nothing of the subscription left. It
+  heard what came until the leave ended, which another callback had asked for, before it was told that it was
+  registered. A program that leaves and registers again for the same thing no longer hears what comes meanwhile.
+- On the C# side, a notification that came before its server ended the subscription, or before the connection
+  went, is heard by the callbacks it came for, also when they are still busy. It was lost, reported as one that
+  `should not have been triggered`, or heard by a callback registered since, for what another had asked for.
+  So a callback can be called after `Dropped` is told, or after its own registration has failed, with what came
+  before the end. One registered as another notification is told dropped can still hear what waited for the
+  subscription before its own, and its registration then fails. So can one registered after your own call of
+  `UnregisterNotification`.
+- On the C# and Rust sides, a notification that comes as the last callback leaves is dropped in silence. The router
+  could report it on its `Error` or `on_error` as one that `should not have been triggered`, a programmer's error
+  that the program had not made.
+- On the C# and Rust sides, a registration whose connection goes as it is about to ask fails as disconnected, with
+  a `DisconnectException` or a `CallError::Disconnected`. It could fail with a programmer's error, which says that
+  its router does not hold the notification. On the Rust side, its request also went on the next connection once
+  the notification was dropped, and the server kept a subscription that nobody held. It no longer goes.
+- On every side, an HTTP gateway answers a stream 502 when its connection closes as it subscribes. It could answer
+  500, and report a programmer's error that the program had not made.
 - The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
   a spurious receive-quota warning on QoS 1 traffic.
 - C# projects from `beadc init` take their Google.Protobuf version through Bead.Protobuf.
+- A C# service from `beadc init` over MQTT or AMQP alone builds. Its `Program.cs` held a function that
+  nothing called, which the project's build refuses.
 - Whole beadc outputs include protobuf extensions of their messages when the extension is declared
   in a file nothing imports.
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
   or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
   names both services and the type. Rename one service or change what the output selects.
+- A TypeScript project with `types: []`, a page's for example, compiles against the package without
+  `@types/node` or `skipLibCheck`. Only `websocket-server` and `websocket-transport-server` still need
+  Node's types.
 - A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
   every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
   at the former path and names any files it leaves because they differ.
