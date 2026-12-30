@@ -1657,7 +1657,7 @@ What to know:
 - A client built in a page announces itself to the panel unless its options say
   `devtools: false`; a client that announces builds nothing for the panel until one opens.
 - Update DevTools to 0.22 before you upgrade the page it inspects. An older panel misreads the page's
-  metrics.
+  metrics. If the Chrome Web Store has an older version, build the panel from Bead's sources, as above.
 - A page opened before the extension was installed shows nothing until it reloads, which the
   panel offers. A page whose hook is older than the panel shows a notice to reload the extension.
 - The panel reads a TypeScript client in the page; the C# server shows through the calls that

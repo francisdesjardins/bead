@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.22.1] - 2026-12-29
 
+### Changed
+
+- The guides use 0.22.1's image, tarball and packages. Their scenario is built and run again against them.
+
 ### Fixed
 
 - On the C# side, `Down` tells the loss of an AMQP link that ends because its inbox, let go and asked again, is
