@@ -110,7 +110,16 @@ await using var gateway = new HttpGateway(new HttpGatewayOptions
 });
 var gatewayAddress = await gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", FindOpenPort = true });
 
+var debuggingToken = Environment.GetEnvironmentVariable("BEAD_INTEROP_DEBUGGING_TOKEN");
+await using var point = debuggingToken is null ? null : OpenPoint(server, debuggingToken);
 var said = new JsonObject { ["port"] = address.Port, ["httpPort"] = httpAddress.Port, ["gatewayPort"] = gatewayAddress.Port };
+
+if (point is not null)
+{
+    var debuggingAddress = await point.Transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", FindOpenPort = true });
+
+    said["debuggingPort"] = debuggingAddress.Port;
+}
 
 if (participant is not null)
 {
@@ -137,4 +146,13 @@ await Console.In.ReadToEndAsync();
 foreach (var each in brokerServers)
 {
     await each.DisposeAsync();
+}
+
+static WebSocketServer<string> OpenPoint(WebSocketServer<string> observed, string token)
+{
+    var sources = new DebugSources();
+
+    sources.Register(ServerDebugSource.Of(observed, new DebugSourceOptions { Name = "interop" }));
+
+    return DebuggingPoint.Create(sources, new DebuggingPointOptions { Token = token });
 }

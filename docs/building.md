@@ -274,7 +274,15 @@ This needs `BEAD_INTEROP_RUST_SERVER` too, or `--grep-invert "the Rust server"` 
 out. With `BEAD_MQTT_WS_URL` set, the page also reaches each server through the broker's WebSocket, which
 `--grep "MQTT 5"` runs alone.
 
-An interop server reads two variables of its own: `BEAD_INTEROP_ORIGINS`, the origins it accepts, and
+The interop case "the panel reads a debugging point's answered and refused calls" runs the DevTools
+panel's server reader against each side's WebSocket server. It asks a point without its token,
+opens a watch with the token, and checks the records of an echo and a resolver failure against
+[the debug records](../spec/debug-records.json). Use the TypeScript interop commands above with
+`--grep "the panel reads"` to select the case.
+
+An interop server reads `BEAD_INTEROP_DEBUGGING_TOKEN` to open a debugging point for its WebSocket
+server. It reports the point's loopback port as `debuggingPort` on its startup line. It also reads
+`BEAD_INTEROP_ORIGINS`, the origins it accepts, and
 `BEAD_INTEROP_PATHNAME`, its path, `/bead` by default.
 
 ## The demo

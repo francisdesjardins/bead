@@ -556,6 +556,22 @@ const CASES = [
   ['implementations/typescript/tsconfig.json', ['typescript']],
   ['implementations/typescript/.oxfmtrc.json', ['commits', 'typescript', 'examples']],
   [
+    'implementations/typescript/src/__tests__/interop.test.ts',
+    [
+      'spec',
+      'typescript',
+      'dotnet',
+      'interop-rust',
+      'mqtt',
+      'amqp',
+      'builder',
+      'examples',
+      'init',
+      'protobuf-conformance',
+      'protovalidate-differential',
+    ],
+  ],
+  [
     'implementations/typescript/src/router/router.ts',
     [
       'spec',
