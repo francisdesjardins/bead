@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { collect, level, merge, parse } from '../bench-release.mjs';
-import { validate } from '../bench-compare.mjs';
+import { compare, thresholdsOf, validate } from '../bench-compare.mjs';
 
 const report = (values = [100, 90, 110], options = {}) => {
   const sorted = values.toSorted((a, b) => {
@@ -199,6 +199,28 @@ test('selects a legacy whole bench by exact ID or name, and refuses an unmatched
     }),
     /matches no/
   );
+});
+
+test('collects a candidate-only filter against a baseline with other measures', async () => {
+  const filter = 'serviceClient.largeContract';
+  const [baseline, candidate] = await collect(['baseline', 'candidate'], {
+    filter,
+    processes: 5,
+    run: async (tree) => {
+      if (tree === 'baseline') {
+        return report();
+      }
+      const result = report(undefined, { name: filter, unit: 'ns' });
+      result.measures[0].transport = 'none';
+      result.measures[0].id = 'local.none.0.' + filter;
+      return result;
+    },
+  });
+  assert.deepEqual(baseline.measures, []);
+  assert.equal(compare(baseline, candidate, thresholdsOf([filter + '=25%']))[0].added, true);
+  assert.throws(() => {
+    compare(candidate, baseline);
+  }, /requires measurements/);
 });
 
 test('passes a filter to the benches only when every one takes it, so a measure meets the same phases in each', () => {
