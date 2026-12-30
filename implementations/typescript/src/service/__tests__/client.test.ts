@@ -550,7 +550,7 @@ test.describe('createServiceClient', () => {
       .toEqual(['b', 'a', 'c', 'd']);
   });
 
-  test('the first callback of a second client side, registered while a notification is read, hears that one', async () => {
+  test('the first callback of a copy registered while another reads hears the next notification', async () => {
     await using connected = await connectWorker();
     const news = createServiceServer(notifyingOf(TimestampSchema));
     const heard: string[] = [];
@@ -590,7 +590,7 @@ test.describe('createServiceClient', () => {
       .poll(() => {
         return heard;
       })
-      .toEqual(['a 1', 'b 1', 'a 2', 'b 2']);
+      .toEqual(['a 1', 'a 2', 'b 2']);
   });
 
   test('a second copy waiting on the first to register fails as the first is cancelled, and asks anew the next time', async () => {
@@ -643,7 +643,7 @@ test.describe('createServiceClient', () => {
     expect(asked).toEqual([1n, 3n]);
   });
 
-  test("a second client side of a later version asks and hears by the first's codec", async () => {
+  test('a second client side of a later version asks and hears by its own codec', async () => {
     await using connected = await connectWorker();
     const later = timestampAgain(FieldDescriptorProto_Label.OPTIONAL);
     const news = createServiceServer(notifyingOf(later));
@@ -696,23 +696,59 @@ test.describe('createServiceClient', () => {
         return told;
       })
       .toEqual([
-        "judged by the first's rules",
-        ['asked', 1n, false],
-        ['second', 7n, false, 1],
+        "judged by the second's rules",
+        ['asked', 1n, true],
+        ['second', 7n, true, undefined],
         ['first', 7n, false, 1],
       ]);
   });
 
+  // spec 18.2
+  test('a second client side of one contract is judged by its rules when its options say so, whatever the first was given', async () => {
+    await using connected = await connectWorker();
+    const ignores = () => {
+      return undefined;
+    };
+    const first = createServiceClient(ECHO_PROCEDURES, connected.client);
+    const second = createServiceClient(ECHO_PROCEDURES, connected.client, { validates: true });
+    const server = createServiceServer(ECHO_PROCEDURES);
+
+    server.on('news', (request, response) => {
+      return response(request.payload);
+    });
+    server.offer(connected.server);
+
+    // refused before it goes, where the first's reaches the server
+    expect(await failureOf(second.notifications.news('', ignores))).toMatchObject({
+      code: ProtocolCode.PAYLOAD_INVALID,
+      origin: 'local',
+    });
+    expect(await failureOf(first.notifications.news('', ignores))).toMatchObject({
+      origin: 'peer',
+    });
+    // asked for alike, one notification
+    expect(createServiceClient(ECHO_PROCEDURES, connected.client).notifications.news).toBe(
+      first.notifications.news
+    );
+
+    // joining a subscription sends no request, so nothing is judged
+    await first.notifications.news('flash', ignores);
+    await second.notifications.news('', ignores);
+  });
+
   // spec 17.2.3
-  test("a notification the first's codec refuses reaches no client side, and one it reads reaches each", async () => {
+  test('a notification one client side requires more of reaches the other, whichever was built first', async () => {
     const lax = timestampAgain(FieldDescriptorProto_Label.OPTIONAL);
     const strict = timestampAgain(FieldDescriptorProto_Label.REQUIRED);
 
     for (const [schemas, expected] of [
-      [[strict, lax], ['a required field unset']],
+      [
+        [strict, lax],
+        ['a required field unset', 'heard by 1'],
+      ],
       [
         [lax, strict],
-        ['heard by 0', 'heard by 1'],
+        ['a required field unset', 'heard by 0'],
       ],
     ] as const) {
       await using connected = await connectWorker();
