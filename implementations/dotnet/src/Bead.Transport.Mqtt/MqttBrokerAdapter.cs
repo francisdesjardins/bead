@@ -640,7 +640,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             // gate a stop is named under: a stop then finds it, its UNSUBSCRIBE behind it on the
             // link, which its broker reads in their order ([MQTT-3.10.4-2]), or it is refused,
             // nothing sent
-            if (!link.IsStopping && !link.IsEnded)
+            if (Track(link, answer.Task))
             {
                 link.Filters[key] = held;
                 subscribing = Sent(() =>
@@ -860,9 +860,26 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// Its filter stays its link's until such an UNSUBACK came, a late one among them, so that a
     /// stop meanwhile lets it go too.
     /// </summary>
-    public async Task Unsubscribe(IReadOnlyList<string> topic)
+    public Task Unsubscribe(IReadOnlyList<string> topic)
+    {
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _ = Settle(answer, Unsubscribing(topic, answer.Task));
+
+        return answer.Task;
+    }
+
+    private async Task Unsubscribing(IReadOnlyList<string> topic, Task answer)
     {
         var link = await LinkUp(CancellationToken.None);
+
+        if (!Track(link, answer))
+        {
+            await EndTold(link, CancellationToken.None);
+
+            throw new InvalidOperationException($"the link of {Id} is not up");
+        }
+
         var key = MqttPackets.TopicOf(topic);
         Held? held;
 
@@ -929,7 +946,22 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// <see cref="InvalidOperationException"/>. Given up while it waits for the quota, it leaves
     /// unsent, its link kept; given up once it may have gone, at either QoS, its link is retired.
     /// </summary>
-    public async Task<BrokerPublished> Publish(BrokerPublication publication)
+    public Task<BrokerPublished> Publish(BrokerPublication publication)
+    {
+        var answer = new TaskCompletionSource<BrokerPublished>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _ = Settle(answer, Publishing(publication, answer.Task));
+
+        return answer.Task;
+    }
+
+    private static async Task Settle(TaskCompletionSource<BrokerPublished> answer, Task<BrokerPublished> asking)
+    {
+        await ((Task)asking).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        answer.TrySetFromTask(asking);
+    }
+
+    private async Task<BrokerPublished> Publishing(BrokerPublication publication, Task answer)
     {
         ArgumentNullException.ThrowIfNull(publication);
 
@@ -969,6 +1001,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         }
 
         var message = builder.Build();
+
+        if (!Track(link, answer))
+        {
+            await EndTold(link, token);
+
+            throw new InvalidOperationException($"the link of {Id} is not up");
+        }
 
         if (qos == 0)
         {
@@ -1203,15 +1242,52 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         }
         finally
         {
-            Exception ended;
+            IOException? loss;
 
             lock (_gate)
             {
-                ended = link.Loss is { } loss ? loss : stopped;
+                loss = link.Loss;
             }
 
-            End((link, null), ended);
+            End((link, loss is not null || isLost ? new BrokerDown() : null), (Exception?)loss ?? stopped);
+
+            Task[] pending;
+
+            lock (_gate)
+            {
+                pending = link.IsLost ? [.. link.Pending] : [];
+            }
+
+            await Task.WhenAll(pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             stopping.TrySetResult();
+        }
+    }
+
+    // * stop on a lost link waits for the operations' public tasks to fail after Down
+    private bool Track(Link link, Task answer)
+    {
+        lock (_gate)
+        {
+            if (link.IsStopping || link.IsEnded)
+            {
+                return false;
+            }
+
+            link.Pending.Add(answer);
+        }
+
+        _ = ForgetWhenAnswered(link, answer);
+
+        return true;
+    }
+
+    private async Task ForgetWhenAnswered(Link link, Task answer)
+    {
+        await answer.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        lock (_gate)
+        {
+            link.Pending.Remove(answer);
         }
     }
 
@@ -1370,7 +1446,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // ! a link MQTTnet knows down, or whose end is under way, fails what it is asked once its down was
     // told, as what waits on it is failed, so that its participant judges that failure on a lost link
     // (spec 15.24); where MQTTnet tells no end within a connectTimeout, its link is lost all the same.
-    // One that stops tells none, and a caller that gives up waits no more
+    // A caller that gives up waits no more
     private async Task EndTold(Link link, CancellationToken token)
     {
         if (!IsStopping(link))
@@ -1732,7 +1808,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         // it waits its whole bound
         if (loss is not null)
         {
-            End((link, null), loss);
+            End((link, new BrokerDown()), loss);
         }
     }
 
@@ -2173,7 +2249,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     private void End((Link Link, BrokerDown? Down) ending, Exception reason)
     {
         var (link, down) = ending;
-        bool wasUp;
+        bool tellLoss;
         List<TaskCompletionSource> behind;
 
         lock (_gate)
@@ -2186,7 +2262,14 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             link.IsEnded = true;
             link.Ended = reason;
             link.Quiet.TrySetResult();
-            wasUp = link.IsUp;
+            var isAwaitingAcknowledgement = link.Publishing.Count > 0 || link.Unanswered.Values.Any((asked) =>
+            {
+                return !asked.Held.Answer.Task.IsCompleted;
+            });
+
+            tellLoss = link.IsUp && down is not null && IsUnwritten(link)
+                && (!link.IsStopping || (!link.IsDisconnecting && isAwaitingAcknowledgement));
+            link.IsLost = tellLoss;
 
             // * what MQTTnet has not dispatched by its end it never will
             behind = [.. link.Behind.Select((waiting) =>
@@ -2219,7 +2302,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         // fails of the link after it on a lost link (spec 15.24)
         try
         {
-            if (wasUp && down is not null && !link.IsStopping)
+            if (tellLoss && down is not null)
             {
                 ListenerGuard.Dropping.Tell(Down, down);
             }
@@ -2365,6 +2448,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         public TaskCompletionSource Quiet { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool IsEnded { get; set; }
+
+        public bool IsLost { get; set; }
+
+        public HashSet<Task> Pending { get; } = [];
 
         // whether its start failed on a Session Present of 1, which its end tells its broker
         public bool IsRefusing { get; set; }

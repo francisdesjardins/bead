@@ -3677,8 +3677,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 Assert.True(failure.Message.StartsWith("the link of ada went down", StringComparison.Ordinal) || failure.Message.StartsWith("the link of ada was lost", StringComparison.Ordinal), failure.Message);
             }
 
-            await Task.Delay(AtOnce, Cancelled);
-            Assert.Empty(own.Downs);
+            Assert.Equal(loss.IsTakenOver, Assert.Single(own.Downs).IsTakenOver);
             Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
         }
 
@@ -7227,7 +7226,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Ends_its_stop_at_once_no_DISCONNECT_and_no_down_on_a_packet_its_client_cannot_read_an_acknowledgement_under_0x80_its_table_does_not_name_or_of_a_count_other_than_one_among_it_spec_15_26_15_29()
+    public async Task Ends_its_stop_at_once_without_DISCONNECT_on_an_unreadable_packet_and_tells_its_loss_while_an_acknowledgement_is_pending_spec_15_26_15_29()
     {
         var bound = TimeSpan.FromSeconds(5);
         byte[] unreadable = [0x30, 0x0F, 0x00, 0x0A, .. Encoding.UTF8.GetBytes("bead/i/ada"), 0x02, 0x7F, 0x00];
@@ -7257,7 +7256,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
 
         // * once its broker wrote what its client cannot read, its stop settles within half its
-        // connectTimeout, no DISCONNECT sent and no down told
+        // connectTimeout, with no DISCONNECT sent
         async Task IsEndedBy((MqttBrokerAdapter Adapter, ScriptedLink Link, ConcurrentQueue<BrokerDown> Downs) up, (Task Stopping, byte[] Written) stop)
         {
             var watch = Stopwatch.StartNew();
@@ -7270,7 +7269,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             {
                 return packet is MqttDisconnectPacket;
             });
-            Assert.Empty(up.Downs);
             Assert.False(up.Adapter.IsLinked);
             await up.Adapter.Stop();
         }
@@ -7281,6 +7279,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         await publishing.Link.Next<MqttUnsubscribePacket>();
         await IsEndedBy(publishing, (stopping, unreadable));
+        Assert.Empty(publishing.Downs);
 
         // * in its let-go, an UNSUBACK of 0x01 while another's is withheld, under no context and under
         // one that posts its continuations
@@ -7292,6 +7291,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
             await two.Link.Next<MqttUnsubscribePacket>();
             await IsEndedBy(two, (letting, [0xB0, 0x04, .. IdentifierOf(first.PacketIdentifier), 0x00, 0x01]));
+            Assert.Empty(two.Downs);
         }
 
         // * in its let-go, an UNSUBACK of no code
@@ -7300,6 +7300,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var unsubscribe = await none.Link.Next<MqttUnsubscribePacket>();
 
         await IsEndedBy(none, (leaving, [0xB0, 0x03, .. IdentifierOf(unsubscribe.PacketIdentifier), 0x00]));
+        Assert.Empty(none.Downs);
 
         // * in its drain, a PUBACK of 0x01 to its publication, which fails with its link's loss,
         // never taken, under no context and under one that posts
@@ -7313,6 +7314,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             await Task.Delay(50, Cancelled);
             Assert.False(drained.IsCompleted);
             await IsEndedBy(draining, (drained, [0x40, 0x03, .. IdentifierOf(publish.PacketIdentifier), 0x01]));
+            Assert.Equal(new BrokerDown(), Assert.Single(draining.Downs));
             Assert.StartsWith("the link of ada went down: its broker sent a PUBACK ", Assert.IsType<IOException>(await FailureOf(() =>
             {
                 return published;
@@ -7327,6 +7329,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         await asking.Link.Next<MqttUnsubscribePacket>();
         await IsEndedBy(asking, (ending, [0x90, 0x05, .. IdentifierOf(subscribe.PacketIdentifier), 0x00, 0x01, 0x01]));
+        Assert.Equal(new BrokerDown(), Assert.Single(asking.Downs));
         Assert.StartsWith("the link of ada went down: its broker sent a SUBACK ", Assert.IsType<IOException>(await FailureOf(() =>
         {
             return subscribing;
@@ -9725,6 +9728,43 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         var settledAtDown = await down.Task.WaitAsync(Patience, Cancelled);
         Assert.DoesNotContain(true, settledAtDown);
+    }
+
+    [Fact]
+    public async Task Tells_its_MQTT_link_lost_while_stopping_before_pending_operations_fail_and_the_stop_settles_spec_15_24()
+    {
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await LinkUp((adapter, _script));
+
+        var subscribing = adapter.Subscribe(Name);
+        await link.Next<MqttSubscribePacket>();
+        var publishing = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = (byte[])[1] });
+        await link.Next<MqttPublishPacket>();
+
+        var stopping = adapter.Stop();
+        var down = new TaskCompletionSource<bool[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        adapter.Down += (_) =>
+        {
+            down.TrySetResult([subscribing.IsCompleted, publishing.IsCompleted, stopping.IsCompleted]);
+        };
+
+        link.Cut();
+        var settledAtDown = await down.Task.WaitAsync(Patience, Cancelled);
+        Assert.DoesNotContain(true, settledAtDown);
+
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.True(subscribing.IsFaulted);
+        Assert.True(publishing.IsFaulted);
+
+        var failures = await Task.WhenAll(
+            FailureOf(() => { return subscribing; }),
+            FailureOf(() => { return publishing; })).WaitAsync(Patience, Cancelled);
+
+        foreach (var failure in failures)
+        {
+            Assert.Matches("went down|was lost", failure.Message);
+        }
     }
 
     [Fact]
