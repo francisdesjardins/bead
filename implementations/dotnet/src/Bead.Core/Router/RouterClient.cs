@@ -692,7 +692,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     /// fails unsent, a <see cref="DisconnectException"/>. With
     /// <see cref="RouterRequest.Subscribes"/> — the notification the router holds for the procedure —
     /// the call subscribes it: the request opens a subscription, paced when the notification has a
-    /// window, and what comes under its call id triggers the notification.
+    /// window, and what comes under its call id triggers the notification. One the router does not hold
+    /// as the call has its turn, dropped with its connection say, fails it unsent, an
+    /// <see cref="InvalidOperationException"/>.
     /// </summary>
     public Task<RouterResult> Request(ReadOnlyMemory<byte> payload, RouterRequest request)
     {
@@ -705,35 +707,10 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             return Task.FromException<RouterResult>(new DisconnectException(RouterCore.Disposed));
         }
 
-        // ! held as the call is made and no more in its turn, its notification went with a close: one race
-        // with it (spec/debugging.md 9.7), where one held at neither is a programmer's error
-        var wasHeld = HeldFor(request) is not null;
-
         return _core.RunCall((signal) =>
         {
-            return RequestOnLoop(payload, new CallMade { Request = request, Signal = signal, WasHeld = wasHeld });
+            return RequestOnLoop(payload, (request, signal));
         }, (request.Options.CancellationToken, ServerConnectionHandle));
-    }
-
-    // a call as it was made: its request, its token followed since, and whether the notification it
-    // subscribes was held then
-    private readonly record struct CallMade
-    {
-        public required RouterRequest Request { get; init; }
-
-        public required CallSignals.CallSignal? Signal { get; init; }
-
-        public required bool WasHeld { get; init; }
-    }
-
-    // the notification a request subscribes, where it is the one held for the procedure
-    private INotificationLike? HeldFor(RouterRequest request)
-    {
-        return request.Subscribes is { } subscribes
-            && _notifications.TryGetValue(request.Procedure.Address, out var held)
-            && ReferenceEquals(held, HeldOf(subscribes))
-                ? held
-                : null;
     }
 
     private const string InClear = "its transport leaves the machine in the clear, which a bearer credential never crosses";
@@ -746,9 +723,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
     // a request, in its turn: the credential it presents, as it is then, and the notification it
     // binds, which it reads there
-    private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, CallMade call)
+    private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, (RouterRequest Request, CallSignals.CallSignal? Signal) call)
     {
-        var (request, signal) = (call.Request, call.Signal);
+        var (request, signal) = call;
 
         // a call that gives no credential of its own presents the default, as it is now
         Credential? byDefault = null;
@@ -812,9 +789,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
         // only the notification held for the procedure is bound, or its notifications would reach
         // none that is listening
-        var held = HeldFor(request);
-
-        if (held is null && !call.WasHeld)
+        if (!_notifications.TryGetValue(request.Procedure.Address, out var held) || !ReferenceEquals(held, HeldOf(subscribes)))
         {
             signal?.Dispose();
 
@@ -824,12 +799,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                 byDefault);
         }
 
-        if (held is null)
-        {
-            core = core with { Lost = $"{subscribes.Procedure.ProcedureName} was let go of before its request went" };
-        }
-
-        var subscribing = Subscribing(payload, (core, held ?? HeldOf(subscribes)));
+        var subscribing = Subscribing(payload, (core, held));
 
         return Withdrawing(isAuthenticated ? Ending(subscribing, presents) : subscribing, byDefault);
     }

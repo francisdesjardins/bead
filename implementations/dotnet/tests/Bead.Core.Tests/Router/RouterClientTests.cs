@@ -1679,9 +1679,33 @@ public sealed partial class RouterClientTests
         }
     }
 
-    // debugging 9.7: one race with a close, whether its router let go of the notification or not
+    // what the side does today, an open row of docs/support.md: it reads what it holds in the call's turn alone
     [Fact]
-    public async Task A_subscribing_call_whose_connection_closes_before_its_turn_fails_and_counts_as_closed()
+    public async Task A_subscribing_call_whose_connection_closes_before_its_turn_is_refused_as_a_programmer_s_error_and_not_counted()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { MetricsRegistry = registry });
+        var notification = new ScriptedNotification(Service);
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        transport.ReadyState = ReadyState.Closed;
+        transport.CloseConnection();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification)).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Empty(transport.Calls);
+        Assert.DoesNotContain(registry.Exposition().Text.Split('\n'), (line) =>
+        {
+            return line.StartsWith("bead_client_call_handled_total{", StringComparison.Ordinal) && !line.EndsWith(" 0", StringComparison.Ordinal);
+        });
+    }
+
+    // debugging 9.3: its router does not hold it as the call is taken, and no connection closed
+    [Fact]
+    public async Task A_subscribing_call_made_once_its_notification_was_let_go_of_by_hand_is_refused_as_a_programmer_s_error_and_counts_nothing()
     {
         var registry = new MetricsRegistry();
         var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
@@ -1692,9 +1716,8 @@ public sealed partial class RouterClientTests
         var asking = await Task.Factory.StartNew(
             () =>
             {
-                transport.ReadyState = ReadyState.Closed;
-                // its router lets go of what it holds in the turn before the request's
-                transport.CloseConnection();
+                // ! not waited for: its turn comes ahead of the request's
+                _ = router.UnregisterNotification(notification);
 
                 return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
             },
@@ -1702,16 +1725,51 @@ public sealed partial class RouterClientTests
             TaskCreationOptions.None,
             router.Core.Loop);
 
-        await Assert.ThrowsAsync<DisconnectException>(() =>
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
             return asking.WaitAsync(Patience, Cancelled);
         });
 
         Assert.Empty(transport.Calls);
+        Assert.DoesNotContain(registry.Exposition().Text.Split('\n'), (line) =>
+        {
+            return line.StartsWith("bead_client_call_started_total{", StringComparison.Ordinal) && !line.EndsWith(" 0", StringComparison.Ordinal);
+        });
+    }
+
+    // an open row of docs/support.md: the Rust side sends nothing
+    [Fact]
+    public async Task A_subscribing_call_whose_notification_is_let_go_of_by_hand_right_behind_it_goes_and_is_cancelled()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        using var router = new RouterClient(transport, new RouterClientOptions { MetricsRegistry = registry });
+        var notification = new ScriptedNotification(Service);
+
+        await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
+        var asking = await Task.Factory.StartNew(
+            () =>
+            {
+                var requested = router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification));
+
+                _ = router.UnregisterNotification(notification);
+
+                return requested;
+            },
+            Cancelled,
+            TaskCreationOptions.None,
+            router.Core.Loop);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return asking.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal([(EnvelopeKind.Request, 1u), (EnvelopeKind.Cancel, 1u)], transport.Calls);
         Assert.EndsWith(" 1", Assert.Single(registry.Exposition().Text.Split('\n'), (line) =>
         {
             return line.StartsWith("bead_client_call_handled_total{", StringComparison.Ordinal)
-                && line.Contains("error_type=\"closed\"", StringComparison.Ordinal)
+                && line.Contains("error_type=\"cancelled\"", StringComparison.Ordinal)
                 && !line.EndsWith(" 0", StringComparison.Ordinal);
         }), StringComparison.Ordinal);
     }

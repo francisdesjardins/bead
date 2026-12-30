@@ -59,9 +59,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and Rust sides, a notification that comes as the last callback leaves is dropped in silence. The router
   could report it on its `Error` or `on_error` as one that `should not have been triggered`, a programmer's error
   that the program had not made.
-- On the C# side, a call made by hand that subscribes and whose connection closed before its turn fails with a
-  `DisconnectException` and counts `closed`, as on the Rust side. It failed with an `InvalidOperationException`,
-  which says that its router does not hold the notification, and counted nothing.
 - On the C# and Rust sides, a registration whose connection goes as it is about to ask fails as disconnected, with
   a `DisconnectException` or a `CallError::Disconnected`. It could fail with a programmer's error, which says that
   its router does not hold the notification. On the Rust side, its request also went on the next connection once

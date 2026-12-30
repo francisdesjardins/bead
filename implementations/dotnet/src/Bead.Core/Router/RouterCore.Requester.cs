@@ -369,11 +369,6 @@ internal sealed partial class RouterCore
                 };
             }
 
-            if (request.Lost is { } lost)
-            {
-                throw new DisconnectException(lost);
-            }
-
             // a call to a connection not open fails as one whose connection closes: one race with a close
             if (!_port.IsOpen(request.ConnectionHandle))
             {

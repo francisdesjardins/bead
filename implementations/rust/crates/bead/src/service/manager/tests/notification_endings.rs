@@ -828,6 +828,96 @@ async fn a_subscribing_call_whose_connection_closes_before_its_turn_fails_and_co
     fixture.router.dispose().await.expect("disposed");
 }
 
+// debugging 9.3: its router does not hold it as the call is made, and no connection closed
+#[tokio::test]
+async fn a_subscribing_call_made_once_its_notification_was_let_go_of_by_hand_is_refused_as_a_programmers_error_and_counts_nothing()
+ {
+    let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
+    let fixture = ClientFixture::with(&RouterClientOptions {
+        metrics_registry: Some(registry.clone()),
+        ..RouterClientOptions::default()
+    });
+    let notification = notification(&fixture).as_like();
+
+    fixture
+        .router
+        .register_notification(Arc::clone(&notification))
+        .expect("held");
+    // not waited for: it is let go of as it is asked
+    drop(
+        fixture
+            .router
+            .unregister_notification(&notification, &UnregisterNotificationOptions::default()),
+    );
+
+    let options = ResolvedRequestOptions::new(Duration::from_secs(5));
+    let mut request = RouterRequest::new(procedure(), &options);
+
+    request.subscribes = Some(Arc::clone(&notification));
+    let _refused = fixture
+        .router
+        .request(Bytes::new(), request)
+        .expect_err("not held as it is made");
+    fixture.clock.settle().await;
+    assert_eq!(fixture.transport.calls(), []);
+    assert!(
+        !registry.exposition().text.lines().any(|line| line
+            .starts_with("bead_client_call_started_total{")
+            && !line.ends_with(" 0"))
+    );
+    fixture.router.dispose().await.expect("disposed");
+}
+
+// what the side does today, an open row of docs/support.md: a leave takes effect as it is asked
+#[tokio::test]
+async fn a_subscribing_call_whose_notification_is_let_go_of_by_hand_right_behind_it_fails_as_disconnected_and_sends_nothing()
+ {
+    let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
+    let fixture = ClientFixture::with(&RouterClientOptions {
+        metrics_registry: Some(registry.clone()),
+        ..RouterClientOptions::default()
+    });
+    let notification = notification(&fixture).as_like();
+
+    fixture
+        .router
+        .register_notification(Arc::clone(&notification))
+        .expect("held");
+
+    let options = ResolvedRequestOptions::new(Duration::from_secs(5));
+    let mut request = RouterRequest::new(procedure(), &options);
+
+    request.subscribes = Some(Arc::clone(&notification));
+
+    let asking = fixture
+        .router
+        .request(Bytes::new(), request)
+        .expect("asked");
+
+    drop(
+        fixture
+            .router
+            .unregister_notification(&notification, &UnregisterNotificationOptions::default()),
+    );
+    fixture.clock.settle().await;
+    assert!(matches!(asking.await, Err(CallError::Disconnected(_))));
+    assert_eq!(fixture.transport.calls(), []);
+
+    let handled: Vec<_> = registry
+        .exposition()
+        .text
+        .lines()
+        .filter(|line| line.starts_with("bead_client_call_handled_total{") && !line.ends_with(" 0"))
+        .map(str::to_owned)
+        .collect();
+
+    assert!(
+        matches!(handled.as_slice(), [line] if line.contains("error_type=\"closed\"") && line.ends_with(" 1")),
+        "{handled:?}"
+    );
+    fixture.router.dispose().await.expect("disposed");
+}
+
 #[tokio::test]
 async fn a_registration_whose_connection_is_replaced_as_it_asks_opens_no_subscription_on_the_next()
 {

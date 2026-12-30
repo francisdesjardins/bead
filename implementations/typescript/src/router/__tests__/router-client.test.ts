@@ -1981,6 +1981,90 @@ test.describe('createRouterClient', () => {
       expect(router.hasNotification(notification)).toBe(false);
     });
 
+    // what the side does today, an open row of docs/support.md: made within a telling, its turn comes later
+    test("a subscribing call whose connection closes before its turn is refused as a programmer's error and not counted", async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const { emitter, sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { metricsRegistry });
+      const notification = notificationOf([]);
+      let asking: Promise<unknown> | undefined;
+
+      await router.registerNotification(notification);
+      router.on('error', () => {
+        asking = router.request(new Uint8Array(), {
+          options,
+          procedure: service,
+          subscribes: notification,
+        });
+        // heard as it ends, behind the turn it waits for
+        asking.catch(noop);
+        emitter.emit('close', false, false);
+      });
+      router.report(new Error('what its application hears'));
+
+      await expect(asking).rejects.toBeInstanceOf(ProgrammerError);
+      expect(sent).toEqual([]);
+      expect(countedOf(metricsRegistry)).toEqual([]);
+    });
+
+    // debugging 9.3: its router does not hold it as the call is taken, and no connection closed
+    test("a subscribing call made once its notification was let go of by hand is refused as a programmer's error and counts nothing", async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const { sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { metricsRegistry });
+      const notification = notificationOf([]);
+      let asking: Promise<unknown> | undefined;
+
+      await router.registerNotification(notification);
+      router.on('error', () => {
+        void router.unregisterNotification(notification);
+        asking = router.request(new Uint8Array(), {
+          options,
+          procedure: service,
+          subscribes: notification,
+        });
+        // heard as it ends, behind the turn it waits for
+        asking.catch(noop);
+      });
+      router.report(new Error('what its application hears'));
+
+      await expect(asking).rejects.toBeInstanceOf(ProgrammerError);
+      expect(sent).toEqual([]);
+      expect(countedOf(metricsRegistry)).toEqual([]);
+    });
+
+    // an open row of docs/support.md: the Rust side sends nothing
+    test('a subscribing call whose notification is let go of by hand right behind it goes and is cancelled', async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const { sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { metricsRegistry });
+      const notification = notificationOf([]);
+
+      await router.registerNotification(notification);
+
+      const asking = router.request(new Uint8Array(), {
+        options,
+        procedure: service,
+        subscribes: notification,
+      });
+
+      void router.unregisterNotification(notification);
+
+      await expect(asking).rejects.toBeInstanceOf(CancelError);
+      expect(
+        sent.map((envelope) => {
+          return envelope?.kind;
+        })
+      ).toEqual([EnvelopeKind.REQUEST, EnvelopeKind.CANCEL]);
+      expect(
+        countedOf(metricsRegistry).filter((line) => {
+          return line.startsWith('bead_client_call_handled_total');
+        })
+      ).toEqual([
+        'bead_client_call_handled_total{rpc_method="_OTHER",error_type="cancelled",rpc_status_code="cancelled"} 1',
+      ]);
+    });
+
     test('a registration whose connection is replaced as it asks opens no subscription on the next', async () => {
       const { emitter, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
