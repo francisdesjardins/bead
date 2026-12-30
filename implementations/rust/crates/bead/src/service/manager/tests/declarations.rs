@@ -8,7 +8,7 @@ use bytes::Bytes;
 use super::{ClientFixture, Fixture, header, locked};
 use crate::credentials::admissions::BeforeRequest;
 use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
-use crate::envelope::payloads::{JsonCodec, TextCodec};
+use crate::envelope::payloads::{JsonCodec, JsonOf, TextCodec};
 use crate::envelope::{Credential, Envelope, ResultHeader};
 use crate::failures::failure::Failure;
 use crate::router::core::{AdmissionRequest, Carried, Side};
@@ -463,6 +463,54 @@ async fn the_same_procedure_asked_for_with_payloads_of_other_types_is_an_invalid
         .expect("the first notification remains known");
     assert!(Arc::ptr_eq(&first.as_like(), &same.as_like()));
     assert_eq!(fixture.transport.envelopes(), []);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+// text and JSON of one string are two payloads, by Bead's own codecs, also where an `Arc` holds one
+#[tokio::test]
+async fn a_codec_bead_makes_is_told_by_its_type_in_an_arc_too() {
+    let fixture = ClientFixture::new();
+    let json = JsonOf::<String>::default;
+    let refused = "2/1 is already a notification of other payloads";
+
+    fixture
+        .manager
+        .get_notification(
+            &echo(),
+            NotificationDependencies::new(RequestDependencies::new(json(), json()), json()),
+        )
+        .expect("the notification reads JSON");
+    assert_eq!(
+        fixture
+            .manager
+            .get_notification(
+                &echo(),
+                NotificationDependencies::new(
+                    RequestDependencies::new(TextCodec, TextCodec),
+                    TextCodec,
+                ),
+            )
+            .expect_err("text")
+            .message(),
+        refused
+    );
+
+    let text = Arc::new(TextCodec);
+
+    assert_eq!(
+        fixture
+            .manager
+            .get_notification(
+                &echo(),
+                NotificationDependencies::new(
+                    RequestDependencies::new(Arc::clone(&text), Arc::clone(&text)),
+                    text,
+                ),
+            )
+            .expect_err("text an Arc holds")
+            .message(),
+        refused
+    );
     fixture.router.dispose().await.expect("disposed");
 }
 

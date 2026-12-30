@@ -1538,7 +1538,7 @@ public sealed class HttpGateway : IAsyncDisposable
 
         try
         {
-            result = await router.Request(payload, new RouterRequest(route.Procedure, options) { Subscribes = notification });
+            result = await Subscribing(router, (payload, new RouterRequest(route.Procedure, options) { Subscribes = notification }));
         }
         catch (Exception reason) when (FailureOf(reason, problems) is { } problem)
         {
@@ -1599,6 +1599,21 @@ public sealed class HttpGateway : IAsyncDisposable
 
         // its end: the failure that ends its subscription, written as its last event, or its client gone
         await Task.WhenAny(ended.Task, gone.Task);
+    }
+
+    // the call that subscribes a stream
+    private static async Task<RouterResult> Subscribing(RouterClient router, (ReadOnlyMemory<byte> Payload, RouterRequest Request) call)
+    {
+        try
+        {
+            return await router.Request(call.Payload, call.Request);
+        }
+        catch (InvalidOperationException) when (call.Request.Subscribes is { } notification && !router.HasNotification(notification))
+        {
+            // ! a router refuses as a programmer's error the call for a notification it holds no more: registered
+            // right ahead of it, this one went with its connection
+            throw new DisconnectException("the connection closed before the answer");
+        }
     }
 
     private static async Task Heartbeat(HttpEvents events)

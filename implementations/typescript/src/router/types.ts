@@ -1029,7 +1029,10 @@ export interface IRouterLike<Handle extends string = ConnectionHandle> {
    * {@link ProgrammerError}.
    */
   declareRequester(procedure: IProcedure): IProcedureSeries | undefined;
-  /** Whether the router holds this notification — this one, not another of its procedure. */
+  /**
+   * Whether the router holds this notification, by whichever of its copies it is given — this one,
+   * not another of its procedure.
+   */
   hasNotification(notification: INotificationLike): boolean;
   /**
    * Sends a notification's payload to each subscription its procedure holds that `filter` keeps; or,
@@ -1469,10 +1472,12 @@ export interface INotificationDependencies<
   serializer: INotificationSerializerClient<RequestPayload, ResponsePayload, NotificationPayload>;
   /**
    * Tells the other end to stop notifying, given the call id of the subscription and the answer that
-   * made it — the request to unsubscribe with that call id, say. The last registration taken away
-   * calls it and waits for it before the router unregisters the notification, so none comes for it
-   * after; without it, or when it fails, the router cancels the call that subscribed, and what was
-   * on its way meanwhile is dropped in silence.
+   * made it — the request to unsubscribe with that call id, say. It is called where its own ask
+   * subscribed: the last registration taken away, of whichever ask, calls it and waits for it before
+   * the router unregisters the notification, so none comes for it after; without it, or when it
+   * fails, the router cancels the call that subscribed, and what was on its way meanwhile is dropped
+   * in silence. A registration made meanwhile waits for it, so one it awaits itself never settles.
+   * Neither the registration's `timeout` nor its `signal` ends that wait, nor does a new connection.
    */
   unsubscribe?: ((callId: CallId, response: ResponsePayload) => Promise<unknown>) | undefined;
   /**
@@ -1760,15 +1765,23 @@ export interface IServiceManagerClient<Handle extends string = ConnectionHandle>
   ): AsyncIterableIterator<ServiceManagerEventMap[K], undefined>;
   /**
    * A procedure whose answer is a subscription, on a client's router alone. One request goes out
-   * however many callbacks register at once; once registered, a callback joins without a request. The same procedure
-   * gives the same notification, since the router holds one per procedure; asking for it off spec
-   * section 16, checked first, or under another kind, name, revision, deprecation, payload limit or
-   * window — unpaced and paced are two — is a {@link ProgrammerError}. A registration cancelled or
-   * timed out once its request went out cancels its call, so the other end holds no subscription for
-   * it. The serializer of the first ask is the one kept: one procedure's payloads are one
-   * procedure's. Past the types, or on a manager over a router whose side its type does not name,
-   * one asked for on a server's router, which notifies, is a {@link ProgrammerError} as it is made,
-   * before spec 16.10's reasons.
+   * however many callbacks register at once; once registered, a callback joins without a request. The
+   * router holds one per procedure, so asking for it off spec section 16, checked first, or under
+   * another kind, name, revision, deprecation, payload limit or window — unpaced and paced are two —
+   * is a {@link ProgrammerError}, and so is asking for another payload, by a codec of Bead's for
+   * another encoding or message. A registration cancelled or timed out once its request went out
+   * cancels its call, so the other end holds no subscription for it.
+   *
+   * Asked for again with the same serializer, `validate`, `failFast` and `unsubscribe`, it is the
+   * same notification. With another, as the client side of another version asks, it is another one
+   * over the same subscription, which the first to register asks for. Each callback is given what the
+   * serializer of its own ask reads. A function written in place is another at each ask: keep it
+   * outside of what asks more than once. Two plain serializers are compared as they stand at the ask,
+   * so change none once it is given.
+   *
+   * Past the types, or on a manager over a router whose side its type does not name, one asked for on
+   * a server's router, which notifies, is a {@link ProgrammerError} as it is made, before spec
+   * 16.10's reasons.
    */
   getNotification<RequestPayload, ResponsePayload, NotificationPayload>(
     procedure: IProcedure,
@@ -1995,8 +2008,9 @@ export type ServiceManagerEventMap = {
   /**
    * A notification was dropped: its callbacks hear nothing more, and a registration asks anew.
    * `failure` is what the other end ended its subscription with — its session ended, its queue past
-   * its bounds — and `undefined` when it went with its connection. What a listener throws is reported
-   * on the router's `error`, and changes nothing.
+   * its bounds — and `undefined` when it went with its connection. Register each notification again as
+   * its own drop is told: one whose drop is still to be told is dropped again. What a listener throws
+   * is reported on the router's `error`, and changes nothing.
    */
   dropped: [procedure: IProcedure, failure: IReceivedFailure | undefined];
 };

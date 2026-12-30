@@ -951,6 +951,105 @@ public sealed class HttpGatewayTests
         Assert.Equal(2, reported.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fails_as_closed_a_stream_whose_connection_closes_between_its_registration_and_its_call(bool isLeft)
+    {
+        await using var memory = new MemoryTransportServer();
+        await memory.Start();
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var connectionHandle = "";
+        var steps = new Steps
+        {
+            Ahead = async () =>
+            {
+                if (isLeft)
+                {
+                    await cancelling.CancelAsync();
+                }
+                else
+                {
+                    await memory.CloseConnection(connectionHandle);
+                    // its client is told in a turn of its own, which nothing here hears
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), CancellationToken.None);
+                }
+            },
+        };
+
+        // ! the step armed is the registration's end, unless it ended before it was awaited: the request then
+        // goes, and its server closes on it
+        memory.Connection += (handle) =>
+        {
+            connectionHandle = handle;
+        };
+        memory.Message += (message, handle) =>
+        {
+            _ = memory.CloseConnection(handle);
+        };
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(memory, null) with { Clock = new HeartbeatClock(steps.Arm) });
+        var reported = ReportedBy(gateway);
+        var context = PaceContext("event", cancelling.Token);
+        using var body = new MemoryStream();
+
+        context.Response.Body = body;
+        await Task.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(steps);
+
+            return gateway.Answer(context);
+        }, Cancelled).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["the connection closed before the answer"], reported);
+
+        if (!isLeft)
+        {
+            Assert.Equal(StatusCodes.Status502BadGateway, context.Response.StatusCode);
+            Assert.Equal("{\"detail\":\"the connection closed\",\"status\":502,\"title\":\"Bad Gateway\",\"type\":\"about:blank\"}", Encoding.UTF8.GetString(body.ToArray()));
+        }
+    }
+
+    // each step of an exchange on the thread pool, what is given run ahead of the first once armed
+    private sealed class Steps : SynchronizationContext
+    {
+        private int _armed;
+
+        public required Func<Task> Ahead { get; init; }
+
+        public void Arm()
+        {
+            Volatile.Write(ref _armed, 1);
+        }
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            _ = Task.Run(async () =>
+            {
+                if (Interlocked.Exchange(ref _armed, 0) == 1)
+                {
+                    await Ahead();
+                }
+
+                SetSynchronizationContext(this);
+                d(state);
+            });
+        }
+    }
+
+    // tells the timer of a stream's heartbeat, made unarmed as the stream begins, right ahead of its registration
+    private sealed class HeartbeatClock(Action made) : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime == Timeout.InfiniteTimeSpan)
+            {
+                made();
+            }
+
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     // the problem of a call that needs a session and presented no credential

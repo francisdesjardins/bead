@@ -9,9 +9,13 @@ import { createEventMethods } from '../transport/lifecycle';
 import { isAdmissionFailure } from '../credentials/admission';
 import { DEBUG_EVENT, DEPRECATED_EVENT, DROPPED_EVENT } from '../envelope/constants';
 import { checkDeclaration, checkProcedureKind, type DeclarationWay } from './identity';
-import { createNotification } from '../notifications/notification';
+import {
+  type CopyOf,
+  createNotification,
+  type NotificationSerializer,
+} from '../notifications/notification';
 import { createProcedureMap } from '../router/procedure-map';
-import { isOtherPayload } from '../envelope/payloads';
+import { isNamedPayload, isOtherPayload } from '../envelope/payloads';
 import {
   checkHandle,
   recipientsTo,
@@ -28,7 +32,6 @@ import type {
   INotificationDependencies,
   INotificationResolver,
   INotificationResolverDependencies,
-  INotificationSerializerClient,
   INotifier,
   IProcedure,
   IRequestResolver,
@@ -56,10 +59,12 @@ interface IMaker {
   readonly way: DeclarationWay;
 }
 
-/** What a notification reads and writes its payloads with, whatever they carry. */
-type NotificationSerializer = INotificationSerializerClient<never, unknown, unknown>;
+/** A function of a codec for each payload of a notification, the first that names it once one does. */
+type PayloadNames = Record<(typeof PAYLOADS)[number], object>;
 
 // constants
+
+const PAYLOADS = ['encode', 'decode', 'decodeNotification'] as const;
 
 /**
  * The six makers, each on one side's router alone: a request, a notification and the resolver of
@@ -106,11 +111,8 @@ const windowOf = (window: number | undefined): string => {
 };
 
 /** Whether a notification asked for again names, for one payload of its three, another than it was. */
-const hasOtherPayloads = (
-  known: NotificationSerializer,
-  asked: NotificationSerializer
-): boolean => {
-  return (['encode', 'decode', 'decodeNotification'] as const).some((name) => {
+const hasOtherPayloads = (known: PayloadNames, asked: NotificationSerializer): boolean => {
+  return PAYLOADS.some((name) => {
     return isOtherPayload(known[name], asked[name]);
   });
 };
@@ -226,11 +228,11 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
     router.report(error, connectionHandle);
   });
   // the notifications this manager made, one per procedure, kept for its life: asked for again,
-  // the same one is given
+  // the same one is given, or its copy of the codecs asked for
   const notifications = createProcedureMap<{
-    notification: unknown;
+    copyOf: CopyOf;
     procedure: IProcedure;
-    serializer: NotificationSerializer;
+    names: PayloadNames;
     window: number | undefined;
   }>();
 
@@ -303,18 +305,23 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
         );
       }
 
-      if (hasOtherPayloads(known.serializer, dependencies.serializer)) {
+      if (hasOtherPayloads(known.names, dependencies.serializer)) {
         throw new ProgrammerError(
           `${String(procedure.serviceId)}/${String(procedure.procedureId)} is already a notification of other payloads`
         );
       }
 
-      // * its types are the second caller's word where a codec is the application's own, whose
-      // payload nothing tells
-      return known.notification as INotification<RequestPayload, NotificationPayload>;
+      // an application's own codec names nothing: the first codec after it that does holds the next
+      for (const name of PAYLOADS) {
+        if (!isNamedPayload(known.names[name])) {
+          known.names[name] = dependencies.serializer[name];
+        }
+      }
+
+      return known.copyOf(dependencies);
     }
 
-    const notification = createNotification(procedure, {
+    const { copyOf, notification } = createNotification(procedure, {
       dependencies,
       named: (callable) => {
         return nameAfter(callable, procedure);
@@ -322,8 +329,8 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
       onDropped: (failure) => {
         tell(DROPPED_EVENT, [procedureOf(procedure), failure]);
       },
-      requesterOf: (subscribes) => {
-        return callOf(procedure, { dependencies, subscribes, type: 'request' });
+      requesterOf: (asked, subscribes) => {
+        return callOf(procedure, { dependencies: asked, subscribes, type: 'request' });
       },
       router,
       // heard, decoded or not: one check while nobody listens, and nothing built
@@ -341,9 +348,13 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
     });
 
     notifications.set(procedure, {
-      notification,
+      copyOf,
       procedure: procedureOf(procedure),
-      serializer: dependencies.serializer,
+      names: {
+        decode: dependencies.serializer.decode,
+        decodeNotification: dependencies.serializer.decodeNotification,
+        encode: dependencies.serializer.encode,
+      },
       window: dependencies.window,
     });
 

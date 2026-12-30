@@ -126,7 +126,7 @@ export const protoCodecOf = <Desc extends DescMessage>(
     },
   });
 
-  // ! by its full name, not by its schema: a module loaded twice, or generated in two packages, holds
-  // two schemas of one message, which protobuf-es reads and writes as one
-  return markPayload(codec, `proto ${schema.typeName}`);
+  // ! named by its message's full name: a module loaded twice, or generated in two packages, holds two
+  // schemas of one message, one payload of two copies. Two codecs of one schema are one copy
+  return markPayload(codec, `proto ${schema.typeName}`, { schema });
 };

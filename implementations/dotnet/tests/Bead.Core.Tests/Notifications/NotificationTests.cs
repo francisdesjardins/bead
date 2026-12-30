@@ -108,6 +108,14 @@ public sealed class NotificationTests : IDisposable
             });
     }
 
+    // the notification asked for by a serializer, as an application gives the service manager one
+    private INotification<JsonElement, JsonElement> WrittenBy(INotificationSerializerClient<JsonElement, JsonElement, JsonElement> serializer)
+    {
+        return _services.GetNotification(
+            InteropProcedures.Ticks.Procedure,
+            new NotificationDependencies<JsonElement, JsonElement, JsonElement> { Serializer = serializer });
+    }
+
     private static MessageCopy<JsonElement> FirstCopy(string message = "test.Tick")
     {
         return new MessageCopy<JsonElement>(message, ((value) => { return value; }, (value) => { return value; }));
@@ -402,6 +410,52 @@ public sealed class NotificationTests : IDisposable
         Assert.False(_client.HasNotification(ticks));
     }
 
+    [Theory]
+    [InlineData("at once")]
+    [InlineData("later")]
+    public async Task An_unsubscribe_that_throws_as_it_is_called_or_later_fails_the_leave_alone_and_the_next_registration_asks_anew(string told)
+    {
+        var one = FirstCopy();
+        var first = CopyOf(one);
+
+        one.Unsubscribe = (_, _) =>
+        {
+            return told == "at once" ? throw new TimeoutException(told) : Later();
+        };
+
+        var registered = await CopyOf(one).Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
+        var joined = await first.Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
+
+        await registered.Unregister().WaitAsync(Patience, Cancelled);
+
+        // the last out is another ask's: it is told what the one that subscribed met
+        var refused = await Assert.ThrowsAsync<TimeoutException>(() =>
+        {
+            return joined.Unregister().WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal(told, refused.Message);
+        Assert.False(_client.HasNotification(first));
+        await SettleUntil(() =>
+        {
+            return _sent.Any((header) =>
+            {
+                return header is CancelHeader cancel && cancel.CallId == SubscribedCallId;
+            });
+        });
+
+        await using var again = await first.Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(2, Subscriptions());
+
+        async Task Later()
+        {
+            await Task.Yield();
+
+            throw new TimeoutException(told);
+        }
+    }
+
     // a registration of a notification held completes at once here, so the registration under way
     // is the one whose request is in flight: the server subscribes, then holds its answer
     [Fact]
@@ -666,36 +720,290 @@ public sealed class NotificationTests : IDisposable
         }).Message, StringComparison.Ordinal);
     }
 
-    // the matrix's open row: the Rust side lets go of it
     [Fact]
-    public async Task A_copy_nothing_holds_any_more_is_kept_by_its_manager()
+    public async Task A_notification_asked_for_again_by_the_same_codecs_goes_by_the_rules_and_the_unsubscribe_of_its_own_ask_and_is_read_once()
     {
-        _ = CopyOf(FirstCopy());
+        var one = FirstCopy();
+        var two = SecondCopy();
+        var heard = new List<string>();
+        var left = new List<string>();
+        var subscribed = 0u;
+        var judgings = new List<bool?>();
+        var unsubscribe = Leaving("its own");
+        RequestValidator<JsonElement> rules = (_, options) =>
+        {
+            judgings.Add(options.FailFast);
 
-        var (kept, alone) = Asked();
+            return Judged.None;
+        };
+        var first = Asked(Leaving("the first"));
+        var again = Asked(unsubscribe);
+        var judged = Asked(unsubscribe, new RequestJudge<JsonElement>(rules, (false, _services)));
+        var failingFast = Asked(unsubscribe, new RequestJudge<JsonElement>(rules, (true, _services)));
 
-        // asked for once that one is of no use, where the Rust side takes it out
-        _ = CopyOf(new MessageCopy<AlsoCopied>("test.Tick", ((value) => { return new AlsoCopied(value); }, (copied) => { return copied.Value; })));
+        // four asks that differ, and each again
+        Assert.Equal(4, new HashSet<object> { first, again, judged, failingFast }.Count);
+        Assert.Same(again, Asked(unsubscribe));
+        Assert.Same(judged, Asked(unsubscribe, new RequestJudge<JsonElement>(rules, (false, _services))));
+        Assert.Same(failingFast, Asked(unsubscribe, new RequestJudge<JsonElement>(rules, (true, _services))));
 
-        // a codec no notification was asked for with goes, so the collector was there
+        var second = CopyOf(two);
+        var registered = await failingFast.Register(JsonOf("null"), HeardBy(heard, "failing fast")).WaitAsync(Patience, Cancelled);
+        var joined = await first.Register(JsonOf("null"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
+        var alike = await judged.Register(JsonOf("null"), HeardBy(heard, "judged")).WaitAsync(Patience, Cancelled);
+        var alongside = await second.Register(new Copied(JsonOf("null")), (copied) =>
+        {
+            heard.Add($"second {copied.Value.GetInt32()}");
+
+            return Task.CompletedTask;
+        }).WaitAsync(Patience, Cancelled);
+
+        subscribed = SubscribedCallId;
+
+        // the one that asks is judged, by its own rules, and none that joins it
+        Assert.Equal([true], judgings);
+
+        await Tick(1);
+        Assert.Equal(["failing fast 1", "first 1", "judged 1", "second 1"], heard);
+        // the answer of its request too, by the first of them
+        Assert.Equal((2, 1), (one.Read, two.Read));
+
+        // the one that asked is out first: what it was given leaves all the same, by its call and its answer
+        foreach (var registration in new[] { registered, joined, alike, alongside })
+        {
+            Assert.Empty(left);
+            await registration.Unregister().WaitAsync(Patience, Cancelled);
+        }
+
+        Assert.Equal(["its own True null"], left);
+
+        // the next subscription goes by the ask of the one that makes it
+        var next = await first.Register(JsonOf("null"), HeardBy(heard, "")).WaitAsync(Patience, Cancelled);
+
+        await next.Unregister().WaitAsync(Patience, Cancelled);
+        Assert.Equal([true], judgings);
+
+        next = await judged.Register(JsonOf("null"), HeardBy(heard, "")).WaitAsync(Patience, Cancelled);
+
+        await next.Unregister().WaitAsync(Patience, Cancelled);
+        Assert.Equal([true, false], judgings);
+        Assert.Equal(["its own True null", "the first False null", "its own False null"], left);
+
+        INotification<JsonElement, JsonElement> Asked(Func<uint, JsonElement, Task> leaving, RequestJudge<JsonElement>? judge = null)
+        {
+            return _services.GetNotification(
+                InteropProcedures.Ticks.Procedure,
+                new NotificationDependencies<JsonElement, JsonElement, JsonElement>
+                {
+                    Serializer = new NotificationCodecs<JsonElement, JsonElement, JsonElement> { Judge = judge, Notification = one, Request = one, Result = one },
+                    Unsubscribe = leaving,
+                });
+        }
+
+        Func<uint, JsonElement, Task> Leaving(string name)
+        {
+            return (callId, answer) =>
+            {
+                left.Add($"{name} {callId == subscribed} {answer.GetRawText()}");
+
+                return Task.CompletedTask;
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Each_of_two_codecs_an_application_wrote_asks_and_hears_by_itself_and_one_that_does_not_read_the_form_asked_for_is_reported()
+    {
+        var (one, two) = (new JsonNotifications(), new JsonNotifications());
+        var first = WrittenBy(one);
+        var second = WrittenBy(two);
+        var heard = new List<string>();
+
+        await using var registered = await second.Register(JsonOf("null"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
+        await using var joined = await first.Register(JsonOf("null"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
+
+        // the one that subscribes writes its own request, and reads its answer
+        await Tick(1);
+        Assert.Equal(["second 1", "first 1"], heard);
+        Assert.Equal(["request", "result", "notification"], two.Calls);
+        Assert.Equal(["notification"], one.Calls);
+        Assert.Equal(1, Subscriptions());
+
+        // a server notifies in the form it was asked in: one that joined and does not read it hears nothing
+        one.Refusal = "another form";
+        await Tick(2);
+        await SettleUntil(() =>
+        {
+            return !_errors.IsEmpty && heard.Count > 2;
+        });
+        Assert.Equal(["second 1", "first 1", "second 2"], heard);
+
+        var refused = Assert.IsType<FailureException>(Assert.Single(_errors));
+
+        Assert.Equal(((ushort)ProtocolCode.PayloadUndecodable, "another form"), (refused.Code, refused.Detail));
+    }
+
+    [Fact]
+    public async Task A_copy_whose_codec_does_not_read_the_form_asked_for_hears_nothing_until_the_subscription_ends_also_once_the_one_that_asked_has_left()
+    {
+        var (one, two) = (new JsonNotifications(), new JsonNotifications { Refusal = "another form" });
+        var heard = new List<string>();
+        var first = await WrittenBy(one).Register(JsonOf("null"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
+        var second = await WrittenBy(two).Register(JsonOf("null"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
+
+        await Tick(1);
+        await first.Unregister().WaitAsync(Patience, Cancelled);
+        await Tick(2);
+
+        // reported each time, and no request goes for the one that stays
+        await SettleUntil(() =>
+        {
+            return _errors.Count > 1;
+        });
+        Assert.Equal(["first 1"], heard);
+        Assert.Equal(["notification", "notification"], two.Calls);
+        Assert.Equal(1, Subscriptions());
+
+        // left too, it asks in its own form as it registers again
+        await second.Unregister().WaitAsync(Patience, Cancelled);
+        two.Refusal = null;
+
+        await using var again = await WrittenBy(two).Register(JsonOf("null"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
+
+        await Tick(3);
+        await SettleUntil(() =>
+        {
+            return heard.Count > 1;
+        });
+        Assert.Equal(["first 1", "second 3"], heard);
+        Assert.Equal(["notification", "notification", "request", "result", "notification"], two.Calls);
+        Assert.Equal(2, _errors.Count);
+    }
+
+    [Fact]
+    public void An_applications_serializer_is_a_copy_of_its_own_but_the_same_object_or_codecs_of_the_same_functions()
+    {
+        var one = new JsonNotifications();
+        var first = WrittenBy(one);
+
+        Assert.Same(first, WrittenBy(one));
+        Assert.NotSame(first, WrittenBy(new JsonNotifications()));
+
+        // codecs made of functions, as a service client gives them
+        Func<ReadOnlyMemory<byte>, JsonElement> decode = PayloadCodecs.Json.Decode;
+        Func<JsonElement, ReadOnlyMemory<byte>> encode = PayloadCodecs.Json.Encode;
+        var made = Described(PayloadCodecs.Of(decode, encode));
+
+        Assert.Same(made, Described(PayloadCodecs.Of(decode, encode)));
+        Assert.Same(Described(PayloadCodecs.Json), Described(PayloadCodecs.Json));
+        Assert.Equal(4, new HashSet<object>
+        {
+            first,
+            made,
+            Described(PayloadCodecs.Json),
+            Described(PayloadCodecs.Of(decode, (value) => { return encode(value); })),
+        }.Count);
+
+        // ! never by the equality it defines
+        Assert.NotSame(Described(new Equated()), Described(new Equated()));
+
+        // of the same type, two copies of a message: the second told by the first's name
+        Assert.NotSame((object)CopyOf(FirstCopy()), CopyOf(SecondCopy()));
+
+        INotification<JsonElement, JsonElement> Described(IPayloadCodec<JsonElement> codec)
+        {
+            return WrittenBy(new NotificationCodecs<JsonElement, JsonElement, JsonElement> { Notification = codec, Request = codec, Result = codec });
+        }
+    }
+
+    [Fact]
+    public async Task A_handle_nothing_holds_any_more_is_let_go_of_by_the_collector_and_one_whose_callback_listens_is_kept()
+    {
+        var heard = new List<string>();
+        var left = new List<string>();
+        var one = FirstCopy();
+
+        _ = CopyOf(one);
+
+        var (spent, listening, registration) = await Asked();
+
         await SettleUntil(() =>
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
 
-            return !alone.IsAlive;
+            return !spent.IsAlive;
         });
-        Assert.True(kept.IsAlive);
+        Assert.True(listening.IsAlive);
+        await Tick(1);
+        Assert.Equal(["its own 1"], heard);
+
+        await registration.Unregister().WaitAsync(Patience, Cancelled);
+        Assert.Equal(["its own"], left);
 
         // in a frame of its own, so that nothing of the test holds them
         [MethodImpl(MethodImplOptions.NoInlining)]
-        (WeakReference Kept, WeakReference Alone) Asked()
+        async Task<(WeakReference Spent, WeakReference Listening, INotificationRegistration Registration)> Asked()
         {
-            var asking = SecondCopy();
+            var handle = Asking("its own");
+            var registered = await handle.Register(JsonOf("null"), HeardBy(heard, "its own")).WaitAsync(Patience, Cancelled);
 
-            _ = CopyOf(asking);
+            return (new WeakReference(Asking("spent")), new WeakReference(handle), registered);
+        }
 
-            return (new WeakReference(asking), new WeakReference(SecondCopy()));
+        INotification<JsonElement, JsonElement> Asking(string name)
+        {
+            return _services.GetNotification(
+                InteropProcedures.Ticks.Procedure,
+                new NotificationDependencies<JsonElement, JsonElement, JsonElement>
+                {
+                    Serializer = new NotificationCodecs<JsonElement, JsonElement, JsonElement> { Notification = one, Request = one, Result = one },
+                    // written in place: another at each ask
+                    Unsubscribe = (_, _) =>
+                    {
+                        left.Add(name);
+
+                        return Task.CompletedTask;
+                    },
+                });
+        }
+    }
+
+    [Fact]
+    public async Task A_copy_nothing_holds_any_more_is_let_go_of_by_the_collector_and_one_a_callback_listens_by_is_kept()
+    {
+        var first = CopyOf(FirstCopy());
+        var heard = new List<string>();
+        var (listening, spent, registration) = await Asked();
+
+        await SettleUntil(() =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+
+            return Array.TrueForAll(spent, (gone) =>
+            {
+                return !gone.IsAlive;
+            });
+        });
+        Assert.True(listening.IsAlive);
+        Assert.Same(first, CopyOf(FirstCopy()));
+        await Tick(1);
+        Assert.Equal(["its own 1"], heard);
+        await registration.Unregister().WaitAsync(Patience, Cancelled);
+
+        // in a frame of its own, so that nothing of the test holds them
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        async Task<(WeakReference Listening, WeakReference[] Spent, INotificationRegistration Registration)> Asked()
+        {
+            var (listens, message, written) = (new JsonNotifications(), SecondCopy(), new JsonNotifications());
+
+            _ = CopyOf(message);
+            _ = WrittenBy(written);
+
+            var registered = await WrittenBy(listens).Register(JsonOf("null"), HeardBy(heard, "its own")).WaitAsync(Patience, Cancelled);
+
+            return (new WeakReference(listens), [new WeakReference(message), new WeakReference(written)], registered);
         }
     }
 
@@ -818,8 +1126,7 @@ public sealed class NotificationTests : IDisposable
             return left.Task;
         };
 
-        _ = CopyOf(one);
-
+        var first = CopyOf(one);
         var registered = await CopyOf(two).Register(new Copied(JsonOf("null")), (_) =>
         {
             heard += 1;
@@ -837,8 +1144,27 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal((0, 2), (one.Read, two.Read));
         Assert.False(leaving.IsCompleted);
 
+        // also once another registered: its request has not gone
+        var joining = first.Register(JsonOf("null"), (_) =>
+        {
+            heard += 1;
+
+            return Task.CompletedTask;
+        });
+
+        await Tick(2);
+        await SettleUntil(() =>
+        {
+            return one.Read + two.Read == 3;
+        });
+        Assert.Equal((0, 3), (one.Read, two.Read));
+        Assert.Equal(0, heard);
+
         left.SetResult();
         await leaving.WaitAsync(Patience, Cancelled);
+        await joining.WaitAsync(Patience, Cancelled);
+        // the answer of its own request
+        Assert.Equal((1, 3), (one.Read, two.Read));
         Assert.Equal(0, heard);
     }
 
@@ -1064,8 +1390,19 @@ public sealed class NotificationTests : IDisposable
     // a message's value of a second copy, another type of the same payload
     private sealed record Copied(JsonElement Value);
 
-    // of a third
-    private sealed record AlsoCopied(JsonElement Value);
+    // a codec equal to any other of its type
+    private sealed record Equated : IPayloadCodec<JsonElement>
+    {
+        public JsonElement Decode(ReadOnlyMemory<byte> payload)
+        {
+            return PayloadCodecs.Json.Decode(payload);
+        }
+
+        public ReadOnlyMemory<byte> Encode(JsonElement value)
+        {
+            return PayloadCodecs.Json.Encode(value);
+        }
+    }
 
     // a codec that names its message as a generated one's does, and counts what it reads
     private sealed class MessageCopy<T>(string message, (Func<JsonElement, T> Read, Func<T, JsonElement> Write) reading) : IPayloadCodec<T>, IMessageCodec
@@ -1102,19 +1439,30 @@ public sealed class NotificationTests : IDisposable
     // JSON, in UTF-8, for a subscribing request, its answer and its notifications
     private sealed class JsonNotifications : INotificationSerializerClient<JsonElement, JsonElement, JsonElement>
     {
+        // what it wrote and read, in their order
+        public ConcurrentQueue<string> Calls { get; } = new();
+
+        public string? Refusal { get; set; }
+
         public ReadOnlyMemory<byte> Encode(JsonElement request)
         {
+            Calls.Enqueue("request");
+
             return new JsonPayloads().Encode(request);
         }
 
         public JsonElement Decode(ReadOnlyMemory<byte> response)
         {
+            Calls.Enqueue("result");
+
             return new JsonPayloads().Decode(response);
         }
 
         public JsonElement DecodeNotification(ReadOnlyMemory<byte> notification)
         {
-            return new JsonPayloads().Decode(notification);
+            Calls.Enqueue("notification");
+
+            return Refusal is { } reason ? throw new FormatException(reason) : new JsonPayloads().Decode(notification);
         }
     }
 

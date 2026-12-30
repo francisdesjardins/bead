@@ -390,6 +390,17 @@ const presentedOf = ({
   });
 };
 
+/** Once the request `callId` went: its call is bound by then, and what is told of it finds it. */
+const requestSent = async (sent: (Envelope | undefined)[], callId: number) => {
+  while (
+    !sent.some((envelope) => {
+      return envelope?.kind === EnvelopeKind.REQUEST && envelope.header.callId === callId;
+    })
+  ) {
+    await sleep(0);
+  }
+};
+
 const recordErrors = (router: IRouterClient) => {
   const errors: Error[] = [];
 
@@ -1827,6 +1838,251 @@ test.describe('createRouterClient', () => {
       await router.unregisterNotification(notification);
 
       expect(router.hasNotification(notification)).toBe(false);
+    });
+
+    test('a notification that came before its subscription ended is heard by its callbacks alone', async () => {
+      for (const { first, way } of [
+        { first: ['a'], way: 'ended' },
+        { first: ['a'], way: 'replaced' },
+        { first: [], way: 'left' },
+      ]) {
+        const { deliver, emitter, transport } = createScriptedTransport();
+        using router = createRouterClient(transport);
+        const errors = recordErrors(router);
+        const { decode, encode } = PAYLOAD_CODECS.text;
+        const notification = createServiceManager(router).getNotification(service, {
+          serializer: { decode, decodeNotification: decode, encode },
+        });
+        const register = async (callId: number, heard: string[]) => {
+          const registering = notification('', (payload) => {
+            heard.push(payload);
+          });
+
+          await sleep(0);
+          deliver(resultOf(callId));
+
+          return registering;
+        };
+        const before: string[] = [];
+        const after: string[] = [];
+        const last = await register(1, before);
+        const leaving = way === 'left' ? last.unregister() : undefined;
+
+        deliver(notificationEnvelopeOf(1, new Uint8Array(encode('a'))));
+
+        if (way === 'ended') {
+          deliver(sessionRequiredOf(1));
+        } else if (way === 'replaced') {
+          emitter.emit('reconnect');
+        }
+
+        await leaving;
+        await register(3, after);
+        deliver(notificationEnvelopeOf(3, new Uint8Array(encode('b'))));
+
+        expect(before, way).toEqual(first);
+        expect(after, way).toEqual(['b']);
+        expect(errors, way).toEqual([]);
+      }
+    });
+
+    test('a callback that joins a subscription made by hand hears it, though the one before was left or refused', async () => {
+      for (const way of ['left', 'refused']) {
+        const { deliver, sent, transport } = createScriptedTransport();
+        using router = createRouterClient(transport);
+        const { decode, encode } = PAYLOAD_CODECS.text;
+        const notification = createServiceManager(router).getNotification(service, {
+          serializer: { decode, decodeNotification: decode, encode },
+        });
+        const heard: string[] = [];
+        const registering = notification('', noop);
+
+        await requestSent(sent, 1);
+
+        if (way === 'left') {
+          deliver(resultOf(1));
+          await (await registering).unregister();
+        } else {
+          deliver(sessionRequiredOf(1));
+          await expect(registering).rejects.toBeInstanceOf(FailureError);
+        }
+
+        await router.registerNotification(notification);
+
+        const asking = router.request(new Uint8Array(), {
+          options,
+          procedure: service,
+          subscribes: notification,
+        });
+
+        await requestSent(sent, 3);
+        deliver(resultOf(3));
+        await asking;
+        await notification('', (payload) => {
+          heard.push(payload);
+        });
+        deliver(notificationEnvelopeOf(3, new Uint8Array(encode('a'))));
+
+        expect(heard, way).toEqual(['a']);
+      }
+    });
+
+    test('a notification that came between an answer and an end is heard though its registration fails', async () => {
+      for (const way of ['ended', 'replaced', 'unread']) {
+        const { deliver, emitter, sent, transport } = createScriptedTransport();
+        using router = createRouterClient(transport);
+        const { decode, encode } = PAYLOAD_CODECS.text;
+        const heard: string[] = [];
+        const registering = createServiceManager(router).getNotification(service, {
+          serializer: { decode, decodeNotification: decode, encode },
+        })('', (payload) => {
+          heard.push(payload);
+        });
+
+        await requestSent(sent, 1);
+        // in one turn, so its registration learns of its answer once its subscription ended. No UTF-8,
+        // which its copy does not read, its registration ends it
+        deliver(resultOf(1, way === 'unread' ? { payload: Uint8Array.of(0xff) } : {}));
+        deliver(notificationEnvelopeOf(1, new Uint8Array(encode('a'))));
+
+        if (way === 'ended') {
+          deliver(sessionRequiredOf(1));
+        } else if (way === 'replaced') {
+          emitter.emit('reconnect');
+        }
+
+        await expect(registering, way).rejects.toBeInstanceOf(
+          way === 'unread' ? FailureError : DisconnectError
+        );
+        expect(heard, way).toEqual(['a']);
+      }
+    });
+
+    test('a subscribing request queued as its connection is replaced fails as disconnected', async () => {
+      const { emitter, sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport);
+      const notification = notificationOf([]);
+
+      await router.registerNotification(notification);
+
+      const asking = router.request(new Uint8Array(), {
+        options,
+        procedure: service,
+        subscribes: notification,
+      });
+      // sent as it is made, on the connection it was made on
+      const before = sent.length;
+
+      emitter.emit('reconnect');
+
+      await expect(asking).rejects.toBeInstanceOf(DisconnectError);
+      expect(before).toBe(1);
+      expect(sent).toHaveLength(before);
+      expect(router.hasNotification(notification)).toBe(false);
+    });
+
+    // what the side does today, an open row of docs/support.md: made within a telling, its turn comes later
+    test("a subscribing call whose connection closes before its turn is refused as a programmer's error and not counted", async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const { emitter, sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { metricsRegistry });
+      const notification = notificationOf([]);
+      let asking: Promise<unknown> | undefined;
+
+      await router.registerNotification(notification);
+      router.on('error', () => {
+        asking = router.request(new Uint8Array(), {
+          options,
+          procedure: service,
+          subscribes: notification,
+        });
+        // heard as it ends, behind the turn it waits for
+        asking.catch(noop);
+        emitter.emit('close', false, false);
+      });
+      router.report(new Error('what its application hears'));
+
+      await expect(asking).rejects.toBeInstanceOf(ProgrammerError);
+      expect(sent).toEqual([]);
+      expect(countedOf(metricsRegistry)).toEqual([]);
+    });
+
+    // debugging 9.3: its router does not hold it as the call is taken, and no connection closed
+    test("a subscribing call made once its notification was let go of by hand is refused as a programmer's error and counts nothing", async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const { sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { metricsRegistry });
+      const notification = notificationOf([]);
+      let asking: Promise<unknown> | undefined;
+
+      await router.registerNotification(notification);
+      router.on('error', () => {
+        void router.unregisterNotification(notification);
+        asking = router.request(new Uint8Array(), {
+          options,
+          procedure: service,
+          subscribes: notification,
+        });
+        // heard as it ends, behind the turn it waits for
+        asking.catch(noop);
+      });
+      router.report(new Error('what its application hears'));
+
+      await expect(asking).rejects.toBeInstanceOf(ProgrammerError);
+      expect(sent).toEqual([]);
+      expect(countedOf(metricsRegistry)).toEqual([]);
+    });
+
+    // an open row of docs/support.md: the Rust side sends nothing
+    test('a subscribing call whose notification is let go of by hand right behind it goes and is cancelled', async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const { sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { metricsRegistry });
+      const notification = notificationOf([]);
+
+      await router.registerNotification(notification);
+
+      const asking = router.request(new Uint8Array(), {
+        options,
+        procedure: service,
+        subscribes: notification,
+      });
+
+      void router.unregisterNotification(notification);
+
+      await expect(asking).rejects.toBeInstanceOf(CancelError);
+      expect(
+        sent.map((envelope) => {
+          return envelope?.kind;
+        })
+      ).toEqual([EnvelopeKind.REQUEST, EnvelopeKind.CANCEL]);
+      expect(
+        countedOf(metricsRegistry).filter((line) => {
+          return line.startsWith('bead_client_call_handled_total');
+        })
+      ).toEqual([
+        'bead_client_call_handled_total{rpc_method="_OTHER",error_type="cancelled",rpc_status_code="cancelled"} 1',
+      ]);
+    });
+
+    test('a registration whose connection is replaced as it asks opens no subscription on the next', async () => {
+      const { emitter, sent, transport } = createScriptedTransport();
+      using router = createRouterClient(transport);
+      const { decode, encode } = PAYLOAD_CODECS.text;
+      const registering = createServiceManager(router).getNotification(service, {
+        serializer: {
+          decode,
+          decodeNotification: decode,
+          encode: (request: string) => {
+            emitter.emit('reconnect');
+
+            return encode(request);
+          },
+        },
+      })('', noop);
+
+      await expect(registering).rejects.toBeInstanceOf(DisconnectError);
+      expect(sent).toEqual([]);
     });
 
     test('a request that subscribes says it opens a subscription, and an ordinary one does not', async () => {
