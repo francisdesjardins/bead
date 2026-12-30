@@ -1521,33 +1521,6 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
-    public async Task A_notification_asked_for_again_by_the_same_codecs_is_left_by_the_unsubscribe_of_the_first_ask()
-    {
-        var told = new List<string>();
-        var manager = new ServiceManager(new RecordingRouter(RouterSide.Client));
-        var first = manager.GetNotification(Echo, Notified(unsubscribe: Leaving("the first")));
-        var again = manager.GetNotification(Echo, Notified(unsubscribe: Leaving("its own")));
-
-        Assert.Same(first, again);
-
-        var registration = await again.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
-
-        await registration.Unregister().WaitAsync(Patience, Cancelled);
-
-        Assert.Equal(["the first"], told);
-
-        Func<uint, Text, Task> Leaving(string name)
-        {
-            return (_, _) =>
-            {
-                told.Add(name);
-
-                return Task.CompletedTask;
-            };
-        }
-    }
-
-    [Fact]
     public void The_same_procedure_under_another_kind_name_revision_deprecation_or_limit_is_an_invalid_operation()
     {
         var manager = new ServiceManager(new RecordingRouter(RouterSide.Client));

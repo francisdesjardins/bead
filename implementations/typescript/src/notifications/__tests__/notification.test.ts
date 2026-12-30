@@ -9,6 +9,7 @@ import { CLIENT_FAILURES, EnvelopeKind, ProtocolCode } from '../../envelope/cons
 import { DisconnectError, FailureError } from '../../failures/errors';
 import { createNotification, type INotificationContext } from '../notification';
 import { createServiceManager } from '../../service/service-manager';
+import type { IValidateOptions } from '../../failures/violations';
 import type { INotificationLike, IProcedure } from '../../router/types';
 import { createPipedTransports } from '../../router/__tests__/fixtures';
 
@@ -36,7 +37,8 @@ const words = { decode, decodeNotification: decode, encode, encodeNotification: 
 
 /**
  * A notification over a router that holds what it registers, and a requester that answers each
- * call at once, under the next odd call id; what each was asked is recorded.
+ * call at once, under the next odd call id, after the rules it was given; what each was asked is
+ * recorded.
  */
 const createNotified = (
   more: Partial<INotificationContext<string, string, string>['dependencies']> = {}
@@ -76,8 +78,9 @@ const createNotified = (
     onDropped: (failure) => {
       asked.dropped.push(failure);
     },
-    requesterOf: ({ serializer }, subscribes) => {
+    requesterOf: ({ failFast, serializer, validate }, subscribes) => {
       return (requestPayload) => {
+        validate?.(requestPayload, { failFast });
         asked.requests.push(`${String(requestPayload)} for ${subscribes().procedureName}`);
         callId += 2;
 
@@ -211,6 +214,38 @@ test.describe('createNotification', () => {
     expect(unsubscribed).toEqual([[1, 'subscribed']]);
     expect(asked.unregistered).toEqual([{ cancel: false }]);
     expect(held.has(notification)).toBe(false);
+  });
+
+  test('an unsubscribe that throws, as it is called or later, fails the leave alone, and the next registration asks anew', async () => {
+    const failing = {
+      'at once': () => {
+        throw new Error('at once');
+      },
+      later: async () => {
+        await Promise.resolve();
+
+        throw new Error('later');
+      },
+    };
+
+    for (const [told, unsubscribe] of Object.entries(failing)) {
+      const { asked, copyOf, first, hearing, held, one } = createCopies();
+      const registered = await copyOf({ serializer: one.serializer, unsubscribe })(
+        's',
+        hearing('own')
+      );
+      const joined = await first('s', hearing('first'));
+
+      await registered.unregister();
+
+      // the last out is another ask's: it is told what the one that subscribed met
+      await expect(joined.unregister()).rejects.toThrow(told);
+      expect(held.has(first)).toBe(false);
+      expect(asked.unregistered).toEqual([{ cancel: true }]);
+
+      await first('again', hearing('again'));
+      expect(asked.requests).toEqual(['s for news', 'again for news']);
+    }
   });
 
   test('a registration without a callback is a programmer error, and asks for nothing', async () => {
@@ -722,15 +757,18 @@ test.describe('createNotification', () => {
   });
 
   test('a notification asked for again by the same codecs goes by the rules and the unsubscribe of its own ask, and is read once', async () => {
+    const judgings: unknown[] = [];
     const left: string[] = [];
     const unsubscribeOf = (name: string) => {
-      return () => {
-        left.push(name);
+      return (callId: number, answer: string) => {
+        left.push(`${name} ${callId} ${answer}`);
 
         return Promise.resolve();
       };
     };
-    const rules = () => {
+    const rules = (_request: string, options?: IValidateOptions) => {
+      judgings.push(options?.failFast);
+
       return { more: 0, stopped: false, violations: [] };
     };
     const { copyOf, first, heard, hearing, one, second, two } = createCopies({
@@ -739,17 +777,18 @@ test.describe('createNotification', () => {
     const { serializer } = one;
     const unsubscribe = unsubscribeOf('its own');
     const again = copyOf({ serializer, unsubscribe });
-    const judged = copyOf({ serializer, unsubscribe, validate: rules });
+    const judged = copyOf({ failFast: false, serializer, unsubscribe, validate: rules });
     const failingFast = copyOf({ failFast: true, serializer, unsubscribe, validate: rules });
 
     // four asks that differ, and each again
     expect(new Set([first, again, judged, failingFast]).size).toBe(4);
     expect(copyOf({ serializer, unsubscribe })).toBe(again);
-    expect(copyOf({ failFast: false, serializer, unsubscribe, validate: rules })).toBe(judged);
+    expect(copyOf({ serializer, unsubscribe, validate: rules })).toBe(judged);
     expect(copyOf({ failFast: true, serializer, unsubscribe, validate: rules })).toBe(failingFast);
 
-    const registered = await again('again', hearing('again'));
+    const registered = await failingFast('failing fast', hearing('failing fast'));
     const joined = await first('first', hearing('first'));
+    const alike = await judged('judged', hearing('judged'));
 
     // of the second's codecs too
     const alongside = await second('second', hearing('second'));
@@ -758,15 +797,34 @@ test.describe('createNotification', () => {
       hearing('other')
     );
 
+    // the one that asks is judged, by its own rules, and none that joins it
+    expect(judgings).toEqual([true]);
+
     await first.trigger(encode('1'));
     expect([one.reads, two.reads]).toEqual([1, 1]);
-    expect(heard).toEqual(['again 1', 'first 1', 'second 1', 'other 1']);
+    expect(heard).toEqual(['failing fast 1', 'first 1', 'judged 1', 'second 1', 'other 1']);
 
-    for (const { unregister } of [registered, joined, alongside, other]) {
+    // the one that asked is out first: what it was given leaves all the same, by its call and its answer
+    for (const { unregister } of [registered, joined, alike, alongside, other]) {
+      expect(left).toEqual([]);
       await unregister();
     }
 
-    expect(left).toEqual(['its own']);
+    expect(left).toEqual(['its own 1 subscribed']);
+
+    // the next subscription goes by the ask of the one that makes it
+    for (const next of [first, judged]) {
+      const { unregister } = await next('next', hearing('next'));
+
+      await unregister();
+    }
+
+    expect(judgings).toEqual([true, false]);
+    expect(left).toEqual([
+      'its own 1 subscribed',
+      'the first 3 subscribed',
+      'its own 5 subscribed',
+    ]);
   });
 
   test('a copy nothing holds any more is let go of by the collector, and leaves the list as another is asked for', async () => {

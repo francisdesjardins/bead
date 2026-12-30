@@ -1,16 +1,21 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 
 namespace Bead;
 
-/// <summary>One copy of a notification as what it shares sees it, its types set aside.</summary>
-internal interface INotificationCopy : INotificationLike
+/// <summary>A handle of a notification as its router sees it, its types set aside.</summary>
+internal interface INotificationHandle : INotificationLike
 {
-    /// <summary>The one its router holds for every copy: the first asked for.</summary>
+    /// <summary>The one its router holds for every handle: the first given.</summary>
     INotificationLike Held { get; }
 
     /// <summary>What triggers the subscription asked for now, and no other: its router binds its call to it.</summary>
     Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Binding { get; }
+}
 
+/// <summary>One copy of a notification as what it shares sees it, its types set aside.</summary>
+internal interface INotificationCopy
+{
     /// <summary>Its three payloads, by which another asked for is one of its copies or is refused.</summary>
     NotificationPayloads Payloads { get; }
 
@@ -30,6 +35,9 @@ internal interface INotificationCallback
 {
     /// <summary>The copy it was registered on.</summary>
     INotificationCopy Copy { get; }
+
+    /// <summary>The handle it was registered on, held as long as it listens, so that the same ask is given it again.</summary>
+    INotificationHandle Handle { get; }
 
     /// <summary>Calls it with what its copy read.</summary>
     Task Call(INotificationReading read);
@@ -89,8 +97,8 @@ internal sealed class NotificationShared
 {
     private readonly NotificationSharing _sharing;
     private readonly Lock _gate = new();
-    // the first there from its making, for its router to hold
     private volatile INotificationCopy[] _copies = [];
+    private volatile INotificationLike? _held;
     // * one that ends is replaced as it does, by one that waits for what it has under way
     private volatile Subscription _current;
     private volatile Subscription _asked;
@@ -112,12 +120,17 @@ internal sealed class NotificationShared
         }
     }
 
-    // * what its router holds: the first copy, so a notification of one copy is held as it is given
-    public INotificationCopy Held
+    // * what its router holds: the first handle, so a notification asked for once is held as it is given
+    public INotificationLike Held
     {
         get
         {
-            return _copies[0];
+            return _held ?? throw new UnreachableException("a notification is given its first handle as it is made");
+        }
+
+        set
+        {
+            _held = value;
         }
     }
 
@@ -261,7 +274,7 @@ internal sealed class NotificationShared
         // never have been listened on
         lock (_gate)
         {
-            earliest = subscription.Callbacks is [var listening, ..] ? listening.Copy : subscription.Copy ?? Held;
+            earliest = subscription.Callbacks is [var listening, ..] ? listening.Copy : subscription.Copy ?? _copies[0];
 
             foreach (var callback in subscription.Callbacks)
             {
