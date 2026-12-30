@@ -7155,16 +7155,8 @@ async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its
 
             settled(stopping).await;
 
-            let told = if loss.as_ref().is_some_and(|loss| loss[0] == 0xE0) {
-                "was taken over"
-            } else {
-                "went down"
-            };
-
-            assert!(
-                failure_of(unwritten).await.contains(told),
-                "failed with its link"
-            );
+            // * no down told, so what is left fails by its stop, never by a loss
+            assert_eq!(failure_of(unwritten).await, "the link of ada stopped");
             assert_taken_read(&mut link.peer, (taken, unclean(is_tls))).await;
 
             if !is_ended {

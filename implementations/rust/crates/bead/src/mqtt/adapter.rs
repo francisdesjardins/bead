@@ -20,12 +20,14 @@
 //! UNSUBACK whose count of codes is not one, is a packet its client cannot read, awaited or not, in
 //! every phase (spec 15.29). Its Keep Alive, the shorter of its own and its CONNACK's Server Keep
 //! Alive, a PINGREQ unanswered for half of it losing its link, counts from the last packet written.
-//! Each message is handed on before its PUBACK, which goes once it is
-//! settled. One of `QoS` 2 is acknowledged and handed on to nobody, its link kept. A
+//! Each message is handed on before its PUBACK, which goes once it and each that came before it are
+//! settled (`MQTT-4.6.0-2`), or, once it is settled, at its stop's bound. One of `QoS` 2 is
+//! acknowledged and handed on to nobody, its link kept. A
 //! packet of a first byte its client does not read, one past its own Maximum Packet Size, read at
 //! its Remaining Length, or one its client cannot read, and over a WebSocket a text message, closes its network connection, no DISCONNECT, its link lost, its start
-//! failed before its CONNACK, its stop ended where it stopped, no down told, its will going, while
-//! its DISCONNECT is unwritten; read once that is written, the packet is dropped and ends nothing. A
+//! failed before its CONNACK, its stop ended where it stopped, its down told where it awaits a
+//! SUBACK or a PUBACK, its will going, while its DISCONNECT is unwritten; read once that is written,
+//! the packet is dropped and ends nothing. A
 //! DISCONNECT ends its link as it is read, by its Reason Code alone, its connection open or not:
 //! one of 0x8E tells its link taken over; any other end, lost.
 //!
@@ -538,10 +540,11 @@ impl MqttBrokerAdapter {
         self.shared.linked.load(Ordering::SeqCst) & 1 == 1
     }
 
-    /// The messages it handed its participant at least once that are not acknowledged yet. It falls
-    /// in its owner's next turn after a settle before its stop's DISCONNECT is asked, which writes
-    /// its PUBACK, or at its link's end. A message settled once its stop asked its DISCONNECT is
-    /// never acknowledged, and counts until its link ends.
+    /// The messages it handed its participant at least once that are not settled yet. It falls in its
+    /// owner's next turn after a settle before its stop's DISCONNECT is asked, whose PUBACK goes once
+    /// each message that came before it is settled (`MQTT-4.6.0-2`), or at its link's end. A message
+    /// settled once its stop asked its DISCONNECT is never acknowledged, and counts until its link
+    /// ends.
     #[must_use]
     pub fn unsettled(&self) -> u64 {
         self.shared.unsettled.load(Ordering::SeqCst)
@@ -1148,6 +1151,15 @@ impl AcknowledgementOrder {
         true
     }
 
+    // * what is left settled, in receive order, once nothing more can be: those unsettled left out
+    fn settled(&mut self) -> Vec<u16> {
+        self.pending
+            .drain(..)
+            .filter(|delivery| delivery.is_settled)
+            .map(|delivery| delivery.identifier)
+            .collect()
+    }
+
     fn next(&mut self) -> Option<u16> {
         if !self.pending.front()?.is_settled {
             return None;
@@ -1254,6 +1266,11 @@ impl Link {
     // answers a SUBSCRIBE before it ends the link for what is behind it. It names none: of several, any
     // may be the one
     fn refused_by_its_end(&mut self, id: &str) {
+        // * a subscription its stop lets go is neither held nor refused: it fails with its link
+        if self.is_stopping() {
+            return;
+        }
+
         let Some(first) = self.subscribing.values().map(|asked| asked.place).min() else {
             return;
         };
@@ -2957,9 +2974,9 @@ impl State {
 
     // ── Its stop ─────────────────────────────────────────────────────────────────────────────
 
-    // * its stop, once: no down told, a stop is no loss, and no publication taken from it; what it
-    // was handed sent first, what is left failed, each filter let go, what it handed on settled,
-    // then its DISCONNECT of 0x00
+    // * its stop, once: no publication taken from it, and no down told but where a SUBACK or a PUBACK
+    // it awaits is lost with its link; what it was handed sent first, what is left failed, each filter
+    // let go, what it handed on settled, then its DISCONNECT of 0x00
     fn stop(&mut self, done: oneshot::Sender<()>) {
         let shared = Arc::clone(&self.shared);
 
@@ -3179,6 +3196,12 @@ impl State {
 
         for (_, mut subscribing) in link.subscribing.drain() {
             subscribing.settle(Err(stopped.clone()));
+        }
+
+        // * nothing is settled once its DISCONNECT is asked: a message unsettled by now never has its
+        // PUBACK, and those settled behind it go
+        for identifier in link.acknowledgements.settled() {
+            link.send(write_puback(identifier));
         }
 
         // * over a WebSocket, its close of 1000 behind its DISCONNECT, then its broker's close
@@ -3415,6 +3438,13 @@ impl State {
                 && (!link.in_flight.is_empty()
                     || link.subscribing.values().any(|held| held.reply.is_some())));
         let End { reason, ending } = end;
+        // * a loss its stop does not tell fails nothing in its own words: what is left fails as that
+        // stop does (spec 15.24)
+        let reason = if link.is_stopping() && !tell_loss {
+            shared.stopped()
+        } else {
+            reason
+        };
 
         self.identifiers = link.next_identifier;
 
