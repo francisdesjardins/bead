@@ -25,6 +25,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
   or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
   names both services and the type. Rename one service or change what the output selects.
+- A TypeScript project with `types: []`, a page's for example, compiles against the package without
+  `@types/node` or `skipLibCheck`. Only `websocket-server` and `websocket-transport-server` still need
+  Node's types.
 - A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
   every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
   at the former path and names any files it leaves because they differ.
