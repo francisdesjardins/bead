@@ -9,14 +9,15 @@
 #[path = "players/conversation.rs"]
 mod conversation;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use bead::internal::{CallEnding, NotificationSeries, RouterMetrics, router_metrics_of};
 use bead::testing::{files, instants};
 use bead::{
-    MetricsRegistry, MetricsRegistryOptions, Procedure, ProcedureSeries, ProtocolCode, RouterSide,
+    MetricFamily, MetricFamilyOptions, MetricReading, MetricSample, MetricsRegistry,
+    MetricsRegistryOptions, Procedure, ProcedureSeries, ProtocolCode, RouterSide,
 };
 use libtest_mimic::{Arguments, Failed, Trial};
 use serde::Deserialize;
@@ -52,6 +53,34 @@ struct Count {
     microseconds: Option<u64>,
 }
 
+/// A family the application declares, taken or refused (`spec/debugging.md` 7.8).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Family {
+    #[serde(rename = "as")]
+    declared_as: String,
+    name: String,
+    help: String,
+    label_names: Option<Vec<String>>,
+    refused: Option<String>,
+}
+
+/// A sample the application hands: a value JSON has no number for by its name.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sample {
+    value: Value,
+    labels: Option<BTreeMap<String, String>>,
+}
+
+/// What the application hands to the exposition of one family.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reading {
+    family: String,
+    samples: Vec<Sample>,
+}
+
 /// A registry played on its own.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -67,6 +96,8 @@ struct Exposition {
     routers: Vec<String>,
     declarations: Vec<Declaration>,
     counts: Vec<Count>,
+    families: Option<Vec<Family>>,
+    readings: Option<Vec<Reading>>,
     exposition: Vec<String>,
 }
 
@@ -239,6 +270,82 @@ fn count(entry: &Count, (routers, declared): (&[RouterMetrics], &Declared)) -> R
     Ok(())
 }
 
+// the families the file declares, each refused as it says or held, by its name
+fn families_of(
+    registry: &MetricsRegistry,
+    families: &[Family],
+) -> Result<HashMap<String, MetricFamily>, Failed> {
+    let mut held = HashMap::new();
+
+    for family in families {
+        let mut options = MetricFamilyOptions::new(family.help.as_str());
+
+        options.label_names.clone_from(&family.label_names);
+
+        let outcome = match family.declared_as.as_str() {
+            "gauge" => registry.declare_gauge(&family.name, &options),
+            "counter" => registry.declare_counter(&family.name, &options),
+            other => return Err(format!("{other} is no family's type").into()),
+        };
+
+        match (&family.refused, outcome) {
+            (None, Ok(declared)) if declared.name() == family.name => {
+                held.insert(family.name.clone(), declared);
+            }
+            (Some(reason), Err(error)) if error.message().ends_with(&format!(": {reason}")) => {}
+            (refused, outcome) => {
+                return Err(format!(
+                    "{:?}: {outcome:?}, where the file says {refused:?}",
+                    family.name
+                )
+                .into());
+            }
+        }
+    }
+
+    Ok(held)
+}
+
+fn sample_of(sample: &Sample) -> Result<MetricSample, Failed> {
+    let value = match sample.value.as_str() {
+        Some("NaN") => f64::NAN,
+        Some("+Inf") => f64::INFINITY,
+        Some("-Inf") => f64::NEG_INFINITY,
+        _ => sample.value.as_f64().ok_or("a value is a double")?,
+    };
+
+    Ok(sample
+        .labels
+        .iter()
+        .flatten()
+        .fold(MetricSample::new(value), |held, (name, value)| {
+            held.label(name, value)
+        }))
+}
+
+// the exposition the entry asks for: one it hands nothing, asked with no reading
+fn text_of(registry: &MetricsRegistry, entry: &Exposition) -> Result<String, Failed> {
+    let families = families_of(registry, entry.families.as_deref().unwrap_or_default())?;
+    let Some(readings) = &entry.readings else {
+        return Ok(registry.exposition().text);
+    };
+    let readings = readings
+        .iter()
+        .map(|reading| {
+            let family = families.get(&reading.family).ok_or("a family declared")?;
+            let samples = reading
+                .samples
+                .iter()
+                .map(sample_of)
+                .collect::<Result<Vec<_>, _>>()?;
+
+            Ok(MetricReading::new(family, samples))
+        })
+        .collect::<Result<Vec<_>, Failed>>()?;
+
+    Ok(registry.exposition_with(&readings)?.text)
+}
+
 fn play(entry: &Exposition) -> Result<(), Failed> {
     let mut options = MetricsRegistryOptions::default();
 
@@ -260,7 +367,7 @@ fn play(entry: &Exposition) -> Result<(), Failed> {
         count(counted, (&routers, &declared))?;
     }
 
-    let written = registry.exposition().text;
+    let written = text_of(&registry, entry)?;
     let expected: String = entry
         .exposition
         .iter()

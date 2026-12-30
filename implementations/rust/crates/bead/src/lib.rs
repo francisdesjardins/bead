@@ -76,8 +76,9 @@ pub use credentials::{
     JwtKeySet, JwtSetKey, KeySetAnswer, KeySetAsk,
 };
 pub use debug::metrics::{
-    METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricsExposition, MetricsRegistry,
-    MetricsRegistryOptions, ProcedureSeries,
+    METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricFamily, MetricFamilyOptions,
+    MetricReading, MetricSample, MetricsExposition, MetricsRegistry, MetricsRegistryOptions,
+    ProcedureSeries,
 };
 pub use debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDebugListener};
 pub use debug::{

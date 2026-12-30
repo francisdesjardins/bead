@@ -1,6 +1,6 @@
 //! A registry of Bead's metrics (`spec/debugging.md` 7 to 12): what the routers given it count,
 //! summed, and its exposition in the Prometheus text format 0.0.4, byte for byte as both other
-//! sides write it. Bead opens no port.
+//! sides write it, an application's own gauges and counters in it. Bead opens no port.
 
 use core::fmt;
 use core::num::NonZeroU16;
@@ -11,6 +11,17 @@ use crate::envelope::constants::{FailureScope, ProtocolCode};
 use crate::failures::errors::ProgrammerError;
 use crate::failures::failure::Failure;
 use crate::service::identity::{Procedure, are_one_name};
+
+mod exposition_writer;
+mod families;
+mod readings;
+
+pub use families::{MetricFamily, MetricFamilyOptions};
+pub use readings::{MetricReading, MetricSample};
+
+use self::exposition_writer::{ExpositionText, ExpositionWriter, FamilyHead, label_value_of};
+use self::families::{DeclaredFamilies, FamilyType, MetricFamilies};
+use self::readings::{MetricReadings, ReadingsOf};
 
 #[cfg(test)]
 mod tests;
@@ -118,7 +129,7 @@ const ANSWERED_CODES: [ProtocolCode; 14] = [
     ProtocolCode::PROCEDURE_FAILED,
 ];
 
-/// A family: its name, its help, and its type.
+/// A family of Bead's: its name, its help, and its type; the exposition's own gauge is `readings`'.
 type Family = (&'static str, &'static str, &'static str);
 
 const CLIENT_DURATION: Family = (
@@ -687,8 +698,13 @@ impl State {
 
 /// A registry of Bead's metrics, which a router counts into once given it; one given to two
 /// routers sums them.
+///
+/// An application's own gauges and counters are declared on it, and written with Bead's by
+/// [`exposition_with`](Self::exposition_with).
 #[derive(Clone)]
 pub struct MetricsRegistry {
+    // the application's own (7.8), apart from the counts: neither waits for the other's lock
+    families: Arc<DeclaredFamilies>,
     state: Arc<Mutex<State>>,
 }
 
@@ -1045,14 +1061,6 @@ pub fn router_metrics_of(registry: &MetricsRegistry) -> RouterMetrics {
     registry.attach()
 }
 
-// a label's value as 0.0.4 writes one: `\`, `"` and line feed escaped
-fn label_value_of(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-}
-
 impl MetricsRegistry {
     /// A registry, its ceiling as `options` say.
     ///
@@ -1069,6 +1077,7 @@ impl MetricsRegistry {
         }
 
         Ok(Self {
+            families: Arc::default(),
             state: Arc::new(Mutex::new(State {
                 maximum,
                 ..State::default()
@@ -1109,13 +1118,70 @@ impl MetricsRegistry {
         }
     }
 
-    /// Every series it holds, written as Prometheus scrapes 0.0.4, with its media type.
+    /// Declares `name` a gauge of the application's own: a value that goes up and down, or a state as
+    /// 0 or 1.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`] for a name outside `[A-Za-z][A-Za-z0-9_]*`, one Bead or Prometheus keeps,
+    /// one the registry holds, a suffix of another type, a blank help, or a label no series can carry
+    /// (`spec/debugging.md` 7.8).
+    pub fn declare_gauge(
+        &self,
+        name: &str,
+        options: &MetricFamilyOptions,
+    ) -> Result<MetricFamily, ProgrammerError> {
+        self.families.declare(name, (FamilyType::Gauge, options))
+    }
+
+    /// Declares `name` a counter of the application's own, a name that ends in `_total`: a count that
+    /// only goes up, or starts again from 0.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`], as [`declare_gauge`](Self::declare_gauge) refuses.
+    pub fn declare_counter(
+        &self,
+        name: &str,
+        options: &MetricFamilyOptions,
+    ) -> Result<MetricFamily, ProgrammerError> {
+        self.families.declare(name, (FamilyType::Counter, options))
+    }
+
+    /// Every series of Bead's families, written as Prometheus scrapes 0.0.4, with its media type;
+    /// [`exposition_with`](Self::exposition_with) writes the application's own beside them.
     #[must_use]
     pub fn exposition(&self) -> MetricsExposition {
         MetricsExposition {
             content_type: METRICS_CONTENT_TYPE,
             text: self.snapshot().to_string(),
         }
+    }
+
+    /// Every series it holds, as [`exposition`](Self::exposition) writes them, and `readings`, the
+    /// samples of the families the application declared, each family among Bead's by its name.
+    ///
+    /// Readings made in one pass over what the application knows agree with each other. A sample at
+    /// fault is left out alone, counted in `bead_exposition_samples_left_out`
+    /// (`spec/debugging.md` 12.9).
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`] for a reading of a family another registry declared.
+    pub fn exposition_with(
+        &self,
+        readings: &[MetricReading],
+    ) -> Result<MetricsExposition, ProgrammerError> {
+        let snapshot = self.snapshot();
+        let mut text = ExpositionText::default();
+
+        snapshot.write_families(&mut text);
+        ReadingsOf(&*self.families).write(readings, &mut text)?;
+
+        Ok(MetricsExposition {
+            content_type: METRICS_CONTENT_TYPE,
+            text: text.to_string(),
+        })
     }
 
     fn snapshot(&self) -> ExpositionSnapshot {
@@ -1132,13 +1198,21 @@ impl MetricsRegistry {
 }
 
 impl fmt::Display for ExpositionSnapshot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = ExpositionText::default();
+
+        self.write_families(&mut text);
+        text.fmt(formatter)
+    }
+}
+
+impl ExpositionSnapshot {
     #[expect(
         clippy::too_many_lines,
         reason = "one exposition, its families in the order the text format writes them"
     )]
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn write_families<'text>(&self, writer: &mut impl ExpositionWriter<'text>) {
         let state = self;
-        let mut lines: Vec<String> = Vec::new();
         let notified_of = |entry: &Entry| entry.notified.and_then(|at| state.notifications.get(at));
         let labels_of = |key: Option<&(u16, u16)>| -> String {
             match key.and_then(|key| state.entries.get(key).map(|entry| (key.0, &entry.name))) {
@@ -1148,12 +1222,8 @@ impl fmt::Display for ExpositionSnapshot {
                 None => "rpc_method=\"_OTHER\"".to_owned(),
             }
         };
-        let mut write_family = |(name, help, family): Family, samples: Vec<String>| {
-            if !samples.is_empty() {
-                lines.push(format!("# HELP {name} {help}"));
-                lines.push(format!("# TYPE {name} {family}"));
-                lines.extend(samples);
-            }
+        let mut write_family = |(name, help, kind): Family, samples: Vec<String>| {
+            writer.write(FamilyHead { name, help, kind }, samples);
         };
         let call_series = |is_made: bool| -> Vec<(String, &CallReading)> {
             let mut series = Vec::new();
@@ -1326,11 +1396,5 @@ impl fmt::Display for ExpositionSnapshot {
         write_family(SERVER_DROPPED, drops(1, SERVER_DROPPED.0));
         write_family(client_durations.0, client_durations.1);
         write_family(server_durations.0, server_durations.1);
-
-        if lines.is_empty() {
-            Ok(())
-        } else {
-            writeln!(formatter, "{}", lines.join("\n"))
-        }
     }
 }

@@ -605,6 +605,38 @@ tells each envelope, and a broker participant's each parcel. Of a credential, th
 A `MetricsRegistry`, given to a client or a server as `metrics_registry`, counts calls, notifications and
 durations. Its `exposition()` gives the text Prometheus scrapes, for you to serve.
 
+The same text can carry gauges and counters of your application's own. Declare each family once on the
+registry, and hand its samples to `exposition_with`:
+
+```rust
+use bead::{
+    MetricFamilyOptions, MetricReading, MetricSample, MetricsRegistry, MetricsRegistryOptions,
+    ProgrammerError,
+};
+
+fn main() -> Result<(), ProgrammerError> {
+    let metrics = MetricsRegistry::new(&MetricsRegistryOptions::default())?;
+    let options = MetricFamilyOptions::new("How many jobs a queue holds, by queue.")
+        .label_names(vec!["queue".to_owned()]);
+    let jobs = metrics.declare_gauge("app_jobs", &options)?;
+    let queued = [("mail", 3.0), ("print", 0.0)];
+
+    let samples = queued.map(|(queue, count)| MetricSample::new(count).label("queue", queue));
+    let text = metrics
+        .exposition_with(&[MetricReading::new(&jobs, samples)])?
+        .text;
+
+    assert!(text.contains("app_jobs{queue=\"mail\"} 3\n"));
+
+    Ok(())
+}
+```
+
+A name or a label the format or Bead keeps is refused as it is declared, with the reason. The registry keeps
+no sample, so a value you no longer know is one you leave out. A sample at fault, such as one that misses a
+label, is left out alone, and `bead_exposition_samples_left_out` counts it by family
+([section 12.9](../../spec/debugging.md#12-the-exposition)).
+
 ## The runtime
 
 Bead runs on your application's tokio runtime and starts none of its own. Build its parts inside the runtime,

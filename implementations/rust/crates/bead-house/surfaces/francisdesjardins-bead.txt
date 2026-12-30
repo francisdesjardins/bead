@@ -69,6 +69,10 @@ crate
   use credentials::KeySetAsk
   use debug::metrics::METRICS_CONTENT_TYPE
   use debug::metrics::METRICS_REGISTRY_DEFAULTS
+  use debug::metrics::MetricFamily
+  use debug::metrics::MetricFamilyOptions
+  use debug::metrics::MetricReading
+  use debug::metrics::MetricSample
   use debug::metrics::MetricsExposition
   use debug::metrics::MetricsRegistry
   use debug::metrics::MetricsRegistryOptions
@@ -838,6 +842,10 @@ crate::debug
     fn keeps_envelope(&self, asked: EnvelopeAsked) -> bool
     implements Debug
 crate::debug::metrics
+  use families::MetricFamily
+  use families::MetricFamilyOptions
+  use readings::MetricReading
+  use readings::MetricSample
   const METRICS_CONTENT_TYPE: &str
   const METRICS_REGISTRY_DEFAULTS: MetricsRegistryOptions
   enum CallEnding #[non_exhaustive]
@@ -860,7 +868,10 @@ crate::debug::metrics
     derives Clone, Debug, Eq, PartialEq
   struct MetricsRegistry
     fn new(options: &MetricsRegistryOptions) -> Result<Self, ProgrammerError>
+    fn declare_gauge(&self, name: &str, options: &MetricFamilyOptions) -> Result<MetricFamily, ProgrammerError>
+    fn declare_counter(&self, name: &str, options: &MetricFamilyOptions) -> Result<MetricFamily, ProgrammerError>
     fn exposition(&self) -> MetricsExposition
+    fn exposition_with(&self, readings: &[MetricReading]) -> Result<MetricsExposition, ProgrammerError>
     implements Debug
     derives Clone
   struct ProcedureSeries
@@ -887,6 +898,25 @@ crate::debug::metrics
     fn declare_notification(&self, procedure: &Procedure) -> Result<NotificationSeries, ProgrammerError>
     derives Clone, Debug
   fn router_metrics_of(registry: &MetricsRegistry) -> RouterMetrics
+crate::debug::metrics::families
+  struct MetricFamilyOptions #[non_exhaustive]
+    pub help: String
+    pub label_names: Option<Vec<String>>
+    fn new<H: Into<String>>(help: H) -> Self
+    fn label_names(mut self, label_names: Vec<String>) -> Self
+    derives Clone, Debug, Eq, PartialEq
+  struct MetricFamily
+    fn name(&self) -> &str
+    implements Debug
+    derives Clone
+crate::debug::metrics::readings
+  struct MetricSample
+    const fn new(value: f64) -> Self
+    fn label<N: Into<String>, V: Into<String>>(mut self, name: N, value: V) -> Self
+    derives Clone, Debug, PartialEq
+  struct MetricReading
+    fn new<S: IntoIterator<Item = MetricSample>>(family: &MetricFamily, samples: S) -> Self
+    derives Clone, Debug
 crate::debug::participant
   enum ParcelVerdict #[non_exhaustive]
     Advisory
