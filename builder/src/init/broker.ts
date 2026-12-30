@@ -63,7 +63,8 @@ const PORTS: Readonly<Record<BrokerKind, number>> = Object.freeze({ mqtt: 1883, 
 
 /**
  * Mosquitto's configuration, under its dynamic security plugin, whose file of clients, roles and
- * default access its start script writes.
+ * default access its start script writes. Mosquitto 2.1.4 treats 65535 as 0, which warns about the
+ * receive quota on QoS 1 traffic. The participant's CONNECT sets the broker's outbound quota.
  */
 export const MOSQUITTO_CONF = `allow_anonymous false
 global_plugin /usr/lib/mosquitto_dynamic_security.so
@@ -76,7 +77,7 @@ log_type notice
 log_type information
 max_queued_messages 0
 max_queued_bytes 0
-max_inflight_messages 0
+max_inflight_messages 65534
 queue_qos0_messages false
 set_tcp_nodelay true
 

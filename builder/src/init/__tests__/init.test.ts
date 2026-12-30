@@ -2053,6 +2053,9 @@ test("writes a broker's compose.yaml, its scripts LF, .env drawing each password
   ]);
   expect(example).toContain('BEAD_MQTT_SERVER_USER=\n');
   expect(example).toContain('# BEAD_AMQP_MORE_CLIENTS=\n');
+  expect(readFileSync(join(folder, 'broker/mosquitto.conf'), 'utf8')).toContain(
+    '\nmax_inflight_messages 65534\n'
+  );
   expect(readFileSync(join(folder, '.gitattributes'), 'utf8')).toContain('broker/*.sh text eol=lf');
   expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toContain('.env');
 

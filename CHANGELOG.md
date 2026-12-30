@@ -17,6 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
+  a spurious receive-quota warning on QoS 1 traffic.
 - C# projects from `beadc init` take their Google.Protobuf version through Bead.Protobuf.
 - Whole beadc outputs include protobuf extensions of their messages when the extension is declared
   in a file nothing imports.
