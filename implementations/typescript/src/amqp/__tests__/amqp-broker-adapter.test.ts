@@ -4089,6 +4089,33 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([downs, adapter.isLinked]).toEqual([[{ isTakenOver: false }], false]);
   });
 
+  test("fails as stopped, once its AMQP stop has drained, an unsubscription that waits for a message not settled yet, though its stop waits for another name's DETACH", async () => {
+    // docs/support.md, Differences, "An application's own unsubscription whose DETACH has no answer
+    // as its AMQP 1.0 link stops"
+    const other = ['bead', 's', 'other'];
+    const adapter = adapterOf(script, { connectTimeout: 2_000 });
+    const { downs, messages } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+
+    await adapter.subscribe(NAME);
+    await adapter.subscribe(other);
+    script.policy.detach = ({ address }) => {
+      return address.endsWith('bead.s.other') ? 'hold' : 'answer';
+    };
+    (await senderOf(link, NAME_QUEUE)).send(dataOf(Uint8Array.of(1)));
+    await until(() => {
+      return messages.length === 1;
+    });
+
+    const leaving = adapter.unsubscribe(NAME);
+    const stopping = adapter.stop();
+
+    await expect(leaving).rejects.toThrow('the link of ada stopped');
+    messages[0]?.settle();
+    await stopping;
+    expect(downs).toEqual([]);
+  });
+
   test('lets a name go within one connectTimeout, what it handed on settled and its DETACH answered, and tells its link lost past it (spec 15.34, 15.37)', async () => {
     const adapter = adapterOf(script, { connectTimeout: 300 });
     const { downs, messages } = heardOf(adapter);

@@ -8331,41 +8331,221 @@ test.describe('createMqttBrokerAdapter', () => {
     await starting;
   });
 
-  // docs/support.md, Differences, "An application's own unsubscription without its UNSUBACK as its
-  // MQTT 5 link stops"
-  test('fails as stopped, ahead of its down, an unsubscription without its UNSUBACK as its MQTT link is lost at its stop beside a subscription awaited (spec 15.26)', async () => {
+  test("fails by its MQTT link's loss, behind its down, an unsubscription without its UNSUBACK at its stop beside a subscription awaited, or lets it go at an UNSUBACK that comes by then (spec 15.26)", async () => {
+    for (const isAnswered of [false, true]) {
+      await using peer = await createMqttScript();
+      const adapter = adapterOf(peer);
+      const link = await linkUp({ adapter, script: peer });
+      const order: string[] = [];
+
+      adapter.on('down', () => {
+        order.push('down');
+      });
+
+      const subscribing = failureOf(adapter.subscribe(NAME));
+
+      await link.next('subscribe');
+
+      const leaving = failureOf(adapter.unsubscribe(INBOX)).then((failure) => {
+        order.push('unsubscribe');
+
+        return failure;
+      });
+      const unsubscribe = await link.next('unsubscribe');
+      const stopping = adapter.stop().then(() => {
+        order.push('stop');
+      });
+
+      // * its stop's own, that of the subscription
+      await link.next('unsubscribe');
+      await sleep(BOUND_WAIT);
+      expect(order).toEqual([]);
+
+      if (isAnswered) {
+        link.write(unsubackBytes(unsubscribe));
+        expect(await leaving).toBeUndefined();
+      }
+
+      link.cut();
+      await stopping;
+      expect(order).toEqual(
+        isAnswered ? ['unsubscribe', 'down', 'stop'] : ['down', 'unsubscribe', 'stop']
+      );
+
+      if (!isAnswered) {
+        expect(await leaving).toMatchObject({ message: 'the link of ada went down' });
+      }
+
+      expect(await subscribing).toMatchObject({
+        message: expect.stringContaining('the link of ada went down'),
+      });
+    }
+  });
+
+  test('settles its MQTT stop behind a subscription without its SUBACK and an unsubscription without its UNSUBACK, failed as stopped as its broker ends its side on the DISCONNECT (spec 15.26)', async () => {
+    for (let round = 0; round < 20; round += 1) {
+      await using peer = await createMqttScript();
+      const adapter = adapterOf(peer);
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+      const order: unknown[] = [];
+
+      void failureOf(adapter.subscribe(NAME)).then((failure) => {
+        order.push(failure);
+      });
+      await link.next('subscribe');
+      void failureOf(adapter.unsubscribe(INBOX)).then((failure) => {
+        order.push(failure);
+      });
+      await link.next('unsubscribe');
+
+      const stopping = adapter.stop();
+
+      // * its stop's own, that of the subscription
+      link.write(unsubackBytes(await link.next('unsubscribe')));
+      await stopping;
+      order.push('stop');
+      expect(order).toEqual([
+        expect.objectContaining({ message: 'the link of ada stopped' }),
+        expect.objectContaining({ message: 'the link of ada stopped' }),
+        'stop',
+      ]);
+      expect(downs).toEqual([]);
+    }
+  });
+
+  test("sends its MQTT stop's DISCONNECT ahead of an UNSUBACK its application awaits, whose unsubscription fails at its own connectTimeout, or as stopped where its link ends first (spec 15.26, 15.27)", async () => {
+    // * its broker's UNSUBACK behind that DISCONNECT, no word of it taken: its connectTimeout from its
+    // UNSUBSCRIBE, or its link's end 5 seconds after its DISCONNECT
+    for (const { connectTimeout, left, said } of [
+      {
+        connectTimeout: 2_000,
+        left: 1_500,
+        said: 'the subscription of ada to bead/s/interop had no UNSUBACK within 2000 ms, its connectTimeout',
+      },
+      { connectTimeout: 30_000, left: 5_000, said: 'the link of ada stopped' },
+    ]) {
+      await using peer = await createMqttScript({ isHalfOpen: true });
+      const clock = createTestClock();
+      const adapter = adapterOf(peer, { connectTimeout, [PLATFORM]: clock });
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+      const leaving = failureOf(adapter.unsubscribe(NAME));
+      const leave = { isSettled: false };
+
+      void leaving.then(() => {
+        leave.isSettled = true;
+      });
+
+      const unsubscribe = await link.next('unsubscribe');
+
+      await clock.tickAsync(500);
+
+      const stop = watched(adapter.stop());
+
+      // * its clock standing: no wait of its stop's ended
+      await link.next('disconnect');
+      link.write(unsubackBytes(unsubscribe));
+      await until(() => {
+        return duesOn(clock).includes(5_000);
+      });
+      await clock.tickAsync(left - 1);
+      await sleep(BOUND_WAIT);
+      expect(leave.isSettled, said).toBe(false);
+      await clock.tickAsync(1);
+      expect(await leaving).toMatchObject({ message: said });
+      link.end();
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+      expect(downs).toEqual([]);
+    }
+  });
+
+  test('takes at its MQTT stop the word of an UNSUBACK behind a message its application has not settled, 0x00 or 0x87 (spec 15.26, 15.27)', async () => {
+    for (const { code, said } of [
+      { code: 0x00, said: undefined },
+      {
+        code: 0x87,
+        said: expect.objectContaining({
+          message: expect.stringMatching(
+            /^the broker of ada refused to let the subscription to bead\/s\/interop go: 0x87/
+          ),
+        }),
+      },
+    ]) {
+      await using peer = await createMqttScript();
+      const adapter = adapterOf(peer);
+      const { messages } = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+      const leaving = failureOf(adapter.unsubscribe(NAME));
+      const { messageId } = await link.next('unsubscribe');
+
+      link.write(inboxBytes(9));
+      await until(() => {
+        return messages.length === 1;
+      });
+
+      const stop = watched(adapter.stop());
+
+      link.write(Uint8Array.from(ackBytes(11, { codes: [code], identifier: messageId ?? 0 })));
+      expect(await leaving).toEqual(said);
+      expect(stop.isSettled, 'held by the message left unsettled').toBe(false);
+      messages[0]?.settle();
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+      expect(cmdsOf(link)).toEqual(['connect', 'unsubscribe', 'puback', 'disconnect']);
+    }
+  });
+
+  test('lets a subscription go over MQTT on an UNSUBACK behind a message its application has not settled, and holds the one asked again behind it (spec 15.27)', async () => {
     await using peer = await createMqttScript();
     const adapter = adapterOf(peer);
+    const { messages } = heardOf(adapter);
     const link = await linkUp({ adapter, script: peer });
-    const order: string[] = [];
+    const subscribing = adapter.subscribe(NAME);
 
-    adapter.on('down', () => {
-      order.push('down');
+    await subackOf(link, 1);
+    await subscribing;
+
+    const leaving = adapter.unsubscribe(NAME);
+    const unsubscribe = await link.next('unsubscribe');
+
+    link.write(inboxBytes(9));
+    await until(() => {
+      return messages.length === 1;
     });
+    link.write(unsubackBytes(unsubscribe));
+    await leaving;
 
-    const subscribing = failureOf(adapter.subscribe(NAME));
+    const again = adapter.subscribe(NAME);
 
-    await link.next('subscribe');
+    await subackOf(link, 1);
+    await again;
+    messages[0]?.settle();
+    await link.next('puback');
 
-    const leaving = failureOf(adapter.unsubscribe(INBOX)).then((failure) => {
-      order.push('unsubscribe');
+    // * the one asked again let go at its stop: that UNSUBACK took the first alone
+    expect(await unsubackedOf(link, adapter.stop())).toEqual(['bead/s/interop']);
+  });
 
-      return failure;
+  // docs/support.md, Differences, "An UNSUBACK behind an MQTT 5 message not handed on yet"
+  test('fails at its connectTimeout an unsubscription whose UNSUBACK comes behind an MQTT message not handed on yet, one before it left unsettled', async () => {
+    await using peer = await createMqttScript();
+    const adapter = adapterOf(peer, { connectTimeout: 1_000 });
+    const { messages } = heardOf(adapter);
+    const link = await linkUp({ adapter, script: peer });
+    const leaving = failureOf(adapter.unsubscribe(NAME));
+    const unsubscribe = await link.next('unsubscribe');
+
+    link.write(Buffer.concat([inboxBytes(9), inboxBytes(10), unsubackBytes(unsubscribe)]));
+    expect(await leaving).toMatchObject({
+      message: expect.stringContaining('had no UNSUBACK within 1000 ms, its connectTimeout'),
     });
-
-    await link.next('unsubscribe');
-
-    const stopping = adapter.stop();
-
-    // * its stop's own, that of the subscription
-    await link.next('unsubscribe');
-    expect(await leaving).toMatchObject({ message: 'the link of ada stopped' });
-    link.cut();
-    await stopping;
-    expect(order).toEqual(['unsubscribe', 'down']);
-    expect(await subscribing).toMatchObject({
-      message: expect.stringContaining('the link of ada went down'),
+    expect(messages, 'the second held behind the first').toHaveLength(1);
+    messages[0]?.settle();
+    await until(() => {
+      return messages.length === 2;
     });
+    messages[1]?.settle();
+    await adapter.stop();
   });
 
   test('fails as stopped, no down told, what is left as its MQTT link is lost at its stop with no SUBACK nor PUBACK awaited, or once its DISCONNECT is asked (spec 15.24, 15.26)', async () => {
@@ -8413,6 +8593,29 @@ test.describe('createMqttBrokerAdapter', () => {
         link.cut();
         expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
         expect(await publishing.at(-1)).toMatchObject({ message: 'the link of ada stopped' });
+        expect(downs, 'its stop settled behind any').toEqual([]);
+      })(),
+      // * a publication at most once left unwritten, its stop held by a message left unsettled
+      (async () => {
+        await using peer = await createMqttScript();
+        const adapter = adapterOf(peer, { delivery: 'at-most-once' });
+        const { downs } = heardOf(adapter);
+        const link = await linkUp({ adapter, script: peer });
+
+        link.write(inboxBytes(9));
+        await until(() => {
+          return adapter.unsettled === 1;
+        });
+        link.pause();
+
+        const { unwritten } = await stallOf(adapter);
+        const stop = watched(adapter.stop());
+
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled, 'held by the message left unsettled').toBe(false);
+        link.cut();
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        expect(await unwritten).toMatchObject({ message: 'the link of ada stopped' });
         expect(downs, 'its stop settled behind any').toEqual([]);
       })(),
     ]);
