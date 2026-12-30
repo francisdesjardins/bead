@@ -5,6 +5,7 @@
     reason = "threads that block and runtimes that end, as an application's do beside its router"
 )]
 
+use core::fmt;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::collections::BTreeMap;
@@ -17,9 +18,10 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::locked;
 use crate::envelope::constants::{ProcedureKind, ProtocolCode};
-use crate::envelope::payloads::TextCodec;
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::envelope::{Envelope, RequestHeader};
 use crate::failures::errors::{CallError, ProgrammerError, ResolverError};
+use crate::failures::violations::Judged;
 use crate::router::types::{BoxFuture, RouterError};
 use crate::server::{Server, ServerOptions, SessionManager};
 use crate::service::identity::Procedure;
@@ -989,15 +991,49 @@ fn a_callback_that_takes_another_registration_away_as_it_drops_waits_on_no_lock(
     }
 }
 
+// text, with something of the application's held
+struct Holding {
+    _held: Held,
+}
+
+impl fmt::Debug for Holding {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Holding").finish_non_exhaustive()
+    }
+}
+
+impl PayloadCodec for Holding {
+    type Value = String;
+
+    fn decode(&self, bytes: &Bytes) -> Result<String, CodecRefusal> {
+        TextCodec.decode(bytes)
+    }
+
+    fn encode(&self, value: &String) -> Result<Bytes, CodecRefusal> {
+        TextCodec.encode(value)
+    }
+
+    fn encoding(&self) -> &'static str {
+        "text"
+    }
+}
+
 #[tokio::test]
 async fn a_client_dropped_lets_go_of_the_notifications_it_made() {
     let pair = paired().await;
-    let (kept, gone) = plain();
-    let mut dependencies =
-        NotificationDependencies::new(RequestDependencies::new(TextCodec, TextCodec), TextCodec);
+    let ((kept, gone), (rules, forgotten), (leaving, left)) = (plain(), plain(), plain());
+    let mut dependencies = NotificationDependencies::new(
+        RequestDependencies::new(TextCodec, TextCodec),
+        Holding { _held: kept },
+    );
 
+    dependencies.validate = Some(Arc::new(move |_, _| {
+        let _kept = &rules;
+
+        Ok(Judged::default())
+    }));
     dependencies.unsubscribe = Some(Arc::new(move |_, _| {
-        let _kept = &kept;
+        let _kept = &leaving;
 
         Box::pin(async { Ok(()) })
     }));
@@ -1007,6 +1043,9 @@ async fn a_client_dropped_lets_go_of_the_notifications_it_made() {
             .get_notification(&news(31), dependencies)
             .expect("its notification"),
     );
+    // the rules and the `unsubscribe` of an ask are its handle's, its codecs its copy's
+    let_go(&forgotten).await;
+    let_go(&left).await;
     pair.client.dispose().await.expect("disposed");
     assert!(!gone.is_cancelled(), "kept for its manager's life");
     drop(pair);

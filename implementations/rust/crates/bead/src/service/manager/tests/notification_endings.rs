@@ -20,7 +20,7 @@ use crate::router::client::RouterClientOptions;
 use crate::router::types::{ResolvedRequestOptions, RouterRequest};
 use crate::service::manager::{
     NotificationDependencies, RegistrationOptions, RouterLike, ServiceManager,
-    ServiceManagerOptions, ServiceRouter,
+    ServiceManagerOptions, ServiceRouter, Unsubscribe,
 };
 use crate::testing::service_port::FakeRouter;
 use crate::transport::ReadyState;
@@ -328,6 +328,70 @@ async fn a_registration_its_unsubscribe_makes_waits_for_the_last_one_to_leave_th
     fixture.clock.settle().await;
     assert_eq!(*locked(&heard), ["news"]);
     fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn an_unsubscribe_that_throws_as_it_is_called_or_later_fails_the_leave_alone_and_the_next_registration_asks_anew()
+ {
+    // a panic is its throw (decision 0044)
+    let throwing: [(&str, Unsubscribe<String>); 2] = [
+        (
+            "an unsubscribe panicked: at once",
+            Arc::new(|_, _| panic!("at once")),
+        ),
+        (
+            "an unsubscribe panicked: later",
+            Arc::new(|_, _| Box::pin(async { panic!("later") })),
+        ),
+    ];
+
+    for (told, unsubscribe) in throwing {
+        let fixture = ClientFixture::new();
+        let mut dependencies = NotificationDependencies::new(
+            RequestDependencies::new(TextCodec, TextCodec),
+            TextCodec,
+        );
+
+        dependencies.unsubscribe = Some(unsubscribe);
+
+        let subscribing = fixture
+            .manager
+            .get_notification(&procedure(), dependencies)
+            .expect("declared");
+        let joining = notification(&fixture);
+        let first = subscribed(&fixture, (&subscribing, callback(&Heard::default(), ""))).await;
+        let last = joining
+            .register(
+                "s".to_owned(),
+                callback(&Heard::default(), ""),
+                &RegistrationOptions::default(),
+            )
+            .await
+            .expect("joined");
+
+        first.unregister().await.expect("out");
+
+        // the last out is another ask's: it is told what the one that subscribed met
+        let refused = last.unregister().await.expect_err("its unsubscribe failed");
+
+        assert_eq!(refused.to_string(), told);
+        fixture.clock.settle().await;
+        assert!(!fixture.router.has_notification(&joining.as_like()));
+        assert_eq!(
+            fixture
+                .transport
+                .envelopes()
+                .iter()
+                .filter(|envelope| matches!(envelope, Envelope::Cancel { .. }))
+                .count(),
+            1
+        );
+
+        let _again = subscribed(&fixture, (&joining, callback(&Heard::default(), ""))).await;
+
+        assert_eq!(requests(&fixture).len(), 2);
+        fixture.router.dispose().await.expect("disposed");
+    }
 }
 
 #[tokio::test]
