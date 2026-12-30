@@ -217,6 +217,11 @@ where
     fn message(&self) -> Option<&str> {
         Some(&self.schema.root().full_name)
     }
+
+    // its schema is its type's
+    fn is_same_codec(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 // ── Dynamic ───────────────────────────────────────────────────────────────────
@@ -298,7 +303,7 @@ impl PayloadCodec for DynamicCodec {
         Some(&self.schema.root().full_name)
     }
 
-    fn is_same_schema(&self, other: &Self) -> bool {
+    fn is_same_codec(&self, other: &Self) -> bool {
         Arc::ptr_eq(self.schema.pool(), other.schema.pool())
             && self.schema.message() == other.schema.message()
     }

@@ -141,13 +141,13 @@ public sealed partial class ReadmeTests
             }
             if (block.Code.StartsWith("// * Bead opens no port", StringComparison.Ordinal))
             {
-                var program = Parse(ReadGuideBlock(GettingStarted, "using System.Runtime.InteropServices;"));
-                var lifetime = program.GetRoot(TestContext.Current.CancellationToken).DescendantNodes()
+                var program = Parse(ReadGuideBlock(GettingStarted, "using System.Text.Json;"));
+                var hostedService = program.GetRoot(TestContext.Current.CancellationToken).DescendantNodes()
                     .OfType<ClassDeclarationSyntax>().Single(type =>
                     {
-                        return type.Identifier.ValueText == "QuietLifetime";
+                        return type.Identifier.ValueText == "StationSocket";
                     });
-                sources.Add(Parse(lifetime.ToFullString()));
+                sources.Add(Parse(hostedService.ToFullString()));
             }
 
             var app = CSharpCompilation.Create("CookbookExample", sources, guideReferences, options);
@@ -228,7 +228,7 @@ public sealed partial class ReadmeTests
             "var notify = new HelloNotifiers" =>
                 ("HelloServer hello = default!;\nHello.Dependencies dependencies = default!;", ""),
             "// * Bead opens no port for its metrics: the application serves the registry's text where it likes" =>
-                ("var metrics = new MetricsRegistry();", ""),
+                ("var metrics = new MetricsRegistry();\nWebSocketServer<string> server = default!;", ""),
             "application.MapGet(\"/metrics\", async () =>" =>
                 ("WebApplication application = default!;\nvar metrics = new MetricsRegistry();\nWebSocketServer<string> server = default!;", ""),
             "// the transport's gauges, beside the metrics: messageBytes is what messages partway hold, under" =>

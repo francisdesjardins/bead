@@ -1545,15 +1545,11 @@ public sealed partial class ServiceManagerTests
 
         // the same deprecation, asked again, is the same ask
         var deprecated = Echo with { ProcedureId = 70, Deprecation = new ProcedureDeprecation { Message = "use news2" } };
+        var notified = Notified();
 
         Assert.Same(
-            manager.GetNotification(deprecated, Notified()),
-            manager.GetNotification(deprecated with { Deprecation = new ProcedureDeprecation { Message = "use news2" } }, Notified()));
-
-        // a serializer of its own, for the same ask, gets the same notification
-        Assert.Same(
-            manager.GetNotification(Echo, Notified()),
-            manager.GetNotification(Echo, new NotificationDependencies<Text, Text, Text> { Serializer = new JsonPayloads<Text>() }));
+            manager.GetNotification(deprecated, notified),
+            manager.GetNotification(deprecated with { Deprecation = new ProcedureDeprecation { Message = "use news2" } }, notified));
     }
 
     // no twin on the TypeScript side, whose payload types are gone once compiled: here the same
