@@ -3098,12 +3098,6 @@ impl State {
             publication.reply.send(Err(stopped.clone())).ok();
         }
 
-        for unsubscribing in link.unsubscribing.values_mut() {
-            if let Some(reply) = unsubscribing.reply.take() {
-                reply.send(Err(stopped.clone())).ok();
-            }
-        }
-
         // ! one filter a packet: one UNSUBSCRIBE of them all may pass its CONNACK's Maximum Packet
         // Size, which its broker ends the link for, its will published
         let mut filters: Vec<String> = Vec::new();
