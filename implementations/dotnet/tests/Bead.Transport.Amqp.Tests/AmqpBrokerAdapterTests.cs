@@ -1244,7 +1244,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             };
             var from = link.Frames.Count;
 
-            script.Holding = isAsked;
+            // ! the ATTACH that follows an answered BEGIN is held with it: answered before the END, it grants the name
+            script.Holding = (frame) =>
+            {
+                return isAsked(frame) || (path > 3 && frame.Performative is Attach);
+            };
 
             var refused = path is 0 or 4
                 ? participant.Server(new BrokerTransportServerOptions { Names = ["denied"] }).Start()
