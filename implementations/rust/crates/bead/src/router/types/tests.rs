@@ -18,6 +18,11 @@ fn tells_a_client_s_address_in_one_text_its_ip_or_its_participant_s_id() {
         "an IPv4-mapped one in section 15.12's one form"
     );
     assert_eq!(
+        IpClientAddress::new("::ffff:192.0.2.7".parse().expect("an IP address")),
+        IpClientAddress::new("192.0.2.7".parse().expect("an IP address")),
+        "and held in it, which an admission compares"
+    );
+    assert_eq!(
         ClientAddress::Broker(BrokerClientAddress::new("ada", "BROKER")).text(),
         "ada",
         "a participant's id"

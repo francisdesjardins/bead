@@ -809,10 +809,13 @@ pub struct IpClientAddress {
 }
 
 impl IpClientAddress {
-    /// The client's address, `address`.
+    /// The client's address, `address`, an IPv4-mapped one as its IPv4 address: the one form of
+    /// spec 15.12, which an admission compares.
     #[must_use]
     pub const fn new(address: IpAddr) -> Self {
-        Self { address }
+        Self {
+            address: address.to_canonical(),
+        }
     }
 }
 
