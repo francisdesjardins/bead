@@ -1,5 +1,7 @@
 using System.Threading.Channels;
+using Bead.Codecs.V1;
 using Google.Protobuf;
+using Google.Protobuf.WellKnownTypes;
 using Alone = Bead.Protobuf.Tests.Codec.Alone;
 using Copied = Bead.Protobuf.Tests.Copy.Toned;
 using Toned = Bead.Protobuf.Tests.Codec.Toned;
@@ -44,6 +46,50 @@ public sealed class NotificationCopiesTests
             });
     }
 
+    // whether a registration of the message `other` holds joins the one of the message `one` holds
+    private static async Task<bool> IsJoined<T>(string one, string other)
+        where T : IMessage<T>, new()
+    {
+        await using var transport = new MemoryTransportServer();
+        await using var server = new Server<string>(transport);
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient());
+        var described = Described<T>();
+        var served = new ServiceServer<News>([described]);
+
+        served.On(described, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        served.Offer(server);
+        await transport.Start();
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = transport, CancellationToken = Cancelled });
+
+        var notification = new ServiceClient<News>([described], client).NotificationOf(described);
+
+        await using var first = await Registering(one);
+
+        try
+        {
+            await using var second = await Registering(other);
+
+            return true;
+        }
+        catch (DifferentRequestException)
+        {
+            return false;
+        }
+
+        Task<INotificationRegistration> Registering(string hex)
+        {
+            var request = ProtoCodecs.Of<T>().Decode(Convert.FromHexString(hex.Replace(" ", "", StringComparison.Ordinal)));
+
+            return notification.Register(request, (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        }
+    }
+
     // definition
 
     [Fact]
@@ -74,7 +120,14 @@ public sealed class NotificationCopiesTests
         {
             await heard.Writer.WriteAsync($"first {toned.Word}", Cancelled);
         }).WaitAsync(Patience, Cancelled);
-        await using var also = await second.Register(new Copied { Word = "two" }, async (copied) =>
+        await Assert.ThrowsAsync<DifferentRequestException>(() =>
+        {
+            return second.Register(new Copied { Word = "two" }, (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        });
+        await using var also = await second.Register(new Copied { Word = "one" }, async (copied) =>
         {
             await heard.Writer.WriteAsync($"second {copied.Word}", Cancelled);
         }).WaitAsync(Patience, Cancelled);
@@ -86,7 +139,6 @@ public sealed class NotificationCopiesTests
             await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled),
         });
 
-        // the first to register asks for both: what the second gives goes nowhere
         asked.Writer.Complete();
         Assert.Equal(["one"], await asked.Reader.ReadAllAsync(Cancelled).ToListAsync(Cancelled));
 
@@ -95,6 +147,88 @@ public sealed class NotificationCopiesTests
         {
             return new ServiceClient<News>([Described<Alone>()], client);
         }).Message);
+    }
+
+    [Fact]
+    public async Task Two_client_sides_of_a_request_with_a_map_join_when_it_is_filled_in_two_orders()
+    {
+        await using var transport = new MemoryTransportServer();
+        await using var server = new Server<string>(transport);
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient());
+        var asked = 0;
+        var described = Described<Struct>();
+        var served = new ServiceServer<News>([described]);
+
+        served.On(described, (request, response) =>
+        {
+            Interlocked.Increment(ref asked);
+
+            return response.Answer(request.Payload);
+        });
+        served.Offer(server);
+        await transport.Start();
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = transport, CancellationToken = Cancelled });
+
+        await using var first = await Asking("a", "b", "c");
+        await using var second = await Asking("c", "b", "a");
+
+        await Assert.ThrowsAsync<DifferentRequestException>(() =>
+        {
+            return Asking("a");
+        });
+        Assert.Equal(1, asked);
+
+        Task<INotificationRegistration> Asking(params string[] names)
+        {
+            var side = Described<Struct>();
+            var given = new Struct();
+
+            foreach (var name in names)
+            {
+                given.Fields.Add(name, Value.ForString(name));
+            }
+
+            return new ServiceClient<News>([side], client).NotificationOf(side).Register(given, (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    // Probe of `spec/codecs.proto`: each request read from its bytes, so its maps are filled in their order
+    [Theory]
+    // a map, then one in a message, in a map's message and in a group
+    [InlineData("82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02", "82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01", true)]
+    [InlineData("1A 10 82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02", "1A 10 82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01", true)]
+    [InlineData("62 15 0A 01 78 12 10 82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02", "62 15 0A 01 78 12 10 82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01", true)]
+    [InlineData("6B 82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02 6C", "6B 82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01 6C", true)]
+    // each key's value the other's
+    [InlineData("82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02", "82 01 05 0A 01 61 10 02 82 01 05 0A 01 62 10 01", false)]
+    // a field of its own presence, and a message, left unset or set to what they are by default
+    [InlineData("", "70 00", false)]
+    [InlineData("", "1A 00", false)]
+    // a field its message does not declare
+    [InlineData("10 01", "10 01 F8 07 01", false)]
+    [InlineData("10 01 F8 07 01", "10 01 F8 07 01", true)]
+    public async Task Two_protobuf_requests_are_the_same_when_what_they_write_differs_by_the_order_of_their_maps_alone(string one, string other, bool isSame)
+    {
+        Assert.Equal(isSame, await IsJoined<Probe>(one, other));
+    }
+
+    // a double set in a oneof is written whatever it holds; one of no presence is not at its default, which
+    // Google.Protobuf takes -0 for: neither side of a wire can tell those two apart
+    [Theory]
+    [InlineData("11 00 00 00 00 00 00 F8 7F", "11 00 00 00 00 00 00 F8 7F", true)]
+    [InlineData("11 00 00 00 00 00 00 00 80", "11 00 00 00 00 00 00 00 00", false)]
+    public async Task Two_doubles_of_two_requests_are_the_same_when_their_bits_are(string one, string other, bool isSame)
+    {
+        Assert.Equal(isSame, await IsJoined<Value>(one, other));
+    }
+
+    [Fact]
+    public async Task A_double_of_minus_zero_and_one_of_zero_with_no_presence_are_one_request_where_the_library_writes_neither()
+    {
+        Assert.True(await IsJoined<DoubleValue>("09 00 00 00 00 00 00 00 80", ""));
     }
 
     // the codecs of each are made anew, and are one: what they do not read is told once
@@ -216,10 +350,18 @@ public sealed class NotificationCopiesTests
         {
             await told.Writer.WriteAsync($"second {copied.Word} {copied.Note}", Cancelled);
         }).WaitAsync(Patience, Cancelled);
+        // the older cannot write that field, so its request is another
+        await Assert.ThrowsAsync<DifferentRequestException>(() =>
+        {
+            return first.Register(new Toned { Word = "news" }, (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        });
         await using var also = await first.Register(new Toned(), async (toned) =>
         {
             await told.Writer.WriteAsync($"first {toned.Word}", Cancelled);
-        }).WaitAsync(Patience, Cancelled);
+        }, new RegistrationOptions { JoinExisting = true }).WaitAsync(Patience, Cancelled);
 
         await served.NotifierOf(offered)(new Copied { Word = "news", Note = "more" }).WaitAsync(Patience, Cancelled);
 

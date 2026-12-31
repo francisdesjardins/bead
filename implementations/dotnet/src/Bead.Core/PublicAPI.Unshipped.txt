@@ -1,1 +1,6 @@
 #nullable enable
+Bead.DifferentRequestException
+Bead.DifferentRequestException.DifferentRequestException(Bead.Procedure! procedure) -> void
+Bead.DifferentRequestException.Procedure.get -> Bead.Procedure!
+Bead.RegistrationOptions.JoinExisting.get -> bool
+Bead.RegistrationOptions.JoinExisting.init -> void

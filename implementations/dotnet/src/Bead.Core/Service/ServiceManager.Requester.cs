@@ -162,6 +162,12 @@ public sealed partial class ServiceManager
             }
         }
 
+        // what a trace tells of a payload: as it was given, for the request of a registration
+        private static object? TracedOf(object serializer, object? payload)
+        {
+            return serializer is IGivenRequest given ? given.Traced : payload;
+        }
+
         // one call — a request, a command, or the request that subscribes a notification: its options
         // as its maker resolved them, the defaults applied, its trace, the request, the close on
         // timeout, and its result decoded; a timeout refused fails as the options are resolved, and a
@@ -186,7 +192,7 @@ public sealed partial class ServiceManager
                     ConnectionHandle = options.ConnectionHandle,
                     Options = options with { Credential = null },
                     Started = _trace.StartedNow(),
-                    Tx = payload,
+                    Tx = TracedOf(serializer, payload),
                 }))
                 : null;
 

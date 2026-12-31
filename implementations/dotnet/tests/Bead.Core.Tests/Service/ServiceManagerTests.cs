@@ -579,11 +579,11 @@ public sealed partial class ServiceManagerTests
 
         Assert.Equal(["first news", "second news"], heard);
 
-        // left, then held again by another way than a registration
+        // left, then held again by another way than a registration, whose request is not known
         await first.Unregister().WaitAsync(Patience, Cancelled);
         await second.Unregister().WaitAsync(Patience, Cancelled);
         await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
-        await notification.Register(new Text("subscribe"), HeardBy(heard, "third")).WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("subscribe"), HeardBy(heard, "third"), Joining).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         Assert.Single(router.Requests);
@@ -605,7 +605,7 @@ public sealed partial class ServiceManagerTests
         };
 
         var first = notification.Register(new Text("a"), HeardBy(heard, "a"));
-        var second = notification.Register(new Text("b"), HeardBy(heard, "b"));
+        var second = notification.Register(new Text("a"), HeardBy(heard, "b"));
 
         answered.SetResult(ResultOf(Encode(new Text("a"))));
         await Task.WhenAll(first, second).WaitAsync(Patience, Cancelled);
@@ -1135,7 +1135,7 @@ public sealed partial class ServiceManagerTests
         };
 
         // held by the router, its request in flight
-        Task[] before = [notification.Register(new Text("s"), Unheard), notification.Register(new Text("beside"), Unheard)];
+        Task[] before = [notification.Register(new Text("s"), Unheard), notification.Register(new Text("s"), Unheard)];
 
         router.Drop();
         answered.SetResult(ResultOf(Encode(new Text("ok"))));
@@ -1442,7 +1442,7 @@ public sealed partial class ServiceManagerTests
         // the router holds it now, and is still subscribing
         Assert.True(router.Holds(Echo.Address));
 
-        var second = notification.Register(new Text("b"), Unheard);
+        var second = notification.Register(new Text("a"), Unheard);
         var ordered = second.ContinueWith((completed) =>
         {
             Assert.True(completed.IsCompletedSuccessfully);
@@ -1931,6 +1931,12 @@ public sealed partial class ServiceManagerTests
         public Task<RouterResult> Request(ReadOnlyMemory<byte> payload, RouterRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+
+            // as a router does: a value its rules refuse is a call that fails, and never goes
+            if (request.Refusal is { } refusal)
+            {
+                return Task.FromException<RouterResult>(new FailureException(refusal, new FailureException.Raised(FailureOrigin.Local, Side)));
+            }
 
             lock (_gate)
             {

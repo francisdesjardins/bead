@@ -27,6 +27,32 @@ internal interface IMessageCodec
 {
     /// <summary>Its message's full name.</summary>
     string Message { get; }
+
+    /// <summary>
+    /// <paramref name="payload"/>, which it wrote, with each map's entries in the order of their keys: protobuf
+    /// leaves that order to a writer (Encoding, "Maps"), so two writings of one message can differ by it.
+    /// </summary>
+    ReadOnlyMemory<byte> InOrder(ReadOnlyMemory<byte> payload);
+}
+
+/// <summary>A payload as a codec wrote it, and that codec where it is a protobuf message's.</summary>
+internal readonly record struct WrittenPayload(ReadOnlyMemory<byte> Bytes, IMessageCodec? Codec)
+{
+    /// <summary>
+    /// Whether <paramref name="other"/> says the same to who reads it: the same bytes, or the same once each
+    /// protobuf map's entries are in one order.
+    /// </summary>
+    public bool IsSameAs(WrittenPayload other)
+    {
+        // putting entries in order changes no length
+        return Bytes.Span.SequenceEqual(other.Bytes.Span)
+            || (Bytes.Length == other.Bytes.Length && InOrder().Span.SequenceEqual(other.InOrder().Span));
+    }
+
+    private ReadOnlyMemory<byte> InOrder()
+    {
+        return Codec is null ? Bytes : Codec.InOrder(Bytes);
+    }
 }
 
 /// <summary>What a payload is told apart by: its message's full name where its codec names one, else its type.</summary>

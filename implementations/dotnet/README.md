@@ -407,12 +407,17 @@ listener of `Error` that gives it what a client's router or its transport report
 notification once your callback's task has completed. Without one, callbacks start in order and can overlap.
 [The specification, section 11](../../spec/spec.md#11-subscriptions-and-pacing) says what a paced queue keeps.
 
-A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
-sends no request, so its payload goes nowhere. A callback of another client side built on the same client,
-of the same revision of the contract, joins it too, so two client sides that ask for different things take a
-client each. A notification asked for again at another revision is refused, so a side of another revision
-takes a client of its own. If the first registration fails or is cancelled before it is answered, the ones
-that joined it meanwhile fail with it. Register them again.
+A client subscribes to a procedure once. While that subscription stands, a second callback that gives the
+same request joins it, and sends nothing. One that gives a different request is refused with a
+`DifferentRequestException`, and the subscription goes on. To ask for something else, unregister the first
+callbacks, or use a second client to hear both. To hear what is already subscribed, whatever it asked for,
+pass `new RegistrationOptions { JoinExisting = true }`. A callback of another client side built on the same
+client, of the same revision of the contract, goes by the same rule. A notification asked for again at
+another revision is refused, so a side of another revision takes a client of its own.
+
+If the first registration fails or is cancelled before it is answered, the ones that joined it meanwhile fail
+with it. Register them again. Once you cancel the first, wait for its task to complete before
+you ask for something else: until then, a different request is refused.
 
 A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except over HTTP. `RouterLimits` sets
 the bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends

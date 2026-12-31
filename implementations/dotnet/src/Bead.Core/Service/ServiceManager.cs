@@ -849,7 +849,8 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     /// callbacks share one subscription, and each hears what its own copy reads. A serializer given
     /// here hides its codecs, so its payloads are told by their types. The first registration of any
     /// copy subscribes for them all, by the rules of its ask, and the last one taken away leaves by the
-    /// <c>Unsubscribe</c> of that ask; the payloads given to the others go nowhere. Asked for
+    /// <c>Unsubscribe</c> of that ask. A registration whose request differs from the one that subscribed
+    /// is refused, unless it says to join. Asked for
     /// differently, of other payloads or at another window, it is an
     /// <see cref="InvalidOperationException"/>, after the side and spec 16.10's reasons. Asked for on
     /// a server's router, which notifies, it is an
@@ -958,20 +959,19 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         var shared = copy.Shared;
         var procedure = shared.Procedure;
         var series = _router.DeclareRequester(procedure);
-        // ! its own ask's: the codecs its copy reads the notifications by, with the rules of this ask. A server
-        // writes both in the form it was asked in
-        var serializer = dependencies.Serializer;
 
         return new Notification<TRequest, TResponse, TNotification>(copy, (dependencies, Subscribe));
 
-        async Task<(uint CallId, TResponse Response)> Subscribe(TRequest payload, RegistrationOptions? registration)
+        // ! `written` is its own ask's: the codecs its copy reads the notifications by, with the rules of this
+        // ask. A server writes both in the form it was asked in
+        async Task<(uint CallId, TResponse Response)> Subscribe(WrittenRequest<TRequest, TResponse> written, RegistrationOptions? registration)
         {
             // resolved as a request's, from the registration's own: no connection
             var options = _requester.OptionsOf(registration is { } asked
                 ? new RequestOptions { CancellationToken = asked.CancellationToken, Credential = asked.Credential, DestinationId = asked.DestinationId, Timeout = asked.Timeout }
                 : null);
 
-            return await _requester.CallOf(payload, (procedure, serializer, options, (DebugType.Request, shared.Held, series)));
+            return await _requester.CallOf(written.Given, (procedure, written, options, (DebugType.Request, shared.Held, series)));
         }
     }
 

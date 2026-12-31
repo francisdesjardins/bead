@@ -822,11 +822,12 @@ public sealed class NotificationTests : IDisposable
         await using var registered = await second.Register(JsonOf("null"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
         await using var joined = await first.Register(JsonOf("null"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
 
-        // the one that subscribes writes its own request, and reads its answer
+        // each writes its own request, which tells that both ask for the same; the one that subscribes
+        // reads its answer
         await Tick(1);
         Assert.Equal(["second 1", "first 1"], heard);
         Assert.Equal(["request", "result", "notification"], two.Calls);
-        Assert.Equal(["notification"], one.Calls);
+        Assert.Equal(["request", "notification"], one.Calls);
         Assert.Equal(1, Subscriptions());
 
         // a server notifies in the form it was asked in: one that joined and does not read it hears nothing
@@ -861,7 +862,7 @@ public sealed class NotificationTests : IDisposable
             return _errors.Count > 1;
         });
         Assert.Equal(["first 1"], heard);
-        Assert.Equal(["notification", "notification"], two.Calls);
+        Assert.Equal(["request", "notification", "notification"], two.Calls);
         Assert.Equal(1, Subscriptions());
 
         // left too, it asks in its own form as it registers again
@@ -876,7 +877,7 @@ public sealed class NotificationTests : IDisposable
             return heard.Count > 1;
         });
         Assert.Equal(["first 1", "second 3"], heard);
-        Assert.Equal(["notification", "notification", "request", "result", "notification"], two.Calls);
+        Assert.Equal(["request", "notification", "notification", "request", "result", "notification"], two.Calls);
         Assert.Equal(2, _errors.Count);
     }
 
@@ -1433,6 +1434,11 @@ public sealed class NotificationTests : IDisposable
         public ReadOnlyMemory<byte> Encode(T value)
         {
             return new JsonPayloads().Encode(reading.Write(value));
+        }
+
+        public ReadOnlyMemory<byte> InOrder(ReadOnlyMemory<byte> payload)
+        {
+            return payload;
         }
     }
 

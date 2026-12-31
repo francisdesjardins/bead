@@ -13,6 +13,26 @@ public sealed class DisconnectException : Exception
     }
 }
 
+/// <summary>
+/// A registration of a notification that is subscribed, or being subscribed, and not by its request:
+/// refused here, before anything is sent. The subscription goes on for those registered on it. Take
+/// their callbacks away first, or register with <see cref="RegistrationOptions.JoinExisting"/> to hear
+/// what that subscription hears.
+/// </summary>
+public sealed class DifferentRequestException : Exception
+{
+    /// <summary>A registration refused of the notification of <paramref name="procedure"/>.</summary>
+    public DifferentRequestException(Procedure procedure)
+        : base($"{procedure?.ProcedureName} is subscribed, or being subscribed, and not by this request: leave that subscription first, or join it as it is")
+    {
+        ArgumentNullException.ThrowIfNull(procedure);
+        Procedure = procedure;
+    }
+
+    /// <summary>The notification's procedure.</summary>
+    public Procedure Procedure { get; }
+}
+
 /// <summary>Where a procedure is: its service, and its own number in that service.</summary>
 /// <param name="ServiceId">The service, from 1.</param>
 /// <param name="ProcedureId">The procedure, from 1.</param>
@@ -362,14 +382,23 @@ public sealed record RegistrationOptions
     public uint? DestinationId { get; init; }
 
     /// <summary>
-    /// <see cref="Bead.Credential.None"/>, so that it subscribes in no session, as an anonymous
-    /// caller; any other is an <see cref="ArgumentException"/>. None by default, and its
-    /// subscription is its connection's.
+    /// <see cref="Bead.Credential.None"/>, so that its call presents no default of the client's and runs
+    /// in its connection's session, in none when the connection has none (spec 13.1); any other is an
+    /// <see cref="ArgumentException"/>. Given nothing, its call presents the client's default.
     /// </summary>
     public Credential? Credential { get; init; }
 
     /// <summary>What cancels the request.</summary>
     public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>
+    /// Joins the subscription there is, or the one under way, whatever request asked for it, and hears
+    /// what that one asked for, in the form its codec had the server write. Without it, a registration
+    /// whose request differs is refused with a <see cref="DifferentRequestException"/>, also while a first
+    /// one that its <see cref="CancellationToken"/> cancelled settles. With no subscription, it asks for one
+    /// by its own request.
+    /// </summary>
+    public bool JoinExisting { get; init; }
 }
 
 /// <summary>That a procedure is on its way out, and what to use instead, when it says.</summary>

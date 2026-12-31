@@ -72,6 +72,37 @@ internal readonly record struct NotificationPayloads
     }
 }
 
+/// <summary>What one registration asks for.</summary>
+internal sealed record NotificationAsk
+{
+    /// <summary>Whether it joins whatever subscription there is.</summary>
+    public required bool JoinsExisting { get; init; }
+
+    /// <summary>Has its rules judge its request as it was written, where it is the first.</summary>
+    public required Action Judge { get; init; }
+
+    /// <summary>Sends its own request where it is the first, and gives what unsubscribes.</summary>
+    public required Func<Task<Func<Task>?>> Subscribe { get; init; }
+
+    /// <summary>Why its request did not write, if it did not.</summary>
+    public required ExceptionDispatchInfo? Unwritten { get; init; }
+
+    /// <summary>What its request was written to; none where it did not write.</summary>
+    public required WrittenPayload? Written { get; init; }
+
+    /// <summary>Why it cannot join a subscription asked for by <paramref name="held"/>, none where that is not known; null when it can.</summary>
+    public Exception? RefusalOf(WrittenPayload? held, Procedure procedure)
+    {
+        return JoinsExisting || IsSameAs(held) ? null : Unwritten?.SourceException ?? new DifferentRequestException(procedure);
+    }
+
+    /// <summary>Whether it asks for what <paramref name="held"/> asked for.</summary>
+    public bool IsSameAs(WrittenPayload? held)
+    {
+        return held is { } known && Written is { } asked && known.IsSameAs(asked);
+    }
+}
+
 /// <summary>What a notification is made with beside its payloads.</summary>
 internal sealed record NotificationSharing
 {
@@ -203,8 +234,7 @@ internal sealed class NotificationShared
         }
     }
 
-    // `subscribe` sends the callback's own request where it is the first, and gives what unsubscribes
-    public Task<INotificationRegistration> Register(INotificationCallback callback, Func<Task<Func<Task>?>> subscribe)
+    public Task<INotificationRegistration> Register(INotificationCallback callback, NotificationAsk ask)
     {
         Subscription joined;
         Task<Exception?> underWay;
@@ -217,12 +247,26 @@ internal sealed class NotificationShared
             joined = _current;
             underWay = joined.UnderWay;
 
+            // ! held no more, with nothing under way: its application let go of it by hand. Those registered
+            // on that subscription asked for it, not for what another request asks for
+            if (underWay.IsCompleted && joined.Callbacks.Count > 0 && !ask.IsSameAs(joined.Request) && !Router.HasNotification(Held))
+            {
+                End(joined);
+                joined = _current;
+            }
+
             if (underWay.IsCompleted ? !Router.HasNotification(Held) : joined.Copy is null)
             {
                 asked = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
                 joined.UnderWay = asked.Task;
                 joined.Copy = callback.Copy;
+                joined.Request = ask.Written;
                 joined.HasAsked = false;
+            }
+            else if (ask.RefusalOf(joined.Request, Procedure) is { } refusal)
+            {
+                // ! before it listens: one refused hears nothing
+                return Task.FromException<INotificationRegistration>(refusal);
             }
 
             // listening first, so a notification the registration lets through is not lost
@@ -243,10 +287,12 @@ internal sealed class NotificationShared
 
         async Task Asking()
         {
+            // ! before any wait: its caller may change it after
+            ask.Judge();
             await underWay;
             _asked = joined;
 
-            var refused = await Subscribing(joined, subscribe);
+            var refused = await Subscribing(joined, ask.Subscribe);
 
             // ! in one hold of the gate: a caller told that it was refused can subscribe by hand at once. With
             // this one still in its place, its callback would be refused, or hear nothing and not be told
@@ -437,8 +483,8 @@ internal sealed class NotificationShared
     }
 
     // the one request that subscribes, held by the router before it is asked for, so a notification
-    // sent right behind the answer is heard: why it was refused, if it was. It presents no credential:
-    // its subscription is the connection's, whichever registration asks it
+    // sent right behind the answer is heard: why it was refused, if it was. It presents its client's
+    // default credential, unless its registration gives none
     private async Task<Exception?> Subscribing(Subscription subscription, Func<Task<Func<Task>?>> subscribe)
     {
         try
@@ -598,6 +644,10 @@ internal sealed class NotificationShared
 
         // the copy whose request subscribes; none until a callback asks
         public INotificationCopy? Copy { get; set; }
+
+        // what the request that subscribes was written to; none where it is not known, as for one the
+        // application had the router hold by hand
+        public WrittenPayload? Request { get; set; }
 
         // what the next one waits for, and why it was refused if it was: its request, then its leave. It
         // never fails

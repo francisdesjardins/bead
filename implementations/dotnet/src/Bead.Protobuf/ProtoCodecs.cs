@@ -74,6 +74,24 @@ public static class ProtoCodecs
 
             return ReadBack(value.ToByteArray(), value.Descriptor);
         }
+
+        // ! for a comparison alone: what Encode writes keeps its library's order. Read by the library, and
+        // not by Decode, which drops a closed enum's undeclared number: two of them are two requests
+        public ReadOnlyMemory<byte> InOrder(ReadOnlyMemory<byte> payload)
+        {
+            var message = new T();
+
+            ReadFramed(message, (payload, Bound));
+
+            var ordered = new byte[message.CalculateSize()];
+
+            using (var output = new CodedOutputStream(ordered) { Deterministic = true })
+            {
+                message.WriteTo(output);
+            }
+
+            return ordered;
+        }
     }
 
     /// <summary>
@@ -135,17 +153,24 @@ public static class ProtoCodecs
             ? ProtoRecords.Filtered(bytes.Span, message.Descriptor)
             : bytes;
 
+        ReadFramed(message, (read, bound));
+    }
+
+    private static void ReadFramed(IMessage message, (ReadOnlyMemory<byte> Bytes, int Bound) given)
+    {
+        var (bytes, bound) = given;
+
         // ! read as a message field holds one, after its length: the library then refuses a message
         // that ends before its bytes do, as its own parse of bytes does and its parse of a stream
         // does not
-        var framed = new byte[CodedOutputStream.ComputeLengthSize(read.Length) + read.Length];
+        var framed = new byte[CodedOutputStream.ComputeLengthSize(bytes.Length) + bytes.Length];
 
         using (var output = new CodedOutputStream(framed))
         {
-            output.WriteLength(read.Length);
+            output.WriteLength(bytes.Length);
         }
 
-        read.Span.CopyTo(framed.AsSpan(framed.Length - read.Length));
+        bytes.Span.CopyTo(framed.AsSpan(framed.Length - bytes.Length));
 
         using var stream = new MemoryStream(framed, writable: false);
         using var input = CodedInputStream.CreateWithLimits(stream, int.MaxValue, bound);

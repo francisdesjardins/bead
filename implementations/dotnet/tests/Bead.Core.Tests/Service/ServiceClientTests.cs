@@ -523,14 +523,14 @@ public sealed class ServiceClientTests
 
         // joining a subscription sends no request, so nothing is judged
         await using var subscribed = await Registering(first, "flash");
-        await using var joined = await Registering(second, "");
+        await using var joined = await Registering(second, "", new RegistrationOptions { JoinExisting = true });
 
-        static Task<INotificationRegistration> Registering(ServiceClient<CheckedProcedures> client, string payload)
+        static Task<INotificationRegistration> Registering(ServiceClient<CheckedProcedures> client, string payload, RegistrationOptions? options = null)
         {
             return client.NotificationOf(CheckedProcedures.News).Register(payload, (_) =>
             {
                 return Task.CompletedTask;
-            }).WaitAsync(Patience, Cancelled);
+            }, options).WaitAsync(Patience, Cancelled);
         }
 
         static async Task<(ushort Code, FailureOrigin Origin)> RefusedBy(ServiceClient<CheckedProcedures> client)

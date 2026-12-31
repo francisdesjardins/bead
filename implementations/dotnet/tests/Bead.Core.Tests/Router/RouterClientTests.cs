@@ -1387,12 +1387,21 @@ public sealed partial class RouterClientTests
 
         await router.RegisterNotification(notification).WaitAsync(Patience, Cancelled);
         await Told(ResultOf(3), router.Request(ReadOnlyMemory<byte>.Empty, RequestOf(notification)));
+
+        // what was asked for by hand is not known to the notification
+        await Assert.ThrowsAsync<DifferentRequestException>(() =>
+        {
+            return notification.Register("", (_) =>
+            {
+                return Task.CompletedTask;
+            }).WaitAsync(Patience, Cancelled);
+        });
         await notification.Register("", (text) =>
         {
             heard += text;
 
             return Task.CompletedTask;
-        }).WaitAsync(Patience, Cancelled);
+        }, new RegistrationOptions { JoinExisting = true }).WaitAsync(Patience, Cancelled);
         transport.Deliver(NotificationOf(3, (byte)'a'));
         await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
         await callbacks.WhenIdle().WaitAsync(Patience, Cancelled);
@@ -1835,12 +1844,20 @@ public sealed partial class RouterClientTests
     [Fact]
     public async Task A_registration_whose_connection_is_replaced_as_it_asks_opens_no_subscription_on_the_next()
     {
-        var transport = new ScriptedTransport { Clock = new FakeTimeProvider() };
+        var clock = new HeardTimeProvider();
+        var transport = new ScriptedTransport { Clock = clock };
         using var router = new RouterClient(transport);
-        var notification = new ServiceManager(router).GetNotification(Service, new NotificationDependencies<string, string, string>
+        var manager = new ServiceManager(router);
+        var notification = manager.GetNotification(Service, new NotificationDependencies<string, string, string>
         {
-            Serializer = new Replacing(transport),
+            Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
         });
+
+        // a call traced reads the clock as it is made, past the last look at whether its notification was dropped
+        manager.Debug += (_, _) =>
+        {
+        };
+        clock.Read = transport.Replace;
 
         await Assert.ThrowsAsync<DisconnectException>(() =>
         {
@@ -4209,24 +4226,19 @@ public sealed partial class RouterClientTests
         }
     }
 
-    // a codec that writes its request as its connection is replaced
-    private sealed class Replacing(ScriptedTransport transport) : INotificationSerializerClient<string, string, string>
+    // a clock that says it is read, once
+    private sealed class HeardTimeProvider : FakeTimeProvider
     {
-        public ReadOnlyMemory<byte> Encode(string request)
-        {
-            transport.Replace();
+        public Action? Read { get; set; }
 
-            return ReadOnlyMemory<byte>.Empty;
-        }
-
-        public string Decode(ReadOnlyMemory<byte> response)
+        public override DateTimeOffset GetUtcNow()
         {
-            return "";
-        }
+            var read = Read;
 
-        public string DecodeNotification(ReadOnlyMemory<byte> notification)
-        {
-            return "";
+            Read = null;
+            read?.Invoke();
+
+            return base.GetUtcNow();
         }
     }
 
