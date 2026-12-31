@@ -16,7 +16,11 @@ public abstract record ClientAddress
     internal abstract string Text { get; }
 
     /// <summary>The client's address of spec 15.12, which every client behind it shares.</summary>
-    /// <param name="Address">The IP address, in the one form of section 15.12.</param>
+    /// <param name="Address">
+    /// The IP address, in the one form of section 15.12: an IPv4-mapped address is written as its IPv4
+    /// address, or an admission that compares it misses it. Neither a router nor an in-memory connect
+    /// judges it.
+    /// </param>
     public sealed record Ip(string Address) : ClientAddress
     {
         internal override string Text

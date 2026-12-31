@@ -5440,6 +5440,56 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             secured);
     }
 
+    // spec 15.1
+    [Fact]
+    public async Task Hands_on_with_no_address_a_call_that_comes_over_a_Unix_socket_its_connection_kept()
+    {
+        // the peer metadata of a Unix socket is scripted, while Kestrel parses each request on a real one
+        await using var scripted = new HttpTransportServer(new HttpTransportServerOptions { Hosts = ["bead.test"] });
+        var handed = new ConcurrentQueue<(ClientAddress? ClientAddress, string ConnectionHandle)>();
+
+        scripted.Message += (message, connectionHandle) =>
+        {
+            handed.Enqueue((message.ClientAddress, connectionHandle));
+            _ = scripted.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, 1), false), connectionHandle);
+        };
+        scripted.Built += (application) =>
+        {
+            application.Use((context, next) =>
+            {
+                if (context.Request.Headers.ContainsKey("x-fixture-unix"))
+                {
+                    context.Connection.RemoteIpAddress = null;
+                }
+
+                return next(context);
+            });
+        };
+
+        var scriptedPort = (await scripted.Start(Loopback with { CancellationToken = Cancelled })).Port;
+
+        async Task<Head> Asked(string fields, byte[] body)
+        {
+            using var socket = await Wire.Open(scriptedPort);
+
+            await socket.Write($"POST /bead HTTP/1.1\r\nHost: bead.test\r\nContent-Type: {HttpTransport.MediaType}\r\n{fields}Content-Length: {body.Length}\r\n\r\n");
+            await socket.Write(body);
+
+            return (await socket.Read()).Head;
+        }
+
+        var drew = await Asked("", []);
+
+        Assert.Equal(201, drew.Status);
+
+        var held = Assert.Single(scripted.Clients).ConnectionHandle;
+        var answered = await Asked($"X-Fixture-Unix: 1\r\n{HttpTransport.ConnectionTokenHeader}: {drew.Headers[HttpTransport.ConnectionTokenHeader]}\r\n", EnvelopeOf(EnvelopeKind.Request, 1));
+
+        Assert.Equal(200, answered.Status);
+        Assert.Equal([(null, held)], handed);
+        Assert.Equal([held], HandlesOf(scripted.Clients));
+    }
+
     // spec 15.12
     [Fact]
     public async Task Takes_a_client_s_address_from_X_Forwarded_For_only_from_a_proxy_it_names_and_bounds_the_connections_of_each_address()

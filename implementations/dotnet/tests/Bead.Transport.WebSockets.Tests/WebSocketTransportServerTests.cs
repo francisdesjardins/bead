@@ -1416,6 +1416,28 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         Assert.True(_connections.Reader.Count == 0);
     }
 
+    // spec 15.1
+    [Fact]
+    public async Task Refuses_an_upgrade_over_a_Unix_socket_400_marked_malformed_which_tells_no_address()
+    {
+        // the peer metadata of a Unix socket is scripted, while Kestrel parses the upgrade on a real one
+        var scripted = new WebSocketTransportServer(new WebSocketTransportServerOptions { Hosts = ["bead.test"], Clock = new FakeTimeProvider(Now) });
+
+        scripted.Built += (application) =>
+        {
+            application.Use((context, next) =>
+            {
+                context.Connection.RemoteIpAddress = null;
+
+                return next(context);
+            });
+        };
+        await Start(scripted);
+
+        await AssertAnswered([HandshakeOf("GET / HTTP/1.1")], (400, RefusedWith(WebSocketRefusals.Malformed)));
+        Assert.True(_connections.Reader.Count == 0);
+    }
+
     [Fact]
     public async Task Answers_426_to_an_upgrade_of_a_version_but_13_or_of_none_marked_version_refused_naming_version_13_and_websocket_before_its_key_and_its_origin_are_judged()
     {

@@ -1042,16 +1042,17 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
             return;
         }
 
-        // ! a guard: what the judgement takes Kestrel upgrades, and its accept throws on any other
-        if (!context.WebSockets.IsWebSocketRequest)
+        // ! two guards: what the judgement takes Kestrel upgrades, and its accept throws on any other;
+        // and a Unix socket, which Kestrel's configuration may name, tells no address to name a
+        // connection by, as the HTTP transport's connect finds
+        if (!context.WebSockets.IsWebSocketRequest || AddressOf(context) is not { } address)
         {
             await Refuse(context, WebSocketHandshake.Malformed);
 
             return;
         }
 
-        var address = AddressOf(context);
-        var place = new Place(address ?? "");
+        var place = new Place(address);
 
         if (!TakePlace(place.Address))
         {
@@ -1062,7 +1063,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
 
         try
         {
-            await Upgrade(context, (address, place));
+            await Upgrade(context, place);
         }
         finally
         {
@@ -1071,9 +1072,8 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
     }
 
     // an upgrade judged and given its place: its connection, until its socket closes
-    private async Task Upgrade(HttpContext context, (string? Address, Place Place) client)
+    private async Task Upgrade(HttpContext context, Place place)
     {
-        var (address, place) = client;
         var ip = place.Address;
 
         // ! an upgrade that carries an Origin is a page's, whose browser writes its own
@@ -1139,7 +1139,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         }
 
         // its connection's, one for every envelope it brings
-        var clientAddress = address is null ? null : new ClientAddress.Ip(address);
+        var clientAddress = new ClientAddress.Ip(ip);
         Exception? failure = null;
 
         try
