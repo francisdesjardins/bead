@@ -27,9 +27,10 @@ from the same folder:
 | call a gateway with the generated client  | `Bead.Transcoding`              |
 | build on the core, or stay in memory      | `Bead.Core`                     |
 
-Give every Bead package one version, and raise them together. NuGet lets you raise one alone. With
-`Bead.Transcoding` raised and `Bead.Transcoding.Http` left behind, the project builds with no warning, and the
-gateway answers 400 for each failure that your contract gives another status.
+Give every Bead package one version, and raise them together: each takes the others at its own version alone, and
+NuGet tells you of a mix as it restores. With `Bead.Transcoding` raised and `Bead.Transcoding.Http` left behind,
+it is the warning NU1608. The project still builds, and the gateway answers 400 for each failure that your
+contract gives another status.
 
 A package's namespace is its name without the owner's prefix, and `Bead.Core`'s is `Bead`. The two transports
 and the gateway bring ASP.NET Core's framework with them, since each serves on Kestrel.

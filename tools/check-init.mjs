@@ -80,6 +80,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { drawPassword } from './broker-fixture.mjs';
+import { holdPackages } from './check-packages.mjs';
 import { freePortOf, isPortTaken } from './free-port.mjs';
 import {
   brokenOf,
@@ -839,8 +840,8 @@ const packTypeScript = (root, release, version, logs) => {
   return tarball;
 };
 
-// each C# package, as a release packs it, under `release`
-const packCSharp = (root, release, logs) => {
+// each C# package, as a release packs it and holds it, under `release`
+const packCSharp = (root, release, version, logs) => {
   const folder = join(root, 'implementations/dotnet');
   const out = join(release, 'nupkg');
   const projects = readdirSync(join(folder, 'src'), { withFileTypes: true }).flatMap((entry) => {
@@ -857,6 +858,8 @@ const packCSharp = (root, release, logs) => {
       { cwd: folder, env: DOTNET_ENV }
     );
   }
+
+  holdPackages(out, version);
 
   return out;
 };
@@ -2054,7 +2057,7 @@ const main = async () => {
       return packTypeScript(ROOT, release, version, logs);
     }),
     nupkg: once(() => {
-      return packCSharp(ROOT, release, logs);
+      return packCSharp(ROOT, release, version, logs);
     }),
     mirror,
     envOf: (row) => {

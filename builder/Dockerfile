@@ -54,7 +54,7 @@ WORKDIR /bead/builder
 COPY builder/protoc.json ./
 COPY builder/tools/fetch-protoc.mjs tools/
 # ! at its place beside builder/, as the fetch tools import it by its relative path
-COPY tools/fetch-pinned.mjs /bead/tools/
+COPY tools/fetch-pinned.mjs tools/zip.mjs /bead/tools/
 RUN node tools/fetch-protoc.mjs && mv ".protoc/$(node -p "require('./protoc.json').version")" /opt/protoc
 
 # protoc-gen-buffa, by its one pin, which writes a Rust output's messages (decision 0051):
