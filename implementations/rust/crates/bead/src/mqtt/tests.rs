@@ -5852,6 +5852,52 @@ async fn ends_its_start_once_stopped_as_its_password_is_asked_and_links_at_the_n
     adapter.stop().await;
 }
 
+// spec 15.26
+#[tokio::test]
+async fn settles_its_mqtt_stop_though_the_caller_of_a_start_it_fails_waits_for_it() {
+    for is_asking_password in [true, false] {
+        let script = script().await;
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        let mut options = options_of(&script);
+
+        if is_asking_password {
+            options.password = None;
+            options.password_provider = Some(provider_of(move |_signal| {
+                counted.fetch_add(1, Ordering::SeqCst);
+
+                Box::pin(core::future::pending())
+            }));
+        }
+
+        let adapter = adapter_of(&options);
+        let (stopping, stop) = tokio::sync::oneshot::channel();
+        let starting = adapter.start(BrokerStart::default());
+        let waited = spawn(async move {
+            let failed = starting.await.unwrap_err();
+            let stop: BoxFuture<()> = stop.await.unwrap();
+
+            stop.await;
+
+            message_of(&failed)
+        });
+        let mut held = None;
+
+        if is_asking_password {
+            until(|| asked.load(Ordering::SeqCst) == 1).await;
+        } else {
+            held = Some(script.link(PATIENCE).await.unwrap());
+        }
+
+        assert!(stopping.send(adapter.stop()).is_ok(), "waited for");
+
+        let said = within(waited).await.unwrap();
+
+        assert!(said.contains("stopped"), "{said}");
+        drop(held);
+    }
+}
+
 #[tokio::test]
 async fn ends_its_start_at_its_own_cancellation_as_its_password_is_asked() {
     let script = script().await;
