@@ -304,8 +304,9 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         return (claims.TryGetProperty("order", out var order) ? order : claims.GetProperty("sub")).GetString() ?? "";
     }
 
-    private async ValueTask<JsonElement?> Verified(string token, CancellationToken cancellationToken)
+    private async ValueTask<JsonElement?> Verified(AccessTokenVerificationRequest request, CancellationToken cancellationToken)
     {
+        var token = request.Token;
         if (token == "slow")
         {
             _subscribing.TrySetResult();

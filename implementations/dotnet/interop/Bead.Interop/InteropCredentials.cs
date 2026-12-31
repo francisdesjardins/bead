@@ -112,12 +112,14 @@ public static class InteropCredentials
                 },
                 MaximumWaitingCalls = keySet.GetProperty("maximumWaitingCalls").GetInt32(),
             },
-            Verify = (carried, _) =>
+            Verify = (request, _) =>
             {
+                var carried = request.Carried;
                 return Verify((carried, clock));
             },
-            VerifyAccessToken = (token, _) =>
+            VerifyAccessToken = (request, _) =>
             {
+                var token = request.Token;
                 return VerifyAccessToken((token, clock));
             },
         };

@@ -623,8 +623,9 @@ public sealed class WiringTests
         {
             Credentials = new Credentials
             {
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     verified.Add(carried);
 
                     return ValueTask.FromResult<ElsewhereSession?>(carried == Carried ? new ElsewhereSession { Id = "wired" } : null);

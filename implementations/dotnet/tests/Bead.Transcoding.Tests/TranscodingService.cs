@@ -108,8 +108,9 @@ internal sealed class TranscodingService : IAsyncDisposable
         {
             Credentials = new Credentials
             {
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     return ValueTask.FromResult(carried switch
                     {
                         "Bearer good" => new ElsewhereSession { Id = "ada" },

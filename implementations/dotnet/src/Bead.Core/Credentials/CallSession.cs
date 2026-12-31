@@ -188,6 +188,9 @@ public sealed record SessionRequest
     /// <summary>Its header, its credential among it.</summary>
     public required RequestHeader Header { get; init; }
 
+    /// <summary>The client's address read for this request, when its transport knows it (spec 15.1).</summary>
+    public ClientAddress? ClientAddress { get; init; }
+
     /// <summary>
     /// The credential its transport carried beside it, which an <see cref="CredentialScheme.Elsewhere"/>
     /// stands for: over HTTP, its <c>Authorization</c> field; over a WebSocket, that of its

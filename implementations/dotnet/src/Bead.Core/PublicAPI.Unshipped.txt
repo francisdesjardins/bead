@@ -1,8 +1,18 @@
 #nullable enable
+*REMOVED*Bead.Credentials.Verify.get -> System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Bead.ElsewhereSession?>>?
+*REMOVED*Bead.Credentials.VerifyAccessToken.get -> System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement?>>?
 *REMOVED*Bead.MemoryTransportClientConnectOptions.Address.get -> string?
 *REMOVED*Bead.MemoryTransportClientConnectOptions.Address.init -> void
 *REMOVED*Bead.TransportMessage.Address.get -> string?
 *REMOVED*Bead.TransportMessage.Address.init -> void
+Bead.AccessTokenVerificationRequest
+Bead.AccessTokenVerificationRequest.<Clone>$() -> Bead.AccessTokenVerificationRequest!
+Bead.AccessTokenVerificationRequest.AccessTokenVerificationRequest() -> void
+Bead.AccessTokenVerificationRequest.ClientAddress.get -> Bead.ClientAddress?
+Bead.AccessTokenVerificationRequest.ClientAddress.init -> void
+Bead.AccessTokenVerificationRequest.Equals(Bead.AccessTokenVerificationRequest? other) -> bool
+Bead.AccessTokenVerificationRequest.Token.get -> string!
+Bead.AccessTokenVerificationRequest.Token.init -> void
 Bead.AdmissionRequest.ClientAddress.get -> Bead.ClientAddress?
 Bead.AdmissionRequest.ClientAddress.init -> void
 Bead.ClientAddress
@@ -21,15 +31,30 @@ Bead.ClientAddress.Ip.Address.init -> void
 Bead.ClientAddress.Ip.Deconstruct(out string! Address) -> void
 Bead.ClientAddress.Ip.Equals(Bead.ClientAddress.Ip? other) -> bool
 Bead.ClientAddress.Ip.Ip(string! Address) -> void
+Bead.Credentials.Verify.get -> System.Func<Bead.ElsewhereVerificationRequest!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Bead.ElsewhereSession?>>?
+Bead.Credentials.VerifyAccessToken.get -> System.Func<Bead.AccessTokenVerificationRequest!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement?>>?
+Bead.ElsewhereVerificationRequest
+Bead.ElsewhereVerificationRequest.<Clone>$() -> Bead.ElsewhereVerificationRequest!
+Bead.ElsewhereVerificationRequest.Carried.get -> string!
+Bead.ElsewhereVerificationRequest.Carried.init -> void
+Bead.ElsewhereVerificationRequest.ClientAddress.get -> Bead.ClientAddress?
+Bead.ElsewhereVerificationRequest.ClientAddress.init -> void
+Bead.ElsewhereVerificationRequest.ElsewhereVerificationRequest() -> void
+Bead.ElsewhereVerificationRequest.Equals(Bead.ElsewhereVerificationRequest? other) -> bool
 Bead.MemoryTransportClientConnectOptions.ClientAddress.get -> Bead.ClientAddress?
 Bead.MemoryTransportClientConnectOptions.ClientAddress.init -> void
 Bead.RequestProps<TPayload>.ClientAddress.get -> Bead.ClientAddress?
 Bead.RequestProps<TPayload>.ClientAddress.init -> void
 Bead.RequestResolverProps.ClientAddress.get -> Bead.ClientAddress?
 Bead.RequestResolverProps.ClientAddress.init -> void
+Bead.SessionRequest.ClientAddress.get -> Bead.ClientAddress?
+Bead.SessionRequest.ClientAddress.init -> void
 Bead.TransportMessage.ClientAddress.get -> Bead.ClientAddress?
 Bead.TransportMessage.ClientAddress.init -> void
 abstract Bead.ClientAddress.<Clone>$() -> Bead.ClientAddress!
+override Bead.AccessTokenVerificationRequest.Equals(object? obj) -> bool
+override Bead.AccessTokenVerificationRequest.GetHashCode() -> int
+override Bead.AccessTokenVerificationRequest.ToString() -> string!
 override Bead.ClientAddress.Broker.<Clone>$() -> Bead.ClientAddress.Broker!
 override Bead.ClientAddress.Broker.Equals(object? obj) -> bool
 override Bead.ClientAddress.Broker.GetHashCode() -> int
@@ -41,14 +66,21 @@ override Bead.ClientAddress.Ip.Equals(object? obj) -> bool
 override Bead.ClientAddress.Ip.GetHashCode() -> int
 override Bead.ClientAddress.Ip.ToString() -> string!
 override Bead.ClientAddress.ToString() -> string!
+override Bead.ElsewhereVerificationRequest.Equals(object? obj) -> bool
+override Bead.ElsewhereVerificationRequest.GetHashCode() -> int
+override Bead.ElsewhereVerificationRequest.ToString() -> string!
 override sealed Bead.ClientAddress.Broker.Equals(Bead.ClientAddress? other) -> bool
 override sealed Bead.ClientAddress.Ip.Equals(Bead.ClientAddress? other) -> bool
+static Bead.AccessTokenVerificationRequest.operator !=(Bead.AccessTokenVerificationRequest? left, Bead.AccessTokenVerificationRequest? right) -> bool
+static Bead.AccessTokenVerificationRequest.operator ==(Bead.AccessTokenVerificationRequest? left, Bead.AccessTokenVerificationRequest? right) -> bool
 static Bead.ClientAddress.Broker.operator !=(Bead.ClientAddress.Broker? left, Bead.ClientAddress.Broker? right) -> bool
 static Bead.ClientAddress.Broker.operator ==(Bead.ClientAddress.Broker? left, Bead.ClientAddress.Broker? right) -> bool
 static Bead.ClientAddress.Ip.operator !=(Bead.ClientAddress.Ip? left, Bead.ClientAddress.Ip? right) -> bool
 static Bead.ClientAddress.Ip.operator ==(Bead.ClientAddress.Ip? left, Bead.ClientAddress.Ip? right) -> bool
 static Bead.ClientAddress.operator !=(Bead.ClientAddress? left, Bead.ClientAddress? right) -> bool
 static Bead.ClientAddress.operator ==(Bead.ClientAddress? left, Bead.ClientAddress? right) -> bool
+static Bead.ElsewhereVerificationRequest.operator !=(Bead.ElsewhereVerificationRequest? left, Bead.ElsewhereVerificationRequest? right) -> bool
+static Bead.ElsewhereVerificationRequest.operator ==(Bead.ElsewhereVerificationRequest? left, Bead.ElsewhereVerificationRequest? right) -> bool
 virtual Bead.ClientAddress.EqualityContract.get -> System.Type!
 virtual Bead.ClientAddress.Equals(Bead.ClientAddress? other) -> bool
 virtual Bead.ClientAddress.PrintMembers(System.Text.StringBuilder! builder) -> bool

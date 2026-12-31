@@ -672,8 +672,9 @@ public sealed partial class RouterClientTests
         {
             Credentials = new Credentials
             {
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     verified.Add(carried);
 
                     return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Data = "its data", Id = "server" });

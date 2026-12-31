@@ -46,8 +46,9 @@ public sealed partial class RouterServerTests
             {
                 Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     var end = long.Parse(carried.Split('+')[1], CultureInfo.InvariantCulture);
 
                     return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = carried.Split(' ')[0], Data = carried, End = started + end });

@@ -431,8 +431,9 @@ public sealed partial class RouterServerTests
             Credentials = new Credentials
             {
                 Audiences = ["api"],
-                VerifyAccessToken = (token, _) =>
+                VerifyAccessToken = (request, _) =>
                 {
+                    var token = request.Token;
                     Assert.Equal("relay", token);
 
                     return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new

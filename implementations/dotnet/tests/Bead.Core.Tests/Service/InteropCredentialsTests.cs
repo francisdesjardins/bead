@@ -99,7 +99,7 @@ public sealed class InteropCredentialsTests
 
         await ended.CancelAsync();
 
-        var verifying = OutcomeOf(verify(carried, ended.Token));
+        var verifying = OutcomeOf(verify(new ElsewhereVerificationRequest { Carried = carried }, ended.Token));
 
         if (after > 0)
         {

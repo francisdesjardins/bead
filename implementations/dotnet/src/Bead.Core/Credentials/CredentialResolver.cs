@@ -643,7 +643,7 @@ internal sealed class CredentialResolver
         return request.Header.Credential switch
         {
             { Scheme: CredentialScheme.Jwt, Token: { } token } => ResolveJwt(token, (request.Audiences ?? _audiences, signal)),
-            { Scheme: CredentialScheme.Elsewhere } when request.TransportCredential is { } carried => ResolveElsewhere(carried, signal),
+            { Scheme: CredentialScheme.Elsewhere } when request.TransportCredential is { } carried => ResolveElsewhere(new ElsewhereVerificationRequest { Carried = carried, ClientAddress = request.ClientAddress }, signal),
             _ => ValueTask.FromResult(new CredentialResolution(null, CredentialResolution.SessionReason)),
         };
     }
@@ -713,9 +713,9 @@ internal sealed class CredentialResolver
     }
 
     /// <summary>An access token's session, read of its claims as its verifier gives them (spec 13.11).</summary>
-    internal async ValueTask<CredentialResolution> ResolveAccessToken(string token, CancellationToken signal)
+    internal async ValueTask<CredentialResolution> ResolveAccessToken(AccessTokenVerificationRequest request, CancellationToken signal)
     {
-        var claims = _credentials.VerifyAccessToken is { } verify ? await verify(token, signal) : null;
+        var claims = _credentials.VerifyAccessToken is { } verify ? await verify(request, signal) : null;
 
         if (claims is null)
         {
@@ -734,14 +734,14 @@ internal sealed class CredentialResolver
 
     // an ELSEWHERE, by the application's verifier, held by none without one: its end rounded up to a
     // millisecond, E, against the wall clock read as it settles, W; W ≥ E does not hold
-    private async ValueTask<CredentialResolution> ResolveElsewhere(string carried, CancellationToken signal)
+    private async ValueTask<CredentialResolution> ResolveElsewhere(ElsewhereVerificationRequest request, CancellationToken signal)
     {
-        if (_credentials.VerifyAccessToken is not null && Authentication.TokenOf(System.Text.Encoding.Latin1.GetBytes(carried)) is { } token)
+        if (_credentials.VerifyAccessToken is not null && Authentication.TokenOf(System.Text.Encoding.Latin1.GetBytes(request.Carried)) is { } token)
         {
-            return await ResolveAccessToken(token, signal);
+            return await ResolveAccessToken(new AccessTokenVerificationRequest { Token = token, ClientAddress = request.ClientAddress }, signal);
         }
 
-        var session = _credentials.Verify is { } verify ? await verify(carried, signal) : null;
+        var session = _credentials.Verify is { } verify ? await verify(request, signal) : null;
 
         if (session is null)
         {

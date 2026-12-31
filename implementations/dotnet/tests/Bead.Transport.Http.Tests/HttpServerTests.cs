@@ -1,10 +1,12 @@
 using System.Buffers.Text;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 using Bead.Tests;
 using Bead.Transport.WebSockets;
@@ -940,6 +942,139 @@ public sealed class HttpServerTests
         }).Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(TransportTypes.Http, "203.0.113.9")]
+    [InlineData(TransportTypes.WebSocket, Host)]
+    [InlineData(TransportTypes.Memory, null)]
+    public async Task Gives_the_session_provider_the_client_address_read_for_the_call(string transport, string? address)
+    {
+        using var forwarding = transport == TransportTypes.Http && address is not null ? new ForwardingHandler(address) : null;
+        await using var link = await Link.Over(transport, TimeProvider.System, new LinkOptions { Handler = forwarding });
+        var seen = new ConcurrentQueue<ClientAddress?>();
+
+        using var router = new RouterServer(link.Server, new RouterServerOptions
+        {
+            SessionOf = (request, _) =>
+            {
+                seen.Enqueue(request.ClientAddress);
+
+                return ValueTask.FromResult<CallSession?>(null);
+            },
+        });
+        new ServiceManager(router).GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = Text })((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        using var caller = new RouterClient(link.Client);
+
+        await link.Connect();
+        Assert.Equal("echo", await TextRequester(new ServiceManager(caller), Echo)("echo").WaitAsync(Patience, Cancelled));
+        Assert.Equal(address is null ? null : new ClientAddress.Ip(address), Assert.Single(seen));
+    }
+
+    [Theory]
+    [InlineData(TransportTypes.Http)]
+    [InlineData(TransportTypes.WebSocket)]
+    [InlineData(TransportTypes.Memory)]
+    public Task Gives_the_elsewhere_verifier_the_client_address_read_for_the_call(string transport)
+    {
+        return CheckCredentialAddress(transport, "elsewhere");
+    }
+
+    [Theory]
+    [InlineData(TransportTypes.Http)]
+    [InlineData(TransportTypes.WebSocket)]
+    [InlineData(TransportTypes.Memory)]
+    public Task Gives_the_access_token_verifier_the_client_address_read_for_the_call(string transport)
+    {
+        return CheckCredentialAddress(transport, "bearer");
+    }
+
+    [Theory]
+    [InlineData(TransportTypes.Http)]
+    [InlineData(TransportTypes.WebSocket)]
+    [InlineData(TransportTypes.Memory)]
+    public Task Gives_the_authentication_verifier_the_client_address_read_for_the_call(string transport)
+    {
+        return CheckCredentialAddress(transport, "authenticate");
+    }
+
+    private static async Task CheckCredentialAddress(string transport, string hook)
+    {
+        const string forwarded = "203.0.113.9";
+        var carried = hook == "bearer" ? "Bearer outside" : "Interop outside";
+        using var forwarding = transport == TransportTypes.Http ? new ForwardingHandler(forwarded) : null;
+        await using var link = await Link.Over(transport, TimeProvider.System, new LinkOptions
+        {
+            Handler = forwarding,
+            Credential = hook == "authenticate" ? null : carried,
+        });
+        var seen = new ConcurrentQueue<ClientAddress?>();
+        using var router = new RouterServer(link.Server, new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Verify = (request, _) =>
+                {
+                    Assert.Equal(carried, request.Carried);
+                    seen.Enqueue(request.ClientAddress);
+
+                    return ValueTask.FromResult<ElsewhereSession?>(null);
+                },
+                VerifyAccessToken = (request, _) =>
+                {
+                    Assert.Equal("outside", request.Token);
+                    seen.Enqueue(request.ClientAddress);
+
+                    return ValueTask.FromResult<JsonElement?>(null);
+                },
+            },
+        });
+        new ServiceManager(router).GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = Text })((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        using var caller = new RouterClient(link.Client);
+
+        await link.Connect();
+        var verified = hook == "authenticate"
+            ? caller.Request(Authentication.PayloadOf("outside"), new RouterRequest(Authentication.Procedure, new ResolvedRequestOptions { Timeout = Patience }))
+            : (Task)TextRequester(new ServiceManager(caller), Echo)("echo", new RequestOptions { Credential = Credential.Elsewhere(carried) });
+        var refused = await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return verified.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal((ushort)ProtocolCode.SessionRequired, refused.Code);
+        Assert.Equal(transport switch
+        {
+            TransportTypes.Http => new ClientAddress.Ip(forwarded),
+            TransportTypes.WebSocket => new ClientAddress.Ip(Host),
+            _ => null,
+        }, Assert.Single(seen));
+    }
+
+    private sealed record LinkOptions
+    {
+        public HttpMessageHandler? Handler { get; init; }
+
+        public string? Credential { get; init; }
+    }
+
+    private sealed class ForwardingHandler(string address) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Content?.Headers.ContentLength > 0)
+            {
+                request.Headers.Add("X-Forwarded-For", address);
+            }
+
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+
     // a server's transport of one type, started, on the clock given, and a client's of the same
     private sealed class Link : IAsyncDisposable
     {
@@ -951,7 +1086,7 @@ public sealed class HttpServerTests
 
         public required Func<Task> Connect { get; init; }
 
-        public static async Task<Link> Over(string type, TimeProvider clock)
+        public static async Task<Link> Over(string type, TimeProvider clock, LinkOptions? options = null)
         {
             var start = new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled };
 
@@ -959,8 +1094,8 @@ public sealed class HttpServerTests
             {
                 case TransportTypes.Http:
                     {
-                        var server = new HttpTransportServer(new HttpTransportServerOptions { Clock = clock });
-                        var client = new HttpTransportClient(new HttpTransportClientOptions { IsListening = false });
+                        var server = new HttpTransportServer(new HttpTransportServerOptions { Clock = clock, TrustedProxies = options?.Handler is null ? null : [Host] });
+                        var client = new HttpTransportClient(new HttpTransportClientOptions { Handler = options?.Handler, IsListening = false });
                         var address = await server.Start(start);
 
                         return new Link
@@ -986,7 +1121,7 @@ public sealed class HttpServerTests
                             Client = client,
                             Connect = () =>
                             {
-                                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = address.Port, CancellationToken = Cancelled });
+                                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = address.Port, Credential = options?.Credential, CancellationToken = Cancelled });
                             },
                             _held = { client, server },
                         };

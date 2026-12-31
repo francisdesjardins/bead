@@ -1329,7 +1329,7 @@ internal sealed partial class RouterCore : IDisposable
         try
         {
             resolving = _port.ResolutionOf(
-                new SessionRequest { ConnectionHandle = connectionHandle, Header = arrival.Arrived, TransportCredential = arrival.TransportCredential },
+                new SessionRequest { ClientAddress = arrival.From.Address, ConnectionHandle = connectionHandle, Header = arrival.Arrived, TransportCredential = arrival.TransportCredential },
                 answering.Source.Token);
         }
         catch (Exception reason)

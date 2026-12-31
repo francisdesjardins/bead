@@ -118,7 +118,16 @@ public sealed partial class RouterServerTests
     // the session its call resolved to, by the id it carries
     private void StartVerifying(Func<string, CancellationToken, ValueTask<ElsewhereSession?>> verify)
     {
-        Start(new RouterServerOptions { Credentials = new Credentials { Verify = verify } });
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Verify = (request, signal) =>
+                {
+                    return verify(request.Carried, signal);
+                },
+            },
+        });
         _transport.Open(First);
         EchoOf((request, response) =>
         {
@@ -143,8 +152,9 @@ public sealed partial class RouterServerTests
             Clock = clock,
             Credentials = new Credentials
             {
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     var (id, after) = (carried.Split(' ')[0], long.Parse(carried.Split('+')[1], System.Globalization.CultureInfo.InvariantCulture));
 
                     return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = id, End = _time.GetUtcNow().ToUnixTimeMilliseconds() + after });
@@ -1066,8 +1076,9 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     var after = long.Parse(carried.Split('+')[1], System.Globalization.CultureInfo.InvariantCulture);
                     var session = new ElsewhereSession { Id = "ada", End = _time.GetUtcNow().ToUnixTimeMilliseconds() + after };
 
@@ -1503,8 +1514,9 @@ public sealed partial class RouterServerTests
             Credentials = new Credentials
             {
                 Audiences = [Audience],
-                VerifyAccessToken = (token, _) =>
+                VerifyAccessToken = (request, _) =>
                 {
+                    var token = request.Token;
                     return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
                     {
                         aud = Audience,
@@ -1579,8 +1591,9 @@ public sealed partial class RouterServerTests
             Credentials = new Credentials
             {
                 Audiences = [Audience],
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession
                     {
                         Data = new { sub = carried },
@@ -1588,8 +1601,9 @@ public sealed partial class RouterServerTests
                         Id = carried,
                     });
                 },
-                VerifyAccessToken = (token, _) =>
+                VerifyAccessToken = (request, _) =>
                 {
+                    var token = request.Token;
                     var claims = new Dictionary<string, object>
                     {
                         ["aud"] = Audience,
@@ -1704,15 +1718,17 @@ public sealed partial class RouterServerTests
             Credentials = new Credentials
             {
                 Audiences = [Audience],
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     checkedTokens.Add($"elsewhere {carried}");
 
                     return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = "ada" });
                 },
                 VerifyAccessToken = hasAccessVerifier
-                    ? (token, _) =>
+                    ? (request, _) =>
                     {
+                        var token = request.Token;
                         checkedTokens.Add($"access {token}");
 
                         return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
@@ -2324,8 +2340,9 @@ public sealed partial class RouterServerTests
                     new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk },
                     new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = OtherIssuer, Jwk = Jwk },
                 ],
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = carried });
                 },
             },
@@ -2477,8 +2494,9 @@ public sealed partial class RouterServerTests
                             return new ValueTask<IReadOnlyList<JwtSetKey>>(_keys.Task);
                         },
                     },
-                    Verify = (carried, _) =>
+                    Verify = (request, _) =>
                     {
+                        var carried = request.Carried;
                         return new ValueTask<ElsewhereSession?>(SettlingOf(carried).Task);
                     },
                 },

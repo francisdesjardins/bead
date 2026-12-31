@@ -118,18 +118,18 @@ public sealed record Credentials
 
     /// <summary>
     /// The <see cref="CredentialScheme.Elsewhere"/>'s verifier, asked once per request presenting it
-    /// whose transport carried a credential, with what that transport carried, whole, and the
-    /// call's signal, cancelled once its call ends while it resolves: it settles with a credential's
-    /// session, or with none when the credential does not hold. One that throws or faults fails the
-    /// call, PROCEDURE_FAILED, and is reported.
+    /// whose transport carried a credential. It receives what the transport carried, whole, the
+    /// client's address when known, and the call's signal, cancelled if the call ends while it
+    /// resolves. It settles with a session or with none when the credential does not hold. One that
+    /// throws or faults fails the call, PROCEDURE_FAILED, and is reported.
     /// </summary>
-    public Func<string, CancellationToken, ValueTask<ElsewhereSession?>>? Verify { get; init; }
+    public Func<ElsewhereVerificationRequest, CancellationToken, ValueTask<ElsewhereSession?>>? Verify { get; init; }
 
     /// <summary>
-    /// Verifies an access token (spec 13.11): it settles with its claims, or with none when the token
-    /// does not hold.
+    /// Verifies an access token (spec 13.11), with the client's address when known. It settles with
+    /// its claims, or with none when the token does not hold.
     /// </summary>
-    public Func<string, CancellationToken, ValueTask<JsonElement?>>? VerifyAccessToken { get; init; }
+    public Func<AccessTokenVerificationRequest, CancellationToken, ValueTask<JsonElement?>>? VerifyAccessToken { get; init; }
 
     /// <summary>Whether they take a <see cref="CredentialScheme.Jwt"/>: keys, or a key set.</summary>
     internal bool TakesJwt
@@ -138,5 +138,37 @@ public sealed record Credentials
         {
             return Keys.Count > 0 || KeySet is not null;
         }
+    }
+}
+
+/// <summary>A carried credential as the application's verifier reads it (spec 13.11).</summary>
+public sealed record ElsewhereVerificationRequest
+{
+    /// <summary>The credential its transport carried, whole.</summary>
+    public required string Carried { get; init; }
+
+    /// <summary>The client's address read for this request, when its transport knows it (spec 15.1).</summary>
+    public ClientAddress? ClientAddress { get; init; }
+
+    /// <inheritdoc/>
+    public override string ToString()
+    {
+        return $"ElsewhereVerificationRequest {{ ClientAddress = {ClientAddress} }}";
+    }
+}
+
+/// <summary>An access token as the application's verifier reads it (spec 13.11).</summary>
+public sealed record AccessTokenVerificationRequest
+{
+    /// <summary>The client's address read for this request, when its transport knows it (spec 15.1).</summary>
+    public ClientAddress? ClientAddress { get; init; }
+
+    /// <summary>The token of a Bearer credential.</summary>
+    public required string Token { get; init; }
+
+    /// <inheritdoc/>
+    public override string ToString()
+    {
+        return $"AccessTokenVerificationRequest {{ ClientAddress = {ClientAddress} }}";
     }
 }

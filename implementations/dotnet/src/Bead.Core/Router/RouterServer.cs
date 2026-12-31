@@ -1888,7 +1888,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             }
 
             // * verified here, off the router's scheduler; taken on it
-            var (session, why) = await server._resolver.ResolveAccessToken(token, props.Signal);
+            var (session, why) = await server._resolver.ResolveAccessToken(new AccessTokenVerificationRequest { Token = token, ClientAddress = props.ClientAddress }, props.Signal);
 
             await server._core.Loop.Run(() =>
             {

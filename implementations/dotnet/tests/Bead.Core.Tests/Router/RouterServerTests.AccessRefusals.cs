@@ -252,9 +252,9 @@ public sealed partial class RouterServerTests
             {
                 Verify = situation == "no-verifier"
                     ? null
-                    : (carried, _) =>
+                    : (request, _) =>
                     {
-                        return ValueTask.FromResult(carried switch
+                        return ValueTask.FromResult(request.Carried switch
                         {
                             "none" => null,
                             "ended" => new ElsewhereSession { Id = "ada", End = _time.GetUtcNow().ToUnixTimeMilliseconds() },
@@ -313,8 +313,9 @@ public sealed partial class RouterServerTests
             Credentials = new Credentials
             {
                 Audiences = [Audience],
-                VerifyAccessToken = (token, _) =>
+                VerifyAccessToken = (request, _) =>
                 {
+                    var token = request.Token;
                     return ValueTask.FromResult<JsonElement?>(situation == "authentication-makes-none"
                         ? null
                         : JsonSerializer.SerializeToElement(new

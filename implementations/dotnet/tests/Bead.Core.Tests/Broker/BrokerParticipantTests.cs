@@ -5351,8 +5351,9 @@ public sealed class BrokerParticipantTests
             Credentials = new Credentials
             {
                 Audiences = ["api"],
-                VerifyAccessToken = (token, _) =>
+                VerifyAccessToken = (request, _) =>
                 {
+                    var token = request.Token;
                     Volatile.Write(ref verified, token.Length);
                     return ValueTask.FromResult<System.Text.Json.JsonElement?>(
                         System.Text.Json.JsonSerializer.SerializeToElement(new

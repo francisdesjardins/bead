@@ -1427,8 +1427,9 @@ public sealed class ServiceServerTests
         {
             Credentials = new Credentials
             {
-                Verify = (carried, _) =>
+                Verify = (request, _) =>
                 {
+                    var carried = request.Carried;
                     return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = carried });
                 },
             },

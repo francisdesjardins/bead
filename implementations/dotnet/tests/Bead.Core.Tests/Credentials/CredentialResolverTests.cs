@@ -260,7 +260,13 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
 
-        return (ResolverOf(new Credentials { Verify = verify }, clock), clock);
+        return (ResolverOf(new Credentials
+        {
+            Verify = (request, signal) =>
+            {
+                return verify(request.Carried, signal);
+            },
+        }, clock), clock);
     }
 
     // a key set for the issuer that answers as its ask does
