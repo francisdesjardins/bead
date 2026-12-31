@@ -27,8 +27,8 @@ public interface INotificationLike
 
     /// <summary>
     /// What the router calls once it dropped the notification: with its connection, or with the
-    /// failure the other end ended it with. Nothing more reaches the callbacks, and the next
-    /// registration asks anew.
+    /// failure the other end ended it with. The callbacks hear what came before, and nothing after,
+    /// and the next registration asks anew.
     /// </summary>
     void Drop(Failure? failure);
 }
@@ -51,7 +51,7 @@ public interface INotificationSerializerClient<TRequest, TResponse, TNotificatio
 /// <typeparam name="TRequest">What the subscribing request carries.</typeparam>
 /// <typeparam name="TResponse">What its result carries.</typeparam>
 /// <typeparam name="TNotification">What a notification carries.</typeparam>
-internal sealed class NotificationCodecs<TRequest, TResponse, TNotification> : INotificationSerializerClient<TRequest, TResponse, TNotification>
+internal sealed record NotificationCodecs<TRequest, TResponse, TNotification> : INotificationSerializerClient<TRequest, TResponse, TNotification>
 {
     /// <summary>Its subscribing request's codec.</summary>
     public required IPayloadCodec<TRequest> Request { get; init; }
@@ -64,6 +64,14 @@ internal sealed class NotificationCodecs<TRequest, TResponse, TNotification> : I
 
     /// <summary>What judges its request before it is written, or none.</summary>
     public RequestJudge<TRequest>? Judge { get; init; }
+
+    /// <summary>Whether <paramref name="other"/> is of the same three codecs, whatever judges its request.</summary>
+    public bool IsOf(NotificationCodecs<TRequest, TResponse, TNotification> other)
+    {
+        return PayloadCodecs.AreSame(Request, other.Request)
+            && PayloadCodecs.AreSame(Result, other.Result)
+            && PayloadCodecs.AreSame(Notification, other.Notification);
+    }
 
     /// <inheritdoc/>
     public ReadOnlyMemory<byte> Encode(TRequest request)
@@ -103,7 +111,11 @@ public sealed record NotificationDependencies<TRequest, TResponse, TNotification
 
     /// <summary>
     /// Tells the other end to stop notifying, given the call id of the subscription and the answer
-    /// that made it. Without it, or when it fails, the router cancels the call that subscribed.
+    /// that made it. It is called where its own ask subscribed: the last callback taken away, of
+    /// whichever ask, calls it. Without it, or when it fails, the router cancels the call that subscribed. A
+    /// registration made meanwhile waits for it, so one it awaits itself never settles. Neither the
+    /// registration's <see cref="RegistrationOptions.Timeout"/> nor its token ends that wait, nor does a
+    /// new connection.
     /// </summary>
     public Func<uint, TResponse, Task>? Unsubscribe { get; init; }
 }
@@ -130,23 +142,118 @@ public interface INotification<TRequest, TNotification> : INotificationLike
     /// Registers <paramref name="callback"/>, given the payload of the request that subscribes; the
     /// first registration subscribes, those meanwhile wait on it, and the payload of any but the
     /// first goes nowhere. A connection that closes before it
-    /// subscribed, or drops it meanwhile, is a <see cref="DisconnectException"/>. The request that
-    /// subscribes presents no credential: its subscription is the connection's.
+    /// subscribed, or drops it meanwhile, is a <see cref="DisconnectException"/>. Once its request went,
+    /// <paramref name="callback"/> can still hear what came before its registration failed, whatever the
+    /// failure. The request that subscribes presents no credential: its subscription is the connection's.
     /// </summary>
     Task<INotificationRegistration> Register(TRequest payload, Func<TNotification, Task> callback, RegistrationOptions? options = null);
 }
 
 /// <summary>
-/// One copy of a procedure's notification, typed by the payloads it was asked for with: how it reads
-/// a notification, and the subscribing request it makes when its callback is the first. What is one
-/// whatever its copies is <see cref="NotificationShared"/>'s.
+/// One copy of a procedure's notification: the serializer it was first asked for with, by which it reads
+/// a notification, and the handles given of it, one for each ask whose rules or <c>Unsubscribe</c>
+/// differ. What is one whatever its copies is <see cref="NotificationShared"/>'s.
+/// </summary>
+internal sealed class NotificationCopy<TRequest, TResponse, TNotification>(
+    NotificationShared shared,
+    INotificationSerializerClient<TRequest, TResponse, TNotification> serializer)
+    : INotificationCopy
+{
+    // ! held weakly: an unsubscribe written in place is another at each ask, and handles held here
+    // would grow with the asks. Read and written under the manager's lock
+    private readonly List<WeakReference<Notification<TRequest, TResponse, TNotification>>> _handles = [];
+
+    public NotificationShared Shared { get; } = shared;
+
+    /// <summary>
+    /// Whether <paramref name="asked"/> is this copy's serializer: the same codecs where a service client
+    /// asks, and the same object where an application wrote it.
+    /// </summary>
+    public bool IsOf(INotificationSerializerClient<TRequest, TResponse, TNotification> asked)
+    {
+        return ReferenceEquals(serializer, asked)
+            || (serializer is NotificationCodecs<TRequest, TResponse, TNotification> known
+                && asked is NotificationCodecs<TRequest, TResponse, TNotification> codecs
+                && known.IsOf(codecs));
+    }
+
+    public INotificationReading Read(ReadOnlyMemory<byte> payload)
+    {
+        return new Reading(serializer.DecodeNotification(payload));
+    }
+
+    /// <summary>What <paramref name="callback"/> listens by, registered on <paramref name="handle"/>: this copy, which reads for it.</summary>
+    public INotificationCallback Listening(INotificationHandle handle, Func<TNotification, Task> callback)
+    {
+        return new Callback(this, callback) { Handle = handle };
+    }
+
+    /// <summary>The handle of <paramref name="asked"/>: the one an equal ask was given, or what <paramref name="make"/> makes.</summary>
+    public Notification<TRequest, TResponse, TNotification> HandleOf(
+        NotificationDependencies<TRequest, TResponse, TNotification> asked,
+        Func<Notification<TRequest, TResponse, TNotification>> make)
+    {
+        Notification<TRequest, TResponse, TNotification>? known = null;
+
+        _handles.RemoveAll((reference) =>
+        {
+            if (!reference.TryGetTarget(out var handle))
+            {
+                return true;
+            }
+
+            known ??= handle.IsOf(asked) ? handle : null;
+
+            return false;
+        });
+
+        if (known is null)
+        {
+            known = make();
+            _handles.Add(new WeakReference<Notification<TRequest, TResponse, TNotification>>(known));
+        }
+
+        return known;
+    }
+
+    private sealed class Reading(TNotification notification) : INotificationReading
+    {
+        public TNotification Value { get; } = notification;
+
+        public object? Notification
+        {
+            get
+            {
+                return Value;
+            }
+        }
+    }
+
+    private sealed class Callback(INotificationCopy copy, Func<TNotification, Task> callback) : INotificationCallback
+    {
+        public INotificationCopy Copy { get; } = copy;
+
+        public required INotificationHandle Handle { get; init; }
+
+        public Task Call(INotificationReading read)
+        {
+            return read is Reading own
+                ? callback(own.Value)
+                : throw new UnreachableException("a callback is given what its own copy read");
+        }
+    }
+}
+
+/// <summary>
+/// The handle of one ask for a notification: its subscribing request, written and judged as that ask
+/// has it, and what leaves the subscription it asked for. Its copy reads the notifications.
 /// </summary>
 internal sealed class Notification<TRequest, TResponse, TNotification>(
-    NotificationShared shared,
+    NotificationCopy<TRequest, TResponse, TNotification> copy,
     (NotificationDependencies<TRequest, TResponse, TNotification> Dependencies, Func<TRequest, RegistrationOptions?, Task<(uint CallId, TResponse Response)>> Subscribe) made)
-    : INotification<TRequest, TNotification>, INotificationCopy
+    : INotification<TRequest, TNotification>, INotificationHandle
 {
-    private readonly NotificationShared _shared = shared;
+    private readonly NotificationShared _shared = copy.Shared;
     private readonly NotificationDependencies<TRequest, TResponse, TNotification> _dependencies = made.Dependencies;
     private readonly Func<TRequest, RegistrationOptions?, Task<(uint CallId, TResponse Response)>> _subscribe = made.Subscribe;
 
@@ -174,12 +281,32 @@ internal sealed class Notification<TRequest, TResponse, TNotification>(
         }
     }
 
-    public NotificationPayloads Payloads
+    public INotificationCopy Copy
     {
         get
         {
-            return NotificationPayloads.Of(_dependencies.Serializer);
+            return copy;
         }
+    }
+
+    public Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Binding
+    {
+        get
+        {
+            return _shared.Binding;
+        }
+    }
+
+    /// <summary>Whether <paramref name="asked"/>, of the same copy, has the rules and the <c>Unsubscribe</c> it was given for.</summary>
+    public bool IsOf(NotificationDependencies<TRequest, TResponse, TNotification> asked)
+    {
+        return RulesOf(_dependencies) == RulesOf(asked) && _dependencies.Unsubscribe == asked.Unsubscribe;
+    }
+
+    /// <summary>What judges the request of <paramref name="asked"/>, when a side with rules asks; a serializer written by hand states none.</summary>
+    public static RequestJudge<TRequest>? RulesOf(NotificationDependencies<TRequest, TResponse, TNotification> asked)
+    {
+        return (asked.Serializer as NotificationCodecs<TRequest, TResponse, TNotification>)?.Judge;
     }
 
     public Task<INotificationRegistration> Register(TRequest payload, Func<TNotification, Task> callback, RegistrationOptions? options = null)
@@ -191,7 +318,7 @@ internal sealed class Notification<TRequest, TResponse, TNotification>(
 
         ArgumentNullException.ThrowIfNull(callback);
 
-        return _shared.Register(new Callback(this, callback), () =>
+        return _shared.Register(copy.Listening(this, callback), () =>
         {
             return Subscribing(payload, options);
         });
@@ -207,11 +334,6 @@ internal sealed class Notification<TRequest, TResponse, TNotification>(
         _shared.Drop(failure);
     }
 
-    public INotificationReading Read(ReadOnlyMemory<byte> payload)
-    {
-        return new Reading(_dependencies.Serializer.DecodeNotification(payload));
-    }
-
     // its subscribing request, and what tells the other end it is left, if anything does
     private async Task<Func<Task>?> Subscribing(TRequest payload, RegistrationOptions? options)
     {
@@ -222,35 +344,10 @@ internal sealed class Notification<TRequest, TResponse, TNotification>(
             return null;
         }
 
-        // * its answer is read by what unsubscribes it alone, this copy's, whichever leaves last
+        // * its answer is read by what unsubscribes it alone, this ask's, whichever leaves last
         return () =>
         {
             return unsubscribe(callId, response);
         };
-    }
-
-    private sealed class Reading(TNotification notification) : INotificationReading
-    {
-        public TNotification Value { get; } = notification;
-
-        public object? Notification
-        {
-            get
-            {
-                return Value;
-            }
-        }
-    }
-
-    private sealed class Callback(INotificationCopy copy, Func<TNotification, Task> callback) : INotificationCallback
-    {
-        public INotificationCopy Copy { get; } = copy;
-
-        public Task Call(INotificationReading read)
-        {
-            return read is Reading own
-                ? callback(own.Value)
-                : throw new UnreachableException("a callback is given what its own copy read");
-        }
     }
 }
