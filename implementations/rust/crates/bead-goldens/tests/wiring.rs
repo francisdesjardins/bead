@@ -18,10 +18,11 @@ use bead::{
     AdmissionHook, BrokerParticipant, BrokerParticipantOptions,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
     BrokerTransportServerOptions, CallError, ClientOptions, CommandOptions, ConnectionHandle,
-    Credentials, ElsewhereSession, HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
-    HttpTransportClientConnectOptions, HttpTransportServerOptions, JsonCodec, MetricsRegistry,
-    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, PartReport, PayloadCodec,
-    ProtocolCode, RequestCredential, RequestOptions, ResolverCall, ResolverCallback, ResolverError,
+    Credentials, ElsewhereSession, ElsewhereVerificationRequest, HttpClientOptions,
+    HttpGatewayOptions, HttpGatewayStartOptions, HttpTransportClientConnectOptions,
+    HttpTransportServerOptions, JsonCodec, MetricsRegistry, MetricsRegistryOptions,
+    MqttBrokerAdapter, MqttBrokerAdapterOptions, PartReport, PayloadCodec, ProtocolCode,
+    RequestCredential, RequestOptions, ResolverCall, ResolverCallback, ResolverError,
     RouterLimitsOptions, ServerOptions, SessionManager, TextCodec, TransportServerStartOptions,
     WebSocketClientOptions, WebSocketTransportClientConnectOptions,
     WebSocketTransportServerOptions, resolver_of,
@@ -863,15 +864,17 @@ async fn a_wired_server_given_a_verifier_answers_an_elsewhere_call_and_counts_it
     let mut credentials = Credentials::default();
     let mut server = ServerOptions::default();
 
-    credentials.verify = Some(Arc::new(|carried: String, _signal| {
-        Box::pin(async move {
-            Ok((carried == CARRIED).then(|| ElsewhereSession {
-                id: "ada".to_owned(),
-                data: None,
-                end: None,
-            }))
-        })
-    }));
+    credentials.verify = Some(Arc::new(
+        |request: ElsewhereVerificationRequest, _signal| {
+            Box::pin(async move {
+                Ok((request.carried == CARRIED).then(|| ElsewhereSession {
+                    id: "ada".to_owned(),
+                    data: None,
+                    end: None,
+                }))
+            })
+        },
+    ));
     server.credentials = Some(credentials);
     server.metrics_registry = Some(registry.clone());
 

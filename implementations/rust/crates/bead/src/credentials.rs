@@ -130,6 +130,17 @@ pub struct ElsewhereVerificationRequest {
     pub client_address: Option<ClientAddress>,
 }
 
+impl ElsewhereVerificationRequest {
+    /// A credential its transport carried, from a client whose address nobody knows.
+    #[must_use]
+    pub const fn new(carried: String) -> Self {
+        Self {
+            carried,
+            client_address: None,
+        }
+    }
+}
+
 impl fmt::Debug for ElsewhereVerificationRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -146,6 +157,17 @@ pub struct AccessTokenVerificationRequest {
     pub client_address: Option<ClientAddress>,
     /// The token of a Bearer credential.
     pub token: String,
+}
+
+impl AccessTokenVerificationRequest {
+    /// The token of a Bearer credential, from a client whose address nobody knows.
+    #[must_use]
+    pub const fn new(token: String) -> Self {
+        Self {
+            token,
+            client_address: None,
+        }
+    }
 }
 
 impl fmt::Debug for AccessTokenVerificationRequest {
@@ -528,11 +550,12 @@ impl CredentialResolver {
                 Box::pin(async move { resolve_jwt(&inner, (token, audiences, signal)).await })
             }
             Credential::Elsewhere => match request.transport_credential {
-                Some(carried) => match bearer_of(&carried)
-                    .filter(|_| inner.verify_access_token.is_some())
-                    .map(str::to_owned)
-                {
-                    Some(token) => {
+                Some(carried) => {
+                    let bearer = bearer_of(&carried)
+                        .filter(|_| inner.verify_access_token.is_some())
+                        .map(str::to_owned);
+
+                    if let Some(token) = bearer {
                         let asking = AccessTokenVerificationRequest {
                             token,
                             client_address: request.client_address,
@@ -540,15 +563,14 @@ impl CredentialResolver {
                         Box::pin(
                             async move { resolve_access_token(&inner, (asking, signal)).await },
                         )
-                    }
-                    None => {
+                    } else {
                         let asking = ElsewhereVerificationRequest {
                             carried,
                             client_address: request.client_address,
                         };
                         Box::pin(async move { resolve_elsewhere(&inner, (asking, signal)).await })
                     }
-                },
+                }
                 None => Box::pin(async { Ok(Resolved::None) }),
             },
             Credential::None | Credential::Opaque(_) | Credential::ToCome { .. } => {

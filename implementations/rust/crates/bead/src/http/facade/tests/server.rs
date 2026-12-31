@@ -1644,7 +1644,7 @@ async fn check_credential_address(hook: CredentialHook) {
         })
         .expect("an HTTP server"),
     );
-    let http_router = serve(http.clone());
+    let http_router = serve(Arc::<HttpTransportServer>::clone(&http));
     let port = http.start(&start).await.expect("listening").port;
     let token = drawn_by_hand(port).await;
     let forwarded = "203.0.113.9";
@@ -1681,9 +1681,9 @@ async fn check_credential_address(hook: CredentialHook) {
 
         write!(fields, "Authorization: {carried}\r\n").expect("written");
     }
-    let mut post = post_head_of((port, Some(forwarded)), (&fields, body.len())).into_bytes();
-    post.extend_from_slice(&body);
-    let exchange = exchange_of(port, &post).await;
+    let mut asked = post_head_of((port, Some(forwarded)), (&fields, body.len())).into_bytes();
+    asked.extend_from_slice(&body);
+    let exchange = exchange_of(port, &asked).await;
     let head = exchange.head(PATIENCE).await.expect("answered");
     assert_eq!(head.status, 200);
     exchange.destroy();
@@ -1695,7 +1695,7 @@ async fn check_credential_address(hook: CredentialHook) {
         WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())
             .expect("a WebSocket server"),
     );
-    let ws_router = serve(websocket.clone());
+    let ws_router = serve(Arc::<WebSocketTransportServer>::clone(&websocket));
     let port = websocket.start(&start).await.expect("listening").port;
     let ws = WebSocketClient::new(&WebSocketClientOptions::default()).expect("a client");
     let mut connect = WebSocketTransportClientConnectOptions::new(HOST, port);
@@ -1727,7 +1727,11 @@ async fn check_credential_address(hook: CredentialHook) {
     let below = Arc::new(
         MemoryTransportClient::new(&MemoryTransportClientOptions::default()).expect("a transport"),
     );
-    let memory_client = Client::new(below.clone(), &ClientOptions::default()).expect("a client");
+    let memory_client = Client::new(
+        Arc::<MemoryTransportClient>::clone(&below),
+        &ClientOptions::default(),
+    )
+    .expect("a client");
     below
         .connect(&MemoryTransportClientConnectOptions::new(memory.clone()))
         .await

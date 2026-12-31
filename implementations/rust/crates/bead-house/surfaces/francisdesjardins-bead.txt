@@ -58,10 +58,12 @@ crate
   use credentials::session_manager::SessionManagerOptions
   use credentials::session_token::SessionToken
   use credentials::session_token::SessionTokenDrawError
+  use credentials::AccessTokenVerificationRequest
   use credentials::AccessTokenVerifier
   use credentials::Credentials
   use credentials::ElsewhereSession
   use credentials::ElsewhereVerdict
+  use credentials::ElsewhereVerificationRequest
   use credentials::ElsewhereVerifier
   use credentials::JwtKeySet
   use credentials::JwtSetKey
@@ -661,7 +663,17 @@ crate::credentials
     pub end: Option<f64>
     derives Clone, Debug, PartialEq
   type ElsewhereVerdict = Result<Option<ElsewhereSession>, Box<dyn Error + Send + Sync>>
-  type ElsewhereVerifier = Arc<dyn Fn(String, CancellationToken) -> BoxFuture<ElsewhereVerdict> + Send + Sync>
+  struct ElsewhereVerificationRequest #[non_exhaustive]
+    pub carried: String
+    pub client_address: Option<ClientAddress>
+    const fn new(carried: String) -> Self
+    implements Debug
+  struct AccessTokenVerificationRequest #[non_exhaustive]
+    pub client_address: Option<ClientAddress>
+    pub token: String
+    const fn new(token: String) -> Self
+    implements Debug
+  type ElsewhereVerifier = Arc<dyn Fn(ElsewhereVerificationRequest, CancellationToken) -> BoxFuture<ElsewhereVerdict> + Send + Sync,>
   struct Credentials #[non_exhaustive]
     pub audiences: Vec<String>
     pub keys: Vec<JwtKey>
@@ -670,8 +682,8 @@ crate::credentials
     pub verify_access_token: Option<AccessTokenVerifier>
     implements Debug
     derives Clone, Default
-  struct AccessTokenVerifier(Arc<dyn Fn(String, CancellationToken) -> BoxFuture<Claims> + Send + Sync>);
-    fn new<F, A>(verify: F) -> Self where F: Fn(String, CancellationToken) -> A + Send + Sync + 'static, A: Future<Output = Result<Option<Value>, Box<dyn Error + Send + Sync>>> + Send + 'static,
+  struct AccessTokenVerifier(Arc<dyn Fn(AccessTokenVerificationRequest, CancellationToken) -> BoxFuture<Claims> + Send + Sync,>);
+    fn new<F, A>(verify: F) -> Self where F: Fn(AccessTokenVerificationRequest, CancellationToken) -> A + Send + Sync + 'static, A: Future<Output = Result<Option<Value>, Box<dyn Error + Send + Sync>>> + Send + 'static,
     implements Debug
     derives Clone
 crate::credentials::admissions
@@ -1781,6 +1793,7 @@ crate::router::server
   type SessionTokenProvider = Arc<dyn Fn(&ConnectionHandle) -> Result<Option<SessionToken>, RouterError> + Send + Sync>
   type SessionOf = Arc<dyn Fn(&SessionRequest<'_>, &Signal) -> Result<Option<CallSession>, RouterError> + Send + Sync,>
   struct SessionRequest<'a> #[non_exhaustive]
+    pub client_address: Option<&'a crate::ClientAddress>
     pub connection_handle: &'a ConnectionHandle
     pub header: &'a RequestHeader
     implements Debug

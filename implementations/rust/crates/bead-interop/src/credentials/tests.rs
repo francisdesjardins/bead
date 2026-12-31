@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use bead::testing::{SteppingClock, patience};
-use bead::{BoxFuture, RouterLimitsOptions, SharedClock, Signal};
+use bead::{BoxFuture, ElsewhereVerificationRequest, RouterLimitsOptions, SharedClock, Signal};
 use serde_json::Value;
 
 use super::{INTEROP_SERVICE, interop_credentials_of};
@@ -46,7 +46,9 @@ async fn the_interop_services_elsewhere_verifier_holds_refuses_and_fails_each_va
                 .verify
                 .expect("a verifier");
             let mut verifying = verify(
-                row["carried"].as_str().expect("carried words").to_owned(),
+                ElsewhereVerificationRequest::new(
+                    row["carried"].as_str().expect("carried words").to_owned(),
+                ),
                 ended.token().clone(),
             );
             if let Some(after) = row["after"].as_u64() {

@@ -799,7 +799,7 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
         });
 
         credentials.verify = Some(Arc::new(
-            move |_carried: String, _signal| -> BoxFuture<ElsewhereVerdict> {
+            move |_request, _signal| -> BoxFuture<ElsewhereVerdict> {
                 let settled = settled.clone();
 
                 Box::pin(async move { Ok(settled) })
