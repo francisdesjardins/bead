@@ -190,7 +190,8 @@ async fn asks_the_elsewhere_verifier_once_with_exactly_what_its_transport_carrie
     let asking = Arc::clone(&asked);
     let resolver = resolver(
         &Credentials {
-            verify: Some(Arc::new(move |carried, signal| {
+            verify: Some(Arc::new(move |request, signal| {
+                let carried = request.carried;
                 locked(&asking).push((carried, signal));
                 Box::pin(async {
                     Ok(Some(ElsewhereSession {
@@ -206,6 +207,7 @@ async fn asks_the_elsewhere_verifier_once_with_exactly_what_its_transport_carrie
     );
     let signal = CancellationToken::new();
     let request = |carried: Option<&str>| CredentialRequest {
+        client_address: None,
         credential: Credential::Elsewhere,
         transport_credential: carried.map(str::to_owned),
         audiences: None,

@@ -129,7 +129,8 @@ impl Refusing {
                         issuer: ISSUER.to_owned(),
                         jwk: jwk(),
                     }],
-                    verify: Some(Arc::new(|carried, _| {
+                    verify: Some(Arc::new(|request, _| {
+                        let carried = request.carried;
                         Box::pin(async move {
                             let (id, end) = carried.split_once(':').expect("an id and its end");
                             let end = START

@@ -3706,7 +3706,8 @@ async fn gives_every_part_of_an_authentication_the_life_of_a_credential_and_none
         let end = crate::runtime::clock::milliseconds_since_epoch(start) / 1000 + 600;
         let credentials = Credentials {
             audiences: vec!["api".to_owned()],
-            verify_access_token: Some(AccessTokenVerifier::new(move |token, _| {
+            verify_access_token: Some(AccessTokenVerifier::new(move |request, _| {
+                let token = request.token;
                 verifying.store(token.len(), Ordering::Relaxed);
 
                 async move {

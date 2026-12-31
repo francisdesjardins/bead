@@ -72,8 +72,9 @@ pub use credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 pub use credentials::session_manager::{Session, SessionEvent, SessionManagerOptions};
 pub use credentials::session_token::{SessionToken, SessionTokenDrawError};
 pub use credentials::{
-    AccessTokenVerifier, Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier,
-    JwtKeySet, JwtSetKey, KeySetAnswer, KeySetAsk,
+    AccessTokenVerificationRequest, AccessTokenVerifier, Credentials, ElsewhereSession,
+    ElsewhereVerdict, ElsewhereVerificationRequest, ElsewhereVerifier, JwtKeySet, JwtSetKey,
+    KeySetAnswer, KeySetAsk,
 };
 pub use debug::metrics::{
     METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricsExposition, MetricsRegistry,

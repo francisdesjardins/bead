@@ -94,6 +94,7 @@ async fn fails_a_session_whose_end_is_not_a_number_within_2_53_and_one_whose_id_
             .resolve((
                 CredentialRequest {
                     audiences: None,
+                    client_address: None,
                     credential: Credential::Elsewhere,
                     transport_credential: Some("Interop sub=ada".to_owned()),
                 },

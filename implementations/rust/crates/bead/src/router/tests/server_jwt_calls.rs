@@ -868,7 +868,8 @@ async fn ends_every_credentials_session_of_an_issuer_by_that_issuer_on_every_con
                     jwk: jwk(),
                 })
                 .collect(),
-            verify: Some(Arc::new(|carried, _| {
+            verify: Some(Arc::new(|request, _| {
+                let carried = request.carried;
                 Box::pin(async move {
                     Ok(Some(ElsewhereSession {
                         id: carried.clone(),

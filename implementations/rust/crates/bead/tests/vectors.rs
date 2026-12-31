@@ -765,11 +765,13 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
             .map_err(|error| error.to_string())?
             .as_secs();
         credentials.audiences = vec!["api".to_owned()];
-        credentials.verify_access_token = Some(bead::AccessTokenVerifier::new(move |token, _| {
-            let situation = situation.clone();
+        credentials.verify_access_token = Some(bead::AccessTokenVerifier::new(
+            move |request, _| {
+                let token = request.token;
+                let situation = situation.clone();
 
-            async move {
-                Ok((situation != "authentication-makes-none").then(|| {
+                async move {
+                    Ok((situation != "authentication-makes-none").then(|| {
                     serde_json::json!({
                         "iss": "https://issuer.example",
                         "sub": token,
@@ -777,8 +779,9 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
                         "exp": if situation == "authentication-end-come" { end } else { end.saturating_add(60) },
                     })
                 }))
-            }
-        }));
+                }
+            },
+        ));
     }
 
     // the verifier's settling, or none: none makes no session, a past end one whose end came

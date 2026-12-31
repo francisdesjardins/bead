@@ -104,7 +104,8 @@ impl Room {
             carried,
             &ServerOptions {
                 credentials: Some(Credentials {
-                    verify: Some(Arc::new(|carried, _signal| {
+                    verify: Some(Arc::new(|request, _signal| {
+                        let carried = request.carried;
                         Box::pin(async move {
                             Ok(Some(ElsewhereSession {
                                 id: carried,

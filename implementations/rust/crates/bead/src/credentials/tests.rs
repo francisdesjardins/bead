@@ -46,6 +46,7 @@ async fn a_redacted_credential_has_no_token_to_resolve() {
     let (_clock, resolver) = resolver_of(&Credentials::default());
     let request = super::CredentialRequest {
         audiences: None,
+        client_address: None,
         credential: Credential::Redacted {
             scheme: crate::envelope::constants::CredentialScheme::OPAQUE,
         },
@@ -330,6 +331,7 @@ fn resolver_of(credentials: &Credentials) -> (Arc<SteppingClock>, super::Credent
 fn elsewhere_of(carried: &str) -> super::CredentialRequest {
     super::CredentialRequest {
         audiences: None,
+        client_address: None,
         credential: Credential::Elsewhere,
         transport_credential: Some(carried.to_owned()),
     }
@@ -351,7 +353,8 @@ fn failed_with(
 #[tokio::test]
 async fn fails_a_verifier_that_throws_at_once_as_one_that_rejects() {
     let (_clock, resolver) = resolver_of(&Credentials {
-        verify: Some(Arc::new(|carried: String, _signal| {
+        verify: Some(Arc::new(|request, _signal| {
+            let carried = request.carried;
             assert!(carried != "throws", "this verifier fails, on purpose");
 
             Box::pin(async move {
@@ -436,6 +439,7 @@ fn set_key() -> JwtSetKey {
 fn named() -> super::CredentialRequest {
     super::CredentialRequest {
         audiences: None,
+        client_address: None,
         credential: Credential::Jwt(set_token()),
         transport_credential: None,
     }
@@ -614,6 +618,7 @@ async fn asks_its_key_set_with_no_lock_of_its_own_held() {
 #[test]
 fn a_session_request_writes_no_transport_credential_nor_whether_one_was_carried() {
     let mut request = crate::router::core::SessionRequest {
+        client_address: None,
         connection_handle: handle(),
         carried: Carried {
             header: RequestHeader {

@@ -37,7 +37,8 @@ use crate::testing::scripted::{ScriptedServer, bytes_of};
 fn serving(end: Option<f64>) -> (Served, Notifier<TextCodec>) {
     let served = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
-            verify: Some(Arc::new(move |carried, _| {
+            verify: Some(Arc::new(move |request, _| {
+                let carried = request.carried;
                 Box::pin(async move {
                     Ok(Some(ElsewhereSession {
                         data: Some(json!({"name": carried})),
@@ -343,7 +344,8 @@ impl Reading {
                 }],
                 key_set: Some(key_set),
                 verify_access_token: None,
-                verify: Some(Arc::new(move |carried, _| {
+                verify: Some(Arc::new(move |request, _| {
+                    let carried = request.carried;
                     let (settle, settled) = oneshot::channel();
 
                     locked(&verifying).insert(carried, settle);

@@ -38,7 +38,8 @@ async fn moves_the_end_of_a_session_kept_by_a_call_whose_credential_renews_it_an
 
     let settling = Arc::new(Mutex::new(BTreeMap::new()));
     let asking = Arc::clone(&settling);
-    let served = verifying(Arc::new(move |carried, _| {
+    let served = verifying(Arc::new(move |request, _| {
+        let carried = request.carried;
         let (reply, answer) = oneshot::channel();
         locked(&asking).insert(carried, reply);
         Box::pin(async move { answer.await.expect("the test settles each resolution") })
@@ -192,7 +193,8 @@ async fn asks_verify_once_per_request_with_exactly_what_its_transport_carried_an
  {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let asking = Arc::clone(&asked);
-    let served = verifying(Arc::new(move |carried, signal| {
+    let served = verifying(Arc::new(move |request, signal| {
+        let carried = request.carried;
         locked(&asking).push((carried.clone(), signal.is_cancelled()));
         Box::pin(async move { Ok(Some(session(carried))) })
     }));
@@ -296,7 +298,8 @@ async fn asks_verify_once_per_request_with_exactly_what_its_transport_carried_an
 #[tokio::test]
 async fn resolves_an_elsewhere_whose_verifier_settles_at_once_in_a_later_turn_answering_a_request_presenting_none_delivered_behind_it_first()
  {
-    let served = verifying(Arc::new(|carried, _| {
+    let served = verifying(Arc::new(|request, _| {
+        let carried = request.carried;
         Box::pin(async move { Ok(Some(session(carried))) })
     }));
     deliver(

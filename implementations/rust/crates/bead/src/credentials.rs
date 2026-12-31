@@ -24,7 +24,9 @@ use crate::envelope::authenticate::is_access_token;
 use crate::envelope::constants::CredentialScheme;
 use crate::failures::errors::{CapacityError, ProgrammerError};
 use crate::router::core::{Resolved, Unresolved};
-use crate::router::types::{BoxFuture, CallSession, RouterLimits, SessionIdentifier};
+use crate::router::types::{
+    BoxFuture, CallSession, ClientAddress, RouterLimits, SessionIdentifier,
+};
 use crate::runtime::clock::{Schedule, SharedClock, Timer};
 use crate::transport::{caught, caught_future};
 
@@ -119,9 +121,49 @@ pub struct ElsewhereSession {
 /// hold, or its error.
 pub type ElsewhereVerdict = Result<Option<ElsewhereSession>, Box<dyn Error + Send + Sync>>;
 
-/// The `ELSEWHERE` verifier: given what its call's transport carried, whole, and its call's signal.
-pub type ElsewhereVerifier =
-    Arc<dyn Fn(String, CancellationToken) -> BoxFuture<ElsewhereVerdict> + Send + Sync>;
+/// A carried credential as the application's verifier reads it (spec 13.11).
+#[non_exhaustive]
+pub struct ElsewhereVerificationRequest {
+    /// The credential its transport carried, whole.
+    pub carried: String,
+    /// The client's address read for this request, when its transport knows it (spec 15.1).
+    pub client_address: Option<ClientAddress>,
+}
+
+impl fmt::Debug for ElsewhereVerificationRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ElsewhereVerificationRequest")
+            .field("client_address", &self.client_address)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An access token as the application's verifier reads it (spec 13.11).
+#[non_exhaustive]
+pub struct AccessTokenVerificationRequest {
+    /// The client's address read for this request, when its transport knows it (spec 15.1).
+    pub client_address: Option<ClientAddress>,
+    /// The token of a Bearer credential.
+    pub token: String,
+}
+
+impl fmt::Debug for AccessTokenVerificationRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AccessTokenVerificationRequest")
+            .field("client_address", &self.client_address)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The `ELSEWHERE` verifier: given what its call's transport carried, whole, the client's address
+/// when known, and its call's signal.
+pub type ElsewhereVerifier = Arc<
+    dyn Fn(ElsewhereVerificationRequest, CancellationToken) -> BoxFuture<ElsewhereVerdict>
+        + Send
+        + Sync,
+>;
 
 /// What a side resolves a request's `JWT` and `ELSEWHERE` with.
 #[derive(Clone, Default)]
@@ -145,18 +187,22 @@ type Claims = Result<Option<Value>, Box<dyn Error + Send + Sync>>;
 /// Gives back the claims of an access token that holds, none for one that does not.
 #[derive(Clone)]
 pub struct AccessTokenVerifier(
-    Arc<dyn Fn(String, CancellationToken) -> BoxFuture<Claims> + Send + Sync>,
+    Arc<
+        dyn Fn(AccessTokenVerificationRequest, CancellationToken) -> BoxFuture<Claims>
+            + Send
+            + Sync,
+    >,
 );
 
 impl AccessTokenVerifier {
     /// The verifier `verify` is.
     pub fn new<F, A>(verify: F) -> Self
     where
-        F: Fn(String, CancellationToken) -> A + Send + Sync + 'static,
+        F: Fn(AccessTokenVerificationRequest, CancellationToken) -> A + Send + Sync + 'static,
         A: Future<Output = Result<Option<Value>, Box<dyn Error + Send + Sync>>> + Send + 'static,
     {
-        Self(Arc::new(move |token, signal| {
-            Box::pin(verify(token, signal))
+        Self(Arc::new(move |request, signal| {
+            Box::pin(verify(request, signal))
         }))
     }
 }
@@ -293,6 +339,7 @@ impl fmt::Debug for CredentialResolver {
 #[derive(Debug, Clone)]
 pub(crate) struct CredentialRequest {
     pub(crate) audiences: Option<Vec<String>>,
+    pub(crate) client_address: Option<ClientAddress>,
     pub(crate) credential: Credential,
     pub(crate) transport_credential: Option<String>,
 }
@@ -460,11 +507,11 @@ impl CredentialResolver {
     /// The session an access token resolves to.
     pub(crate) fn resolve_access_token(
         &self,
-        (token, signal): (String, CancellationToken),
+        (request, signal): (AccessTokenVerificationRequest, CancellationToken),
     ) -> BoxFuture<Result<Resolved, Unresolved>> {
         let inner = Arc::clone(&self.inner);
 
-        Box::pin(async move { resolve_access_token(&inner, (token, signal)).await })
+        Box::pin(async move { resolve_access_token(&inner, (request, signal)).await })
     }
 
     /// The credential's session a request presenting a `JWT` or an `ELSEWHERE` resolves to.
@@ -486,10 +533,20 @@ impl CredentialResolver {
                     .map(str::to_owned)
                 {
                     Some(token) => {
-                        Box::pin(async move { resolve_access_token(&inner, (token, signal)).await })
+                        let asking = AccessTokenVerificationRequest {
+                            token,
+                            client_address: request.client_address,
+                        };
+                        Box::pin(
+                            async move { resolve_access_token(&inner, (asking, signal)).await },
+                        )
                     }
                     None => {
-                        Box::pin(async move { resolve_elsewhere(&inner, (carried, signal)).await })
+                        let asking = ElsewhereVerificationRequest {
+                            carried,
+                            client_address: request.client_address,
+                        };
+                        Box::pin(async move { resolve_elsewhere(&inner, (asking, signal)).await })
                     }
                 },
                 None => Box::pin(async { Ok(Resolved::None) }),
@@ -1055,12 +1112,12 @@ pub(crate) fn bearer_of(carried: &str) -> Option<&str> {
 
 async fn resolve_access_token(
     inner: &Arc<Inner>,
-    (token, signal): (String, CancellationToken),
+    (request, signal): (AccessTokenVerificationRequest, CancellationToken),
 ) -> Result<Resolved, Unresolved> {
     let Some(verify) = inner.verify_access_token.clone() else {
         return Ok(Resolved::None);
     };
-    let verifying = caught(("a verifier", || (verify.0)(token, signal)))
+    let verifying = caught(("a verifier", || (verify.0)(request, signal)))
         .map_err(|panicked| Unresolved::Other(Arc::new(panicked)))?;
     let claims = caught_future(("a verifier", verifying))
         .await
@@ -1135,14 +1192,14 @@ pub(crate) fn read_access_token_claims(
 
 async fn resolve_elsewhere(
     inner: &Arc<Inner>,
-    (carried, signal): (String, CancellationToken),
+    (request, signal): (ElsewhereVerificationRequest, CancellationToken),
 ) -> Result<Resolved, Unresolved> {
     let Some(verify) = inner.verify.clone() else {
         return Ok(Resolved::None);
     };
     // ! the verifier is the application's: what it panics, as it is called or as it is awaited, is
     // its throw (decision 0044)
-    let verifying = caught(("a verifier", || verify(carried, signal)))
+    let verifying = caught(("a verifier", || verify(request, signal)))
         .map_err(|panicked| Unresolved::Other(Arc::new(panicked)))?;
     let session = caught_future(("a verifier", verifying))
         .await

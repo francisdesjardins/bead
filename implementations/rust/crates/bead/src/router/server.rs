@@ -103,6 +103,8 @@ pub type SessionOf = Arc<
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct SessionRequest<'a> {
+    /// The client's address read for this request, when its transport knows it (spec 15.1).
+    pub client_address: Option<&'a crate::ClientAddress>,
     /// The connection the request comes from.
     pub connection_handle: &'a ConnectionHandle,
     /// Its request header, before its credential is resolved.
@@ -589,6 +591,7 @@ impl Side for ServerState {
             return Resolution::Later(self.credentials.resolve((
                 CredentialRequest {
                     audiences,
+                    client_address: request.client_address.clone(),
                     credential: credential.unwrap_or(Credential::None),
                     transport_credential: request.carried.transport_credential.clone(),
                 },
@@ -620,6 +623,7 @@ impl Side for ServerState {
             match caught(("a session provider", || {
                 provider(
                     &SessionRequest {
+                        client_address: request.client_address.as_ref(),
                         connection_handle: handle,
                         header,
                     },
@@ -686,9 +690,13 @@ impl Side for ServerState {
             return;
         };
         let owner = self.core.owner.clone();
-        let verifying = self
-            .credentials
-            .resolve_access_token((token, signal.token().clone()));
+        let verifying = self.credentials.resolve_access_token((
+            crate::AccessTokenVerificationRequest {
+                token,
+                client_address: dispatch.client_address.clone(),
+            },
+            signal.token().clone(),
+        ));
 
         dispatch.run.start();
         self.core.owner.cover(async move {

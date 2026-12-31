@@ -296,7 +296,8 @@ impl TranscodingFixture {
 fn credentials() -> Credentials {
     let mut credentials = Credentials::default();
 
-    credentials.verify = Some(Arc::new(|carried, _signal| {
+    credentials.verify = Some(Arc::new(|request, _signal| {
+        let carried = request.carried;
         Box::pin(async move {
             let id = match carried.as_str() {
                 GOOD_CREDENTIAL => SESSION,

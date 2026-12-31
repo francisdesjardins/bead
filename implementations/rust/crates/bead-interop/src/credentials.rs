@@ -180,46 +180,45 @@ fn words_of(carried: &str) -> Option<Words> {
 pub fn interop_verifier_of(clock: &SharedClock) -> ElsewhereVerifier {
     let clock = Arc::clone(clock);
 
-    Arc::new(
-        move |carried: String, _signal| -> BoxFuture<ElsewhereVerdict> {
-            let words = words_of(&carried);
-            let after = match &words {
-                Some(Words::Holding { after, .. } | Words::Failing { after }) => *after,
-                None => None,
-            };
-            let end = match &words {
-                Some(Words::Holding { end, .. }) => *end,
-                _ => None,
-            };
+    Arc::new(move |request, _signal| -> BoxFuture<ElsewhereVerdict> {
+        let carried = request.carried;
+        let words = words_of(&carried);
+        let after = match &words {
+            Some(Words::Holding { after, .. } | Words::Failing { after }) => *after,
+            None => None,
+        };
+        let end = match &words {
+            Some(Words::Holding { end, .. }) => *end,
+            _ => None,
+        };
 
-            if after.unwrap_or(0) > LONGEST_AFTER || end.unwrap_or(0) > LATEST_END {
-                return Box::pin(async { Ok(None) });
+        if after.unwrap_or(0) > LONGEST_AFTER || end.unwrap_or(0) > LATEST_END {
+            return Box::pin(async { Ok(None) });
+        }
+
+        match words {
+            None => Box::pin(async { Ok(None) }),
+            Some(Words::Failing { after }) => {
+                let failed = after_on(&clock, (after, ()));
+
+                Box::pin(async move {
+                    failed.await?;
+
+                    Err("this verifier fails, on purpose".into())
+                })
             }
+            Some(Words::Holding { sub, after, end }) => {
+                let session = ElsewhereSession {
+                    id: sub.clone(),
+                    data: Some(serde_json::json!({ "sub": sub })),
+                    end: end.and_then(|end| Value::from(end).as_f64()),
+                };
+                let held = after_on(&clock, (after, session));
 
-            match words {
-                None => Box::pin(async { Ok(None) }),
-                Some(Words::Failing { after }) => {
-                    let failed = after_on(&clock, (after, ()));
-
-                    Box::pin(async move {
-                        failed.await?;
-
-                        Err("this verifier fails, on purpose".into())
-                    })
-                }
-                Some(Words::Holding { sub, after, end }) => {
-                    let session = ElsewhereSession {
-                        id: sub.clone(),
-                        data: Some(serde_json::json!({ "sub": sub })),
-                        end: end.and_then(|end| Value::from(end).as_f64()),
-                    };
-                    let held = after_on(&clock, (after, session));
-
-                    Box::pin(async move { Ok(Some(held.await?)) })
-                }
+                Box::pin(async move { Ok(Some(held.await?)) })
             }
-        },
-    )
+        }
+    })
 }
 
 // an optional `.name-` and what `read` takes of what follows it
@@ -292,7 +291,8 @@ fn token_words_of(token: &str) -> Option<TokenWords> {
 fn interop_access_token_verifier_of(clock: &SharedClock, issuer: String) -> AccessTokenVerifier {
     let clock = Arc::clone(clock);
 
-    AccessTokenVerifier::new(move |token: String, _signal| {
+    AccessTokenVerifier::new(move |request, _signal| {
+        let token = request.token;
         let clock = Arc::clone(&clock);
         let issuer = issuer.clone();
 

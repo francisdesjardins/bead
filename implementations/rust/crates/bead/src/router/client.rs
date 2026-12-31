@@ -657,6 +657,7 @@ impl Side for ClientState {
             return Resolution::Later(self.credentials.resolve((
                 CredentialRequest {
                     audiences: None,
+                    client_address: request.client_address.clone(),
                     credential: credential.unwrap_or(Credential::None),
                     transport_credential: request.carried.transport_credential.clone(),
                 },

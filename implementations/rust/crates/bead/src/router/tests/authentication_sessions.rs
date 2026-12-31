@@ -119,7 +119,8 @@ fn verifier_of(feed_options: &FeedOptions) -> AccessTokenVerifier {
     let checked = feed_options.checked.clone();
     let verifier_gate = feed_options.verifier_gate.clone();
     let refuse_first = AtomicBool::new(feed_options.refuse_first);
-    AccessTokenVerifier::new(move |token, _signal| {
+    AccessTokenVerifier::new(move |request, _signal| {
+        let token = request.token;
         let first_in_round = first_in_round.clone();
         let verifier_gate = verifier_gate.clone();
         if let Some(checked) = &checked {

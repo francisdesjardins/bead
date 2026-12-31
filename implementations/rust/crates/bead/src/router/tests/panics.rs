@@ -475,7 +475,8 @@ async fn keeps_the_result_of_a_subscription_answered_before_a_later_turn_panics(
 #[tokio::test]
 async fn answers_a_verifier_that_throws_at_once_procedure_failed_and_reports_it_as_one_that_rejects_never_session_required()
  {
-    let verify: crate::credentials::ElsewhereVerifier = Arc::new(|carried: String, _signal| {
+    let verify: crate::credentials::ElsewhereVerifier = Arc::new(|request, _signal| {
+        let carried = request.carried;
         assert!(carried != "throws", "this verifier throws");
 
         Box::pin(async move {

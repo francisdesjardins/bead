@@ -350,6 +350,7 @@ pub(crate) enum Resolution {
 /// A request as a side resolves its credential: where it came from, and what it came with.
 #[derive(Clone)]
 pub(crate) struct SessionRequest {
+    pub(crate) client_address: Option<crate::ClientAddress>,
     pub(crate) connection_handle: ConnectionHandle,
     pub(crate) carried: Carried,
 }
@@ -360,6 +361,7 @@ impl fmt::Debug for SessionRequest {
             .debug_struct("SessionRequest")
             .field("connection_handle", &self.connection_handle)
             .field("header", &self.carried.header)
+            .field("client_address", &self.client_address)
             .finish_non_exhaustive()
     }
 }
@@ -2649,6 +2651,7 @@ fn resolve_session<S: Side>(
     }
 
     let request = SessionRequest {
+        client_address: dispatch.client_address.clone(),
         connection_handle: Arc::clone(&dispatch.connection_handle),
         carried,
     };

@@ -83,6 +83,7 @@ async fn judges_a_token_again_when_its_key_comes_to_serve_during_its_first_judgm
         fixture.resolver.resolve((
             CredentialRequest {
                 audiences: None,
+                client_address: None,
                 credential: Credential::Jwt(named),
                 transport_credential: None,
             },

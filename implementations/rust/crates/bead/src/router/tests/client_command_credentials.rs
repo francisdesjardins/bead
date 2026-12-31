@@ -41,7 +41,8 @@ fn answering(sessions: &SessionManager) -> ResolveFn {
 fn verifying() -> Scripted {
     Scripted::with(&RouterClientOptions {
         credentials: Some(Credentials {
-            verify: Some(Arc::new(|carried, signal| {
+            verify: Some(Arc::new(|request, signal| {
+                let carried = request.carried;
                 assert!(!signal.is_cancelled());
                 Box::pin(async move {
                     Ok(Some(ElsewhereSession {

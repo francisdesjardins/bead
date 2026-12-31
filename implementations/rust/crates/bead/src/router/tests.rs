@@ -825,7 +825,7 @@ async fn a_call_its_report_listener_makes_goes_behind_what_that_turn_answers() {
 #[tokio::test]
 async fn a_call_a_listener_makes_goes_among_what_its_turn_defers_in_the_order_deferred() {
     let verify: crate::credentials::ElsewhereVerifier =
-        Arc::new(|_carried: String, _signal| Box::pin(async { Ok(None) }));
+        Arc::new(|_, _signal| Box::pin(async { Ok(None) }));
     let scripted = Scripted::with(&RouterClientOptions {
         credentials: Some(crate::credentials::Credentials {
             verify: Some(verify),

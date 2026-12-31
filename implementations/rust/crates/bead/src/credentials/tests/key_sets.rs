@@ -147,6 +147,7 @@ impl Fixture {
         let resolving = self.resolver.resolve((
             CredentialRequest {
                 audiences: None,
+                client_address: None,
                 credential: Credential::Jwt(token),
                 transport_credential: None,
             },
@@ -348,6 +349,7 @@ async fn resolves_a_jwt_that_verifies_to_its_credentials_session_its_claims_its_
             .resolve((
                 CredentialRequest {
                     audiences: Some(audiences),
+                    client_address: None,
                     credential: Credential::Jwt(token(&claims, (1, None))),
                     transport_credential: None,
                 },

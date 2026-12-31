@@ -663,7 +663,8 @@ struct CredentialVector {
 fn credentials_for(situation: &str) -> Credentials {
     Credentials {
         verify: (situation != "no-verifier").then(|| {
-            let verifier: crate::credentials::ElsewhereVerifier = Arc::new(|carried: String, _| {
+            let verifier: crate::credentials::ElsewhereVerifier = Arc::new(|request, _| {
+                let carried = request.carried;
                 Box::pin(async move {
                     Ok(match carried.as_str() {
                         "none" => None,
@@ -879,7 +880,8 @@ async fn refused_authentication(vector: CredentialVector) {
     .unwrap();
     let credentials = Credentials {
         audiences: vec!["api".to_owned()],
-        verify_access_token: Some(AccessTokenVerifier::new(move |token, _| {
+        verify_access_token: Some(AccessTokenVerifier::new(move |request, _| {
+            let token = request.token;
             let situation = situation.clone();
 
             async move {

@@ -369,7 +369,8 @@ async fn authenticating_destination(
                 credentials: Some(Credentials {
                     audiences: vec!["api".to_owned()],
                     verify_access_token: Some(AccessTokenVerifier::new(
-                        move |token, _| async move {
+                        move |request, _| async move {
+                            let token = request.token;
                             assert_eq!(token, "relay");
 
                             Ok(Some(

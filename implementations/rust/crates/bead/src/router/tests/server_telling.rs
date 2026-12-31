@@ -67,7 +67,8 @@ fn refusing(served: &Served, asked: impl Fn() + Send + Sync + 'static) {
 async fn the_subscriber_s_own_session_a_filter_deletes_ends_behind_the_notification_it_lets_go() {
     let served = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
-            verify: Some(Arc::new(|carried, _| {
+            verify: Some(Arc::new(|request, _| {
+                let carried = request.carried;
                 Box::pin(async move {
                     Ok(Some(ElsewhereSession {
                         id: carried,

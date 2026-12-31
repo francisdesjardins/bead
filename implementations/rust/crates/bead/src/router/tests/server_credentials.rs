@@ -233,7 +233,8 @@ async fn ends_an_authentications_subscriptions_at_a_sooner_end_whose_timer_its_c
         &RouterServerOptions {
             credentials: Some(Credentials {
                 audiences: vec!["api".to_owned()],
-                verify_access_token: Some(AccessTokenVerifier::new(move |token, _| async move {
+                verify_access_token: Some(AccessTokenVerifier::new(move |request, _| async move {
+                    let token = request.token;
                     let lifetime = if token == "initial" { 600 } else { 60 };
 
                     Ok(Some(serde_json::json!({
@@ -307,7 +308,8 @@ async fn counts_the_sessions_its_connections_authenticated_apart_from_those_a_ca
     let serve = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
             audiences: vec!["api".to_owned()],
-            verify: Some(Arc::new(move |carried, _| {
+            verify: Some(Arc::new(move |request, _| {
+                let carried = request.carried;
                 Box::pin(async move {
                     Ok(Some(ElsewhereSession {
                         data: Some(serde_json::json!({"sub": carried})),
@@ -319,7 +321,8 @@ async fn counts_the_sessions_its_connections_authenticated_apart_from_those_a_ca
                     }))
                 })
             })),
-            verify_access_token: Some(AccessTokenVerifier::new(move |token, _| async move {
+            verify_access_token: Some(AccessTokenVerifier::new(move |request, _| async move {
+                let token = request.token;
                 let mut claims = serde_json::json!({
                     "aud": "api",
                     "exp": (now / 1000).saturating_add(600),
@@ -541,7 +544,8 @@ async fn gives_a_bearer_credential_to_verify_access_token_and_any_other_to_verif
         let serve = Served::new(&RouterServerOptions {
             credentials: Some(Credentials {
                 audiences: vec!["api".to_owned()],
-                verify: Some(Arc::new(move |carried, _| {
+                verify: Some(Arc::new(move |request, _| {
+                    let carried = request.carried;
                     locked(&elsewhere).push(format!("elsewhere {carried}"));
                     Box::pin(async {
                         Ok(Some(ElsewhereSession {
@@ -552,7 +556,8 @@ async fn gives_a_bearer_credential_to_verify_access_token_and_any_other_to_verif
                     })
                 })),
                 verify_access_token: has_access_verifier.then(|| {
-                    AccessTokenVerifier::new(move |token, _| {
+                    AccessTokenVerifier::new(move |request, _| {
+                        let token = request.token;
                         locked(&access).push(format!("access {token}"));
                         async move {
                             Ok(Some(serde_json::json!({

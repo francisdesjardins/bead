@@ -1526,3 +1526,226 @@ async fn gives_the_http_client_address_to_its_admission_and_resolver() {
 
     connected.end().await;
 }
+
+#[cfg(feature = "websocket")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CredentialHook {
+    Session,
+    Elsewhere,
+    Bearer,
+    Authenticate,
+}
+
+#[cfg(feature = "websocket")]
+impl CredentialHook {
+    fn carried(self) -> Option<&'static str> {
+        match self {
+            Self::Elsewhere => Some("Interop outside"),
+            Self::Bearer => Some("Bearer outside"),
+            Self::Session | Self::Authenticate => None,
+        }
+    }
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test]
+async fn gives_the_session_provider_the_client_address_read_for_the_call() {
+    check_credential_address(CredentialHook::Session).await;
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test]
+async fn gives_the_elsewhere_verifier_the_client_address_read_for_the_call() {
+    check_credential_address(CredentialHook::Elsewhere).await;
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test]
+async fn gives_the_access_token_verifier_the_client_address_read_for_the_call() {
+    check_credential_address(CredentialHook::Bearer).await;
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test]
+async fn gives_the_authentication_verifier_the_client_address_read_for_the_call() {
+    check_credential_address(CredentialHook::Authenticate).await;
+}
+
+#[cfg(feature = "websocket")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one live router per transport exercises the same hook with three address sources"
+)]
+async fn check_credential_address(hook: CredentialHook) {
+    use crate::envelope::authenticate::{authenticate_procedure, authentication_of};
+    use crate::router::server::{RouterServer, RouterServerOptions};
+    use crate::router::types::{RequestCredential, ResolvedRequestOptions, RouterRequest};
+    use crate::service::manager::{ServiceManager, ServiceManagerOptions, ServiceRouter};
+    use crate::{
+        AccessTokenVerifier, Client, ClientAddress, ClientOptions, ClientTransport, Credentials,
+        HttpTransportServer, HttpTransportServerOptions, IpClientAddress, MemoryTransportClient,
+        MemoryTransportClientConnectOptions, MemoryTransportClientOptions, MemoryTransportServer,
+        MemoryTransportServerOptions, WebSocketClient, WebSocketClientOptions,
+        WebSocketTransportClientConnectOptions, WebSocketTransportServer,
+        WebSocketTransportServerOptions,
+    };
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let reading = Arc::clone(&seen);
+    let elsewhere = Arc::clone(&seen);
+    let bearer = Arc::clone(&seen);
+    let carried = hook.carried();
+
+    let options = RouterServerOptions {
+        credentials: Some(Credentials {
+            verify: Some(Arc::new(move |request, _| {
+                assert_eq!(Some(request.carried.as_str()), carried);
+                locked(&elsewhere).push(request.client_address);
+                Box::pin(async { Ok(None) })
+            })),
+            verify_access_token: Some(AccessTokenVerifier::new(move |request, _| {
+                assert_eq!(request.token, "outside");
+                locked(&bearer).push(request.client_address);
+                async { Ok(None) }
+            })),
+            ..Credentials::default()
+        }),
+        session_of: Some(Arc::new(move |request, _| {
+            locked(&reading).push(request.client_address.cloned());
+            Ok(None)
+        })),
+        ..RouterServerOptions::default()
+    };
+    let serve = |transport: Arc<dyn ServerTransport>| {
+        let router = RouterServer::new(transport, &options).expect("a router");
+        ServiceManager::new(
+            ServiceRouter::Server(router.clone()),
+            &ServiceManagerOptions::default(),
+        )
+        .expect("a manager")
+        .get_request_resolver(&echo(), text())
+        .expect("a resolver")
+        .on(Arc::new(|request, response| {
+            response.answer(request.payload)
+        }))
+        .expect("registered");
+        router
+    };
+    let start = TransportServerStartOptions {
+        address: Some(HOST.to_owned()),
+        port: Some(0),
+        ..TransportServerStartOptions::default()
+    };
+
+    let http = Arc::new(
+        HttpTransportServer::new(&HttpTransportServerOptions {
+            trusted_proxies: Some(vec![HOST.to_owned()]),
+            ..HttpTransportServerOptions::default()
+        })
+        .expect("an HTTP server"),
+    );
+    let http_router = serve(http.clone());
+    let port = http.start(&start).await.expect("listening").port;
+    let token = drawn_by_hand(port).await;
+    let forwarded = "203.0.113.9";
+    let procedure = if hook == CredentialHook::Authenticate {
+        authenticate_procedure()
+    } else {
+        echo()
+    };
+    let payload = if hook == CredentialHook::Authenticate {
+        authentication_of("outside")
+    } else {
+        Bytes::from_static(b"echo")
+    };
+    let body = crate::envelope::write_envelope(
+        &crate::envelope::Envelope::Request {
+            header: crate::envelope::RequestHeader {
+                call_id: 1,
+                service_id: procedure.service_id,
+                procedure_id: procedure.procedure_id,
+                destination_id: None,
+                opens_subscription: false,
+                paced: false,
+                total: None,
+                credential: carried.map(|_| crate::envelope::Credential::Elsewhere),
+            },
+            payload: payload.clone(),
+        },
+        1_024,
+    )
+    .expect("written");
+    let mut fields = format!("{CONNECTION_TOKEN_HEADER}: {token}\r\n");
+    if let Some(carried) = carried {
+        use core::fmt::Write as _;
+
+        write!(fields, "Authorization: {carried}\r\n").expect("written");
+    }
+    let mut post = post_head_of((port, Some(forwarded)), (&fields, body.len())).into_bytes();
+    post.extend_from_slice(&body);
+    let exchange = exchange_of(port, &post).await;
+    let head = exchange.head(PATIENCE).await.expect("answered");
+    assert_eq!(head.status, 200);
+    exchange.destroy();
+    deleted_by_hand(port, &token).await;
+    http_router.dispose().await.expect("disposed");
+    http.dispose().await.expect("stopped");
+
+    let websocket = Arc::new(
+        WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())
+            .expect("a WebSocket server"),
+    );
+    let ws_router = serve(websocket.clone());
+    let port = websocket.start(&start).await.expect("listening").port;
+    let ws = WebSocketClient::new(&WebSocketClientOptions::default()).expect("a client");
+    let mut connect = WebSocketTransportClientConnectOptions::new(HOST, port);
+    connect.credential = carried.map(|value| crate::CredentialSource::Value(value.to_owned()));
+    ws.connect(&connect).await.expect("connected");
+    let request = || {
+        RouterRequest::new(
+            procedure.clone(),
+            &ResolvedRequestOptions {
+                credential: carried.map(|value| RequestCredential::Elsewhere(value.to_owned())),
+                ..ResolvedRequestOptions::new(PATIENCE)
+            },
+        )
+    };
+    let answer = ws
+        .router()
+        .request(payload.clone(), request())
+        .expect("a call")
+        .await;
+    assert_eq!(answer.is_ok(), hook == CredentialHook::Session);
+    ws.dispose().await.expect("disposed");
+    ws_router.dispose().await.expect("disposed");
+    websocket.dispose().await.expect("stopped");
+
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+        .expect("an in-memory server");
+    let memory_router = serve(Arc::new(memory.clone()));
+    memory.start().await.expect("listening");
+    let below = Arc::new(
+        MemoryTransportClient::new(&MemoryTransportClientOptions::default()).expect("a transport"),
+    );
+    let memory_client = Client::new(below.clone(), &ClientOptions::default()).expect("a client");
+    below
+        .connect(&MemoryTransportClientConnectOptions::new(memory.clone()))
+        .await
+        .expect("connected");
+    let answer = memory_client
+        .router()
+        .request(payload, request())
+        .expect("a call")
+        .await;
+    assert_eq!(answer.is_ok(), hook == CredentialHook::Session);
+
+    let ip = |address: &str| {
+        Some(ClientAddress::Ip(IpClientAddress::new(
+            address.parse().expect("an IP address"),
+        )))
+    };
+    assert_eq!(*locked(&seen), [ip(forwarded), ip(HOST), None]);
+    memory_client.dispose().await.expect("disposed");
+    memory_router.dispose().await.expect("disposed");
+    memory.dispose().await.expect("stopped");
+}
