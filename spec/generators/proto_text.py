@@ -49,7 +49,10 @@ def message_text(message, declaration, *, options=(), oneof_options=lambda name:
     return '\n'.join(lines)
 
 
-def enum_text(name, note, values, *, options=()):
-    """An enum's text: its note, its options' lines, then its values, each with its number."""
-    return '\n'.join([f'// {note}', f'enum {name} {{', *options, *[f'  {value} = {number};' for value, number in values],
-                      '}'])
+def enum_text(name, note, values, *, options=(), value_options=None):
+    """An enum's text: its note, its options' lines, then its values, each with its number and its option
+    in brackets, where value_options gives it one."""
+    given = value_options or {}
+    lines = [f'  {value} = {number}{f" [{given[value]}]" if value in given else ""};' for value, number in values]
+
+    return '\n'.join([f'// {note}', f'enum {name} {{', *options, *lines, '}'])

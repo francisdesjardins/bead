@@ -277,7 +277,7 @@
               },
               "httpStatus": {
                 "type": "integer",
-                "enum": [400, 403, 404, 409, 422, 429, 503]
+                "enum": [400, 403, 404, 409, 410, 422, 429, 500, 502, 503, 504]
               },
               "description": {
                 "$ref": "#/$defs/description"

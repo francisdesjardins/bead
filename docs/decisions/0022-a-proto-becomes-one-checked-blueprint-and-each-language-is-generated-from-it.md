@@ -173,8 +173,12 @@ as any: a procedure that keeps its service's rules writes them again. An `all_of
 that rule. `bead.Raw`, `bead.Text` and `bead.Json` are the payload types whose bytes are
 the payload itself, `raw`, `text` and `json`; any other message is `proto` (spec 17). A payload's
 encoding is its message's, and no option names one. A failure's deprecation is protobuf's own
-`deprecated` on its enum value, which carries no message: an extension on `EnumValueOptions` would be
-a new extendee, which belongs to the options' v1, ahead.
+`deprecated` on its enum value, which carries no message: one would be a field of `(bead.failure)`, and
+belongs to the options' v1, ahead. A failure's HTTP status is `(bead.failure).http_status`, on its value
+of the enum. Bead's options hold one number an extendee, each a message, as `descriptor.proto` asks of an
+organization's options, so what comes to a failure later is a field and takes no other number. The status
+is in the blueprint, `httpStatus` beside the failure's code, and only a gateway reads it
+([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)).
 
 **The blueprint is the runtime's words, resolved, in no language's.** A service's `serviceName`,
 `serviceId`, `serviceRevision`, description, deprecation, failures by code, each with its
@@ -293,7 +297,7 @@ by several rules, and the wiring `GENERATED_CODE_SUPPORTS_VERSION_14`,
 `GeneratedCode.SupportsVersion14` or `bead::GENERATED_CODE_SUPPORTS_VERSION_14`. The file of the
 procedures a server's transports take names 8, and a route table 5, `./transcoding`'s
 `GENERATED_CODE_SUPPORTS_VERSION_5` or
-`GeneratedCode.SupportsVersion5`
+`GeneratedCode.SupportsVersion5`, or 15 on every side where it gives a failure an HTTP status
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)); a
 service's file imports nothing of Bead's but `./service`, and `./proto` where it binds `proto`, a
 route table `./transcoding`, each from a path relative to its output's folder or a package's name;

@@ -2113,7 +2113,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   </p>
   <p>
     A companion of the specification, <code>spec/transcoding.md</code>, describes it under its own
-    version, 0.14.0. The gateway listens on its own port,
+    version, 0.15.0. The gateway listens on its own port,
     <code>localhost</code> by default, or mounts into the application's web server.
   </p>
   <p>
@@ -2191,7 +2191,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     failure arose: what the caller can mend gives a 4xx, and what it cannot, in the server, in the
     gateway or between them, a 5xx.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Status</th><th scope="col">What raised it</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application's failure</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, its challenge in www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, its violations in errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>a JWT past 1004 bytes, under bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED; ENVELOPE_MALFORMED, of what the gateway wrote; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; CREDENTIAL_UNSUPPORTED, and the rest of the gateway's own configuration; a result its JSON form cannot hold, or what no gate foresaw</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>an answer the gateway could not take; DESTINATION_LOST, or the exchange's connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, or the call's timeout, 5 s by default</td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Status</th><th scope="col">What raised it</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application's failure, unless its contract gives it another status, such as 404 or 409</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, its challenge in www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, its violations in errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>a JWT past 1004 bytes, under bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED; ENVELOPE_MALFORMED, of what the gateway wrote; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; CREDENTIAL_UNSUPPORTED, and the rest of the gateway's own configuration; a result its JSON form cannot hold, or what no gate foresaw</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>an answer the gateway could not take; DESTINATION_LOST, or the exchange's connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, or the call's timeout, 5 s by default</td></tr></tbody></table></div>
   <p class="space">
     The gateway also refuses some requests before their call, and marks the refusal in the
     response's <code>bead-refusal</code> field, with its reason. A marked refusal is a problem with
@@ -2401,7 +2401,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     <summary>The conformance files, in figures</summary>
     <ul>
       <li><strong>The units</strong>: 439 for the specification,
-        197 for debugging and 193 for
+        197 for debugging and 206 for
         transcoding, each held by the sha256 fingerprint of its text.</li>
       <li><strong>The vectors</strong>: 778, in 30 groups.
         They hold the bytes of headers, envelopes and failures, what a reader refuses of them, and a
@@ -2431,7 +2431,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         76 details.</li>
       <li><strong>Transcoding</strong>: 26 templates, 197
         readings, 78 writings, 66 bindings,
-        45 failures, 10 event streams and
+        57 failures, 10 event streams and
         117 exchanges.</li>
       <li><strong>The identities</strong>: 31 procedure names, with ids,
         revisions and procedure kinds, each taken or refused by its reason, and pairs of names, read
@@ -4593,7 +4593,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   </p>
   <p>
     Un compagnon de la spécification, <code>spec/transcoding.md</code>, la décrit sous sa propre
-    version, 0.14.0. La passerelle écoute sur son propre port,
+    version, 0.15.0. La passerelle écoute sur son propre port,
     <code>localhost</code> par défaut, ou se monte dans le serveur web de l'application.
   </p>
   <p>
@@ -4675,7 +4675,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     né : ce que l'appelant peut réparer donne un 4xx, et ce qu'il ne peut pas réparer, dans le
     serveur, dans la passerelle ou entre les deux, un 5xx.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Statut</th><th scope="col">Ce qui l'a levé</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE d'un corps, d'une chaîne de requête ou d'une variable, ou d'une requête json, text ou raw ; un échec de l'application</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, son défi dans www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, ses violations dans errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>un JWT de plus de 1004 octets, sous bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED ; ENVELOPE_MALFORMED, de ce que la passerelle a écrit ; un code de l'échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; CREDENTIAL_UNSUPPORTED, et le reste de la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu'aucune porte n'a prévu</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>une réponse que la passerelle n'a pas pu prendre ; DESTINATION_LOST, ou la connexion de l'échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d'une requête proto</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, ou le délai de l'appel, 5 s par défaut</td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Statut</th><th scope="col">Ce qui l'a levé</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE d'un corps, d'une chaîne de requête ou d'une variable, ou d'une requête json, text ou raw ; un échec de l'application, à moins que son contrat lui donne un autre statut, 404 ou 409 par exemple</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, son défi dans www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, ses violations dans errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>un JWT de plus de 1004 octets, sous bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED ; ENVELOPE_MALFORMED, de ce que la passerelle a écrit ; un code de l'échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; CREDENTIAL_UNSUPPORTED, et le reste de la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu'aucune porte n'a prévu</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>une réponse que la passerelle n'a pas pu prendre ; DESTINATION_LOST, ou la connexion de l'échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d'une requête proto</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, ou le délai de l'appel, 5 s par défaut</td></tr></tbody></table></div>
   <p class="space">
     La passerelle refuse aussi des requêtes avant leur appel, et marque ce refus dans le champ
     <code>bead-refusal</code> de la réponse, avec sa raison. Un refus marqué est un problème sans
@@ -4895,7 +4895,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     <summary>Les fichiers de conformance, en chiffres</summary>
     <ul>
       <li><strong>Les unités</strong> : 439 pour la spécification,
-        197 pour le débogage et 193 pour le
+        197 pour le débogage et 206 pour le
         transcodage, chacune tenue par l'empreinte sha256 de son texte.</li>
       <li><strong>Les vecteurs</strong> : 778, en 30
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, ce qu'un lecteur
@@ -4928,7 +4928,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         76 détails.</li>
       <li><strong>Le transcodage</strong> : 26 gabarits,
         197 lectures, 78 écritures,
-        66 liaisons, 45 échecs,
+        66 liaisons, 57 échecs,
         10 flux d'évènements et 117 échanges.</li>
       <li><strong>Les identités</strong> : 31 noms de procédure, avec des
         identifiants, des révisions et des genres de procédure, chacun pris ou refusé pour sa raison,

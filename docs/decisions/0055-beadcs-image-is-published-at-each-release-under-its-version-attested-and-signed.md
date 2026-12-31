@@ -45,7 +45,7 @@ prints its own wrappers, and no image can hold its own digest.
 one push carries its `v*` and each document's tag that moved, `spec-v*`, `debugging-v*` and
 `transcoding-v*`: four at most.
 
-**The options carry 58500.** `bead/options.proto`, in the image, numbers its three extensions
+**The options carry 58500.** `bead/options.proto`, in the image, numbers its four extensions
 58500, of the range `descriptor.proto` leaves to one organization or to experiments. An
 organization whose own option holds that number on `MethodOptions` cannot compile a file that
 imports Bead's: protoc 36.2 exits 1, and buf 1.73.0 exits 100

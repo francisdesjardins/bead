@@ -9,7 +9,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- A contract can select HTTP statuses for its application failures with `(bead.http_failure_status)`.
+- A contract gives an application failure its HTTP status, `UNKNOWN_BOOK = 1 [(bead.failure).http_status =
+  404];`, on a value of the enum its service's `failures` names. A gateway answers the failure with it on every
+  route of the service, on every side, where it answered 400, and writes it in a stream's last event. The
+  status is 400, 403, 404, 409, 410, 422, 429, 500, 502, 503 or 504; a failure given none keeps 400. The
+  OpenAPI document states each status a procedure's failures answer, with an example of each problem.
+  `beadc breaking` finds a status that changed, by `HTTP_FAILURE_SAME_STATUS`. A route table that gives a
+  status needs this version of the library: it names the contract 15 of the generated code, and a library
+  without it fails the build. The spec's companion, `spec/transcoding.md`, is at 0.15.0.
 
 ### Changed
 

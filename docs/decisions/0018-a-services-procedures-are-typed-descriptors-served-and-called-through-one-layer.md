@@ -1949,7 +1949,8 @@ constants `true` in the Rust core, which answer for `bead-protobuf`'s calls too
 one number a contract, every side's, moved together, as gRPC-Go's is its package's; and, for a
 route table, `GENERATED_CODE_SUPPORTS_VERSION_5` in `./transcoding` (`src/transcoding/routes.ts`)
 and `GeneratedCode.SupportsVersion5` beside it, and `bead::GENERATED_CODE_SUPPORTS_VERSION_5` under
-the Rust core's feature `gateway`
+the Rust core's feature `gateway`, and 15 at the same three places where the table gives a failure an
+HTTP status, so a runtime that would answer that failure 400 fails the build
 ([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
 A generated file names the highest it needs: in TypeScript `void GENERATED_CODE_SUPPORTS_VERSION_11;`,
 in C# a private constant of its runtime's, `SupportsVersion11` say, and in Rust

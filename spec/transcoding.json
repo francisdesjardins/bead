@@ -8,13 +8,13 @@
     "writings are results written as 5.6 writes one: payload, the result's bytes, which a harness reads through its side's runtime reader, as a gateway reads a result (spec 17.9); then body, the text Bead's proto JSON form writes of it, byte for byte, or refused, the reason 5.7 refuses it for, which a gateway answers 500 (7.6).",
     "upb, on a reading or a writing, is how protobuf's own Python library, which the generator runs beside its own reading and writing, parts from it, D and its number where a row of decision 0037's table says the stock libraries part there too: informative, read by no harness.",
     "bindings are requests bound by section 4: procedure, its procedure; route, its method, its template and its body as its rule gives them; target, the request's target, raw; body, its body's text where it has one; then payload, the request's message as its binary payload, compared as a reading's is, or refused, the reason, which a gateway answers 400 PAYLOAD_UNDECODABLE, and pointer or parameter, where the request carried it, as 7.4 places it, none for its text or its query whole.",
-    "failures are a call's failure as a gateway answers it (section 7). failure is its code; its scope, protocol where none is given; its detail as the gateway's client read it; where it arose, arose: server, its server answered it of the request; client, its client raised it before the call went; answer, its client raised it of a result or a notification; gateway, the gateway's own reading of the request; encoding, of a request its server could not read, proto where none is given; credential, true where its call presented one of its challenge's auth-scheme; challenge, where the gateway is given one, Bearer otherwise; pointer or parameter, where the gateway's reading met what it refuses. Or own, a failure of the gateway's own — timeout, closed, unwritable, jwt or failed — with its detail, its words, empty for none. procedure and route, for PAYLOAD_INVALID, its procedure and the route its request came by; problemTypes, the problem types its definitions give, https://example.com/problems/ where none is given, null for none. status, fields beside it, and problem, the body's text, byte for byte.",
+    "failures are a call's failure as a gateway answers it (section 7). failure is its code; its scope, protocol where none is given; its detail as the gateway's client read it; where it arose, arose: server, its server answered it of the request; client, its client raised it before the call went; answer, its client raised it of a result or a notification; gateway, the gateway's own reading of the request; encoding, of a request its server could not read, proto where none is given; credential, true where its call presented one of its challenge's auth-scheme; challenge, where the gateway is given one, Bearer otherwise; pointer or parameter, where the gateway's reading met what it refuses. Or own, a failure of the gateway's own — timeout, closed, unwritable, jwt or failed — with its detail, its words, empty for none. procedure and route, for PAYLOAD_INVALID, its procedure and the route its request came by; failureStatuses, the status its definitions give each application failure by its code, those of spec/transcoding.proto where none is given; problemTypes, the problem types its definitions give, https://example.com/problems/ where none is given, null for none. status, fields beside it, and problem, the body's text, byte for byte.",
     "events are a stream's call as a gateway writes it (section 8): steps, what its call gives, in their order — result and notification, each its data: a JSON text, a text, as text, or bytes in hexadecimal, as raw, which 8.4 writes as JSON strings; heartbeat, its heartbeat's timer firing; failure, a problem's status and its text — then status, contentType and body, the response's, byte for byte.",
     "exchanges are HTTP exchanges with a gateway of the Transcoding service, in process, its server joined, over a real socket, each step as spec/transports.json plays one. send writes a request on a socket of its own, opened for the exchange it names with on: head, its octets as text, each character one octet, as ISO-8859-1 writes it, in which {host} is the gateway's host and port, an IP literal, and {etag}, or any other name a field captured, the value captured under it; body, its octets in hexadecimal. Over HTTP, a send of body alone, on an exchange a send opened whose head declared a content-length, writes exactly the rest of that body on its socket, awaited, before the next step; it opens no socket, and a write refused fails the step. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the exchange it names, which a send opened, as spec/transports.json's behind does: never awaited, each head whole, of no HEAD and no CONNECT and with no upgrade or expect, 65,536 octets at most. expect reads the next response on that exchange, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {\"shape\": \"etag\"} for a strong entity tag of 64 lower-case hexadecimal digits, the sha256 of the document, {\"capture\"} keeping it under that name; its body, its text exactly, or bodyBytes, in hexadecimal, read by its content-length or de-chunked to its end; or stream, the octets a body that does not end begins with. An expect of 100 reads an interim response, which answers no request: the request's answer is the next expect on its exchange, on the same socket. A 101 is the answer to an upgrade. An expect of end reads that its socket ended, its server's FIN read, nothing come on it past the responses read, as spec/transports.json's end does. In a body, {document} stands for the document beadc wrote of spec/transcoding.proto, byte for byte; a refusal's words are the companion's (7.7), each in its body as it is. close drops a socket; until waits, on the real clock and within a patience, for a count the service keeps to reach its value; wait waits that many milliseconds on the real clock, in an exchange marked realTime. Each item of differs names a row of docs/support.md an exchange crosses, which names this file and the exchange, and the language it excuses: what that language's platform does otherwise before its gateway reads the request. A harness plays every exchange but those a differs excuses its language from.",
     "defaults are the gateway's options where a case gives none, by the names of transcoding 2.4, 7.6, 8.7, 8.8, 9.2, 10.3 and 11.1, and of spec 15.12, in milliseconds for a time; options, where given, are a case's beside them. service is what each procedure's resolver does, by its name, what its server verifies, and the counts an exchange waits on. A case marked realTime plays on the real clock.",
     "clauses are the units of transcoding.md an entry checks: a clause, 5.2; an item of its numbered list, 5.2.1; a row of its table, counted from 1, 7.6.8; and a unit of spec.md behind spec:, spec:9.2.5, after them."
   ],
-  "transcodingVersion": "0.14.0",
+  "transcodingVersion": "0.15.0",
   "defaults": {
     "hosts": [],
     "origins": [
@@ -5951,7 +5951,7 @@
       "problem": "{\"code\":99,\"detail\":\"later\",\"scope\":\"protocol\",\"status\":500,\"title\":\"99\",\"type\":\"tag:francisdesjardins.ca,2026:bead/99\"}"
     },
     {
-      "name": "an application failure of its service's catalogue",
+      "name": "an application failure of its service's catalogue, the status its definitions give it",
       "clauses": [
         "7.1",
         "7.1.1",
@@ -5962,8 +5962,12 @@
         "7.1.6",
         "7.2",
         "7.3",
+        "7.5",
+        "7.5.5",
         "7.6",
-        "7.6.21"
+        "7.6.21",
+        "7.8",
+        "7.8.4"
       ],
       "failure": {
         "code": 1,
@@ -5971,12 +5975,12 @@
         "arose": "server",
         "detail": "no"
       },
-      "status": 400,
+      "status": 409,
       "fields": {},
-      "problem": "{\"code\":1,\"detail\":\"no\",\"scope\":\"application\",\"status\":400,\"title\":\"REFUSED\",\"type\":\"https://example.com/problems/REFUSED\"}"
+      "problem": "{\"code\":1,\"detail\":\"no\",\"scope\":\"application\",\"status\":409,\"title\":\"REFUSED\",\"type\":\"https://example.com/problems/REFUSED\"}"
     },
     {
-      "name": "an application failure whose definitions give no problem types",
+      "name": "an application failure its definitions give no status",
       "clauses": [
         "7.1",
         "7.1.1",
@@ -5986,18 +5990,20 @@
         "7.1.6",
         "7.2",
         "7.3",
+        "7.5",
+        "7.5.5",
         "7.6",
-        "7.6.21"
+        "7.6.21",
+        "7.8"
       ],
       "failure": {
-        "code": 1,
+        "code": 3,
         "scope": "application",
         "arose": "server"
       },
-      "problemTypes": null,
       "status": 400,
       "fields": {},
-      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":400,\"title\":\"Bad Request\",\"type\":\"about:blank\"}"
+      "problem": "{\"code\":3,\"scope\":\"application\",\"status\":400,\"title\":\"UNSTATED\",\"type\":\"https://example.com/problems/UNSTATED\"}"
     },
     {
       "name": "an application failure its catalogue names none of",
@@ -6011,7 +6017,8 @@
         "7.2",
         "7.3",
         "7.6",
-        "7.6.21"
+        "7.6.21",
+        "7.8"
       ],
       "failure": {
         "code": 7,
@@ -6021,6 +6028,353 @@
       "status": 400,
       "fields": {},
       "problem": "{\"code\":7,\"scope\":\"application\",\"status\":400,\"title\":\"7\",\"type\":\"https://example.com/problems/7\"}"
+    },
+    {
+      "name": "an application failure of status 400, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.1"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 400
+      },
+      "status": 400,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":400,\"title\":\"Bad Request\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 403, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.2"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 403
+      },
+      "status": 403,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":403,\"title\":\"Forbidden\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 404, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.3"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 404
+      },
+      "status": 404,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":404,\"title\":\"Not Found\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 409, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.4"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 409
+      },
+      "status": 409,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":409,\"title\":\"Conflict\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 410, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.5"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 410
+      },
+      "status": 410,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":410,\"title\":\"Gone\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 422, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.6"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 422
+      },
+      "status": 422,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":422,\"title\":\"Unprocessable Content\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 429, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.7"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 429
+      },
+      "status": 429,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":429,\"title\":\"Too Many Requests\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 500, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.8"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 500
+      },
+      "status": 500,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":500,\"title\":\"Internal Server Error\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 502, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.9"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 502
+      },
+      "status": 502,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":502,\"title\":\"Bad Gateway\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 503, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.10"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 503
+      },
+      "status": 503,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":503,\"title\":\"Service Unavailable\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of status 504, its title the status's phrase where its definitions give no problem types",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8",
+        "7.8.11"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 504
+      },
+      "status": 504,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":504,\"title\":\"Gateway Timeout\",\"type\":\"about:blank\"}"
+    },
+    {
+      "name": "an application failure of a status section 7 names none of, its title the status's number",
+      "clauses": [
+        "7.1",
+        "7.1.1",
+        "7.1.2",
+        "7.1.3",
+        "7.1.5",
+        "7.1.6",
+        "7.2",
+        "7.3",
+        "7.6",
+        "7.6.21",
+        "7.8"
+      ],
+      "failure": {
+        "code": 1,
+        "scope": "application",
+        "arose": "server"
+      },
+      "problemTypes": null,
+      "failureStatuses": {
+        "1": 451
+      },
+      "status": 451,
+      "fields": {},
+      "problem": "{\"code\":1,\"scope\":\"application\",\"status\":451,\"title\":\"451\",\"type\":\"about:blank\"}"
     },
     {
       "name": "the gateway's call timeout",
@@ -6153,14 +6507,14 @@
         },
         {
           "failure": {
-            "status": 400,
-            "problem": "{\"code\":2,\"scope\":\"application\",\"status\":400,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}"
+            "status": 410,
+            "problem": "{\"code\":2,\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}"
           }
         }
       ],
       "status": 200,
       "contentType": "text/event-stream",
-      "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":400,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
+      "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
     },
     {
       "name": "a notification before its answer, held until its result",
@@ -7553,11 +7907,13 @@
       ]
     },
     {
-      "name": "an application failure, 400, under its problem types",
+      "name": "an application failure, the status its definitions give it, under its problem types",
       "clauses": [
         "7.3",
         "7.6",
-        "7.6.21"
+        "7.6.21",
+        "7.8",
+        "7.8.4"
       ],
       "steps": [
         {
@@ -7569,7 +7925,7 @@
         },
         {
           "expect": {
-            "status": 400,
+            "status": 409,
             "fields": {
               "cache-control": "no-store",
               "x-content-type-options": "nosniff",
@@ -7577,7 +7933,7 @@
               "content-type": "application/problem+json",
               "bead-refusal": null
             },
-            "body": "{\"code\":1,\"detail\":\"no\",\"scope\":\"application\",\"status\":400,\"title\":\"REFUSED\",\"type\":\"https://example.com/problems/REFUSED\"}"
+            "body": "{\"code\":1,\"detail\":\"no\",\"scope\":\"application\",\"status\":409,\"title\":\"REFUSED\",\"type\":\"https://example.com/problems/REFUSED\"}"
           },
           "on": "a"
         }
@@ -12107,7 +12463,7 @@
               "content-type": "text/event-stream",
               "bead-refusal": null
             },
-            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":400,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
+            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
           },
           "on": "a"
         }
@@ -12226,7 +12582,7 @@
               "content-type": "text/event-stream",
               "bead-refusal": null
             },
-            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":400,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
+            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
           },
           "on": "a"
         }
@@ -12255,7 +12611,7 @@
               "content-type": "text/event-stream",
               "bead-refusal": null
             },
-            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":400,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
+            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
           },
           "on": "a"
         }
@@ -12284,7 +12640,7 @@
               "content-type": "text/event-stream",
               "bead-refusal": null
             },
-            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":400,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
+            "body": "event: result\nid: 1\ndata: {\"ticks\":2}\n\nid: 2\ndata: {\"remaining\":1}\n\nid: 3\ndata: {}\n\nevent: failure\nid: 4\ndata: {\"code\":2,\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
           },
           "on": "a"
         }
@@ -12402,7 +12758,7 @@
               "content-type": "text/event-stream",
               "bead-refusal": null
             },
-            "body": "event: result\nid: 1\ndata: {\"ticks\":1}\n\nid: 2\ndata: {}\n\nevent: failure\nid: 3\ndata: {\"code\":2,\"scope\":\"application\",\"status\":400,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
+            "body": "event: result\nid: 1\ndata: {\"ticks\":1}\n\nid: 2\ndata: {}\n\nevent: failure\nid: 3\ndata: {\"code\":2,\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}\n\n"
           },
           "on": "a"
         }

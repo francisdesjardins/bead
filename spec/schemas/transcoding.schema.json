@@ -291,6 +291,12 @@
         },
         "procedure": { "$ref": "#/$defs/procedure" },
         "route": { "$ref": "#/$defs/route" },
+        "failureStatuses": {
+          "description": "The status its definitions give each application failure, by its code (7.8).",
+          "type": "object",
+          "propertyNames": { "pattern": "^[1-9][0-9]{0,4}$" },
+          "additionalProperties": { "type": "integer", "minimum": 400, "maximum": 599 }
+        },
         "problemTypes": { "type": ["string", "null"] },
         "status": { "type": "integer", "minimum": 400, "maximum": 599 },
         "fields": { "type": "object", "additionalProperties": { "type": "string" } },

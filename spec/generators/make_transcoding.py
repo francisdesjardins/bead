@@ -69,8 +69,10 @@ def json_name_of(name):
 
 
 class Enum:
-    def __init__(self, full_name, note, values, *, alias=False, closed=False, required_file=False):
+    def __init__(self, full_name, note, values, *, alias=False, closed=False, required_file=False, statuses=None):
         self.full_name, self.note, self.values, self.alias = full_name, note, values, alias
+        # an application failure's HTTP status, by its value's name (7.8)
+        self.statuses = statuses or {}
         self.closed, self.required_file = closed, required_file
         self.name = full_name.rsplit('.', 1)[1]
 
@@ -186,7 +188,8 @@ ALIASED = declare(Enum(f'{PACKAGE}.Aliased', 'An enum two of whose names number 
                        [('ALIASED_UNSPECIFIED', 0), ('ALIASED_FIRST', 1), ('ALIASED_SECOND', 1)], alias=True))
 FAILURE = declare(Enum(f'{PACKAGE}.TranscodingFailure', "What the service's procedures answer instead.",
                        [('TRANSCODING_FAILURE_UNSPECIFIED', 0), ('TRANSCODING_FAILURE_REFUSED', 1),
-                        ('TRANSCODING_FAILURE_COUNTED', 2)]))
+                        ('TRANSCODING_FAILURE_COUNTED', 2), ('TRANSCODING_FAILURE_UNSTATED', 3)],
+                       statuses={'TRANSCODING_FAILURE_REFUSED': 409, 'TRANSCODING_FAILURE_COUNTED': 410}))
 
 INNER = message('Inner', 'A message the others hold.', [Field('name', 1, 'string'), Field('count', 2, 'int32')])
 
@@ -399,6 +402,8 @@ PROCEDURES = [
 BY_PROCEDURE = {procedure.name: procedure for procedure in PROCEDURES}
 SERVICE = 'Transcoding'
 CATALOGUE = {name.removeprefix('TRANSCODING_FAILURE_'): number for name, number in FAILURE.values if number}
+# the status the definitions give each failure that has one, by its code
+STATUSES = {FAILURE.number_of(name): status for name, status in FAILURE.statuses.items()}
 
 
 def query_carries(name, seen=None):
@@ -469,7 +474,9 @@ def type_text_of(each):
     if isinstance(each, Enum):
         return proto_text.enum_text(each.name, each.note, each.values,
                                     options=[*(['  option allow_alias = true;'] if each.alias else []),
-                                             *(['  option features.enum_type = CLOSED;'] if each.closed else [])])
+                                             *(['  option features.enum_type = CLOSED;'] if each.closed else [])],
+                                    value_options={name: f'(bead.failure).http_status = {status}'
+                                                   for name, status in each.statuses.items()})
 
     return proto_text.message_text(each, declaration)
 
@@ -2164,7 +2171,7 @@ def place_of(at, *, rule, sources):
 # ── Problems, transcoding 7 ─────────────────────────────────────────────────────────────────────
 
 PHRASES = {400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed',
-           408: 'Request Timeout', 413: 'Content Too Large', 415: 'Unsupported Media Type',
+           408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 413: 'Content Too Large', 415: 'Unsupported Media Type',
            422: 'Unprocessable Content', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large',
            500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable',
            504: 'Gateway Timeout'}
@@ -2202,6 +2209,10 @@ ROWS = [
 UNNAMED_ROW, APPLICATION_ROW = len(ROWS) + 1, len(ROWS) + 2
 OWN_ROWS = {'timeout': (len(ROWS) + 3, 504), 'closed': (len(ROWS) + 4, 502), 'unwritable': (len(ROWS) + 5, 500),
             'jwt': (len(ROWS) + 6, 431), 'failed': (len(ROWS) + 8, 500)}
+
+
+# the statuses a contract may give an application failure, in the order of 7.8's table
+FAILURE_STATUSES = (400, 403, 404, 409, 410, 422, 429, 500, 502, 503, 504)
 
 
 def row_of(code, arose, encoding):
@@ -2337,7 +2348,7 @@ def problem(status, *, code=None, scope=None, detail=None, title=None, type_=Non
     return canonical(members)
 
 
-def failure_problem(failure, *, procedure=None, rule=None, problem_types=PROBLEM_TYPES):
+def failure_problem(failure, *, procedure=None, rule=None, problem_types=PROBLEM_TYPES, statuses=None):
     """A call's failure as a gateway answers it: its row of 7.6, its status, the fields beside it, and
     its problem's text."""
     code, scope = failure['code'], failure.get('scope', 'protocol')
@@ -2345,11 +2356,11 @@ def failure_problem(failure, *, procedure=None, rule=None, problem_types=PROBLEM
     fields = {}
 
     if scope == 'application':
-        row, status = APPLICATION_ROW, 400
+        row, status = APPLICATION_ROW, (STATUSES if statuses is None else statuses).get(code, 400)
         name = next((name for name, number in CATALOGUE.items() if number == code), str(code))
         type_ = problem_types + name if problem_types else 'about:blank'
-        title = name if problem_types else PHRASES[400]
-        return row, status, fields, problem(400, code=code, scope=scope, detail=detail, title=title, type_=type_)
+        title = name if problem_types else PHRASES.get(status, str(status))
+        return row, status, fields, problem(status, code=code, scope=scope, detail=detail, title=title, type_=type_)
 
     row, status = row_of(code, failure['arose'], failure.get('encoding', 'proto'))
     name = CODES.get(code, str(code))
@@ -3352,9 +3363,10 @@ def member_rows(text):
     return [MEMBER_ROWS[member] for member in json.loads(text)]
 
 
-def failure(name, clauses, given, *, procedure=None, rule=None, problem_types=PROBLEM_TYPES):
+def failure(name, clauses, given, *, procedure=None, rule=None, problem_types=PROBLEM_TYPES, statuses=None):
     """A failure as a gateway answers it (section 7): its status, the fields beside it and its problem."""
-    row, status, fields, text = failure_problem(given, procedure=procedure, rule=rule, problem_types=problem_types)
+    row, status, fields, text = failure_problem(given, procedure=procedure, rule=rule, problem_types=problem_types,
+                                                statuses=statuses)
     units = list(dict.fromkeys([*clauses, '7.1', *member_rows(text), '7.2', '7.3', '7.6', f'7.6.{row}']))
     entry = {'name': name, 'clauses': units, 'failure': given}
 
@@ -3363,6 +3375,9 @@ def failure(name, clauses, given, *, procedure=None, rule=None, problem_types=PR
 
     if problem_types != PROBLEM_TYPES:
         entry['problemTypes'] = problem_types
+
+    if statuses is not None:
+        entry['failureStatuses'] = {str(code): status for code, status in statuses.items()}
 
     return {**entry, 'status': status, 'fields': fields, 'problem': text}
 
@@ -3466,11 +3481,16 @@ FAILURES = [
     failure('a procedure that failed', [], {'code': 64, 'arose': 'server'}),
     failure('a destination lost', [], {'code': 65, 'arose': 'client'}),
     failure('a protocol code no name names', [], {'code': 99, 'arose': 'server', 'detail': 'later'}),
-    failure("an application failure of its service's catalogue", [],
+    failure("an application failure of its service's catalogue, the status its definitions give it", ['7.5', '7.5.5', '7.8', '7.8.4'],
             {'code': 1, 'scope': 'application', 'arose': 'server', 'detail': 'no'}),
-    failure('an application failure whose definitions give no problem types', [],
-            {'code': 1, 'scope': 'application', 'arose': 'server'}, problem_types=None),
-    failure("an application failure its catalogue names none of", [], {'code': 7, 'scope': 'application', 'arose': 'server'}),
+    failure('an application failure its definitions give no status', ['7.5', '7.5.5', '7.8'],
+            {'code': 3, 'scope': 'application', 'arose': 'server'}),
+    failure("an application failure its catalogue names none of", ['7.8'], {'code': 7, 'scope': 'application', 'arose': 'server'}),
+    *[failure(f"an application failure of status {status}, its title the status's phrase where its definitions give no problem types",
+              ['7.8', f'7.8.{row}'], {'code': 1, 'scope': 'application', 'arose': 'server'}, problem_types=None,
+              statuses={1: status}) for row, status in enumerate(FAILURE_STATUSES, 1)],
+    failure("an application failure of a status section 7 names none of, its title the status's number", ['7.8'],
+            {'code': 1, 'scope': 'application', 'arose': 'server'}, problem_types=None, statuses={1: 451}),
     own("the gateway's call timeout", ['9.2'], 'timeout', 'no answer within 5000 ms'),
     own("the exchange's connection closed before its answer", [], 'closed', 'the connection closed'),
     own('a result Bead\'s proto JSON form holds none of', ['5.7'], 'unwritable', 'a Value whose number is not finite'),
@@ -3486,7 +3506,7 @@ def code_problem(code, arose='server', **given):
     return {'status': status, 'problem': text}
 
 
-COUNTED = {'status': 400, 'problem': failure_problem({'code': 2, 'scope': 'application', 'arose': 'server'})[3]}
+COUNTED = code_problem(2, scope='application')
 
 
 def events(name, clauses, steps):
@@ -3849,7 +3869,7 @@ EXCHANGES = [
               answered('h' + chr(0xE9), content='text/plain;charset=utf-8')]),
     exchange("a json request read by its server, and its result in its canonical form", ['5.1', '5.1.2', '6.1'],
              [json_post('/api/Transcoding/json', '{"b":1,"a":[true]}'), answered('{"a":[true],"b":1}')]),
-    exchange("an application failure, 400, under its problem types", ['7.3', '7.6', '7.6.21'],
+    exchange("an application failure, the status its definitions give it, under its problem types", ['7.3', '7.6', '7.6.21', '7.8', '7.8.4'],
              [json_post('/api/Transcoding/fail', '{"detail":"no"}'),
               call_failed({'code': 1, 'scope': 'application', 'arose': 'server', 'detail': 'no'})]),
     exchange("a procedure that needs a session, no credential: 401 and its challenge", ['2.5', '7.6.8'],
@@ -4570,7 +4590,7 @@ DOCUMENT_JSON = {
         "writings are results written as 5.6 writes one: payload, the result's bytes, which a harness reads through its side's runtime reader, as a gateway reads a result (spec 17.9); then body, the text Bead's proto JSON form writes of it, byte for byte, or refused, the reason 5.7 refuses it for, which a gateway answers 500 (7.6).",
         "upb, on a reading or a writing, is how protobuf's own Python library, which the generator runs beside its own reading and writing, parts from it, D and its number where a row of decision 0037's table says the stock libraries part there too: informative, read by no harness.",
         "bindings are requests bound by section 4: procedure, its procedure; route, its method, its template and its body as its rule gives them; target, the request's target, raw; body, its body's text where it has one; then payload, the request's message as its binary payload, compared as a reading's is, or refused, the reason, which a gateway answers 400 PAYLOAD_UNDECODABLE, and pointer or parameter, where the request carried it, as 7.4 places it, none for its text or its query whole.",
-        "failures are a call's failure as a gateway answers it (section 7). failure is its code; its scope, protocol where none is given; its detail as the gateway's client read it; where it arose, arose: server, its server answered it of the request; client, its client raised it before the call went; answer, its client raised it of a result or a notification; gateway, the gateway's own reading of the request; encoding, of a request its server could not read, proto where none is given; credential, true where its call presented one of its challenge's auth-scheme; challenge, where the gateway is given one, Bearer otherwise; pointer or parameter, where the gateway's reading met what it refuses. Or own, a failure of the gateway's own — timeout, closed, unwritable, jwt or failed — with its detail, its words, empty for none. procedure and route, for PAYLOAD_INVALID, its procedure and the route its request came by; problemTypes, the problem types its definitions give, https://example.com/problems/ where none is given, null for none. status, fields beside it, and problem, the body's text, byte for byte.",
+        "failures are a call's failure as a gateway answers it (section 7). failure is its code; its scope, protocol where none is given; its detail as the gateway's client read it; where it arose, arose: server, its server answered it of the request; client, its client raised it before the call went; answer, its client raised it of a result or a notification; gateway, the gateway's own reading of the request; encoding, of a request its server could not read, proto where none is given; credential, true where its call presented one of its challenge's auth-scheme; challenge, where the gateway is given one, Bearer otherwise; pointer or parameter, where the gateway's reading met what it refuses. Or own, a failure of the gateway's own — timeout, closed, unwritable, jwt or failed — with its detail, its words, empty for none. procedure and route, for PAYLOAD_INVALID, its procedure and the route its request came by; failureStatuses, the status its definitions give each application failure by its code, those of spec/transcoding.proto where none is given; problemTypes, the problem types its definitions give, https://example.com/problems/ where none is given, null for none. status, fields beside it, and problem, the body's text, byte for byte.",
         "events are a stream's call as a gateway writes it (section 8): steps, what its call gives, in their order — result and notification, each its data: a JSON text, a text, as text, or bytes in hexadecimal, as raw, which 8.4 writes as JSON strings; heartbeat, its heartbeat's timer firing; failure, a problem's status and its text — then status, contentType and body, the response's, byte for byte.",
         "exchanges are HTTP exchanges with a gateway of the Transcoding service, in process, its server joined, over a real socket, each step as spec/transports.json plays one. send writes a request on a socket of its own, opened for the exchange it names with on: head, its octets as text, each character one octet, as ISO-8859-1 writes it, in which {host} is the gateway's host and port, an IP literal, and {etag}, or any other name a field captured, the value captured under it; body, its octets in hexadecimal. Over HTTP, a send of body alone, on an exchange a send opened whose head declared a content-length, writes exactly the rest of that body on its socket, awaited, before the next step; it opens no socket, and a write refused fails the step. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the exchange it names, which a send opened, as spec/transports.json's behind does: never awaited, each head whole, of no HEAD and no CONNECT and with no upgrade or expect, 65,536 octets at most. expect reads the next response on that exchange, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {\"shape\": \"etag\"} for a strong entity tag of 64 lower-case hexadecimal digits, the sha256 of the document, {\"capture\"} keeping it under that name; its body, its text exactly, or bodyBytes, in hexadecimal, read by its content-length or de-chunked to its end; or stream, the octets a body that does not end begins with. An expect of 100 reads an interim response, which answers no request: the request's answer is the next expect on its exchange, on the same socket. A 101 is the answer to an upgrade. An expect of end reads that its socket ended, its server's FIN read, nothing come on it past the responses read, as spec/transports.json's end does. In a body, {document} stands for the document beadc wrote of spec/transcoding.proto, byte for byte; a refusal's words are the companion's (7.7), each in its body as it is. close drops a socket; until waits, on the real clock and within a patience, for a count the service keeps to reach its value; wait waits that many milliseconds on the real clock, in an exchange marked realTime. Each item of differs names a row of docs/support.md an exchange crosses, which names this file and the exchange, and the language it excuses: what that language's platform does otherwise before its gateway reads the request. A harness plays every exchange but those a differs excuses its language from.",
         "defaults are the gateway's options where a case gives none, by the names of transcoding 2.4, 7.6, 8.7, 8.8, 9.2, 10.3 and 11.1, and of spec 15.12, in milliseconds for a time; options, where given, are a case's beside them. service is what each procedure's resolver does, by its name, what its server verifies, and the counts an exchange waits on. A case marked realTime plays on the real clock.",

@@ -227,8 +227,7 @@ that meets the Tenth Man:
   [0057](0057-a-wire-formats-numbers-are-named-after-their-standard-one-name-on-every-side.md)
   keeps ahead: merging the duplicated base64 codecs;
 - **the options of `bead/options.proto` frozen at their v1**, after an adversarial review: a
-  failure's deprecation message, an extension on `EnumValueOptions`; an application failure's own
-  status, an option of its enum value's; and one public copy of the options' C#
+  failure's deprecation message, a field of `(bead.failure)`; and one public copy of the options' C#
   ([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md),
   [0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md));
 - what

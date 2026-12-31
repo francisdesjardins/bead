@@ -51,7 +51,7 @@ with the hash of its text. The why of each rule is in the decisions:
 - [0049](../docs/decisions/0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md):
   a request's target, read raw and refused as a page's browser writes it (3.6).
 
-**Version: 0.14.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
+**Version: 0.15.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
 schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when a gateway that conforms to its last version must change to conform to this one, the patch when
@@ -515,15 +515,17 @@ the start of the character the cut fell in, then `...`.
 7.5. A gateway answers each failure by where it arose, since it is a requester, and raises some
 codes of its server's answer, which its HTTP client cannot mend:
 
-1. the caller's: a failure its server answered of the request, or that its client raised before the
-   call went (section 17.2, item 4, of `spec.md`): 400, 413 or 422;
+1. the caller's: a protocol's failure its server answered of the request, or that its client raised
+   before the call went (section 17.2, item 4, of `spec.md`): 400, 413 or 422;
 2. the server's answer it could not take: a failure its client raised of a result or of a
    notification (section 17.2, items 2 and 3, of `spec.md`): 502
    ([RFC 9110 §15.6.3](https://www.rfc-editor.org/rfc/rfc9110#section-15.6.3));
 3. its own configuration: a credential scheme its server takes none of, where the scheme is the
    gateway's choice (section 2.4), never its caller's, and a body read before it by the server it
    is mounted on (section 10.1, step 10): 500;
-4. between it and its server alone: 500, 502, 503 or 504, as section 7.6 says.
+4. between it and its server alone: 500, 502, 503 or 504, as section 7.6 says;
+5. its application's: an application failure its server answered, of its call or to end its
+   subscription: the status its definitions give it (section 7.8), 400 where they give none.
 
 7.6. A gateway MUST answer each failure with this status, and what this table gives beside it:
 
@@ -549,7 +551,7 @@ codes of its server's answer, which its HTTP client cannot mend:
 | `PROCEDURE_FAILED`                                                                                                                  | its server                                                     |    500 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `DESTINATION_LOST`                                                                                                                  | its client                                                     |    502 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | a protocol code section 8.1 of `spec.md` names none of                                                                              | its server                                                     |    500 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| an application failure                                                                                                              | its server                                                     |    400 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| an application failure                                                                                                              | its server                                                     |    400 | its definitions' status in place of 400, where they give it one (section 7.8)                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | its call's timeout (section 9.2)                                                                                                    | the gateway                                                    |    504 | a failure of its own, its detail `no answer within <timeout> ms`, its option in milliseconds                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | its exchange's connection closed before its answer                                                                                  | the gateway                                                    |    502 | a failure of its own, its detail `the connection closed`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | a result section 5.7 refuses to write                                                                                               | the gateway                                                    |    500 | a failure of its own, its detail the words its mapping gives what it holds no form of                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -559,7 +561,7 @@ codes of its server's answer, which its HTTP client cannot mend:
 
 A gateway MUST report on its `error` (section 9.0 of `spec.md`) each failure it answers a call
 with a status of 500 or above, but `PROCEDURE_FAILED`, which its server reported as its
-application's: a code between it and its server, its server's answer it could not take, a scheme
+application's, and an application failure, whose status its definitions chose: a code between it and its server, its server's answer it could not take, a scheme
 its server takes none of, its call's timeout, its exchange's connection closed, a result section 5.7
 refuses, a body read before it, what no gate foresaw. What it reports no problem's member carries,
 and an answer for an error of its own carries its code alone, as section 9.0 of `spec.md` has one:
@@ -586,6 +588,41 @@ every side, so that a person reading it reads why:
 A `PAYLOAD_UNDECODABLE` of the gateway's reading is a call's failure, unmarked, its words its
 mapping's. A preflight's 204, and what HTTP refuses of its own (section 15.12 of `spec.md`), keep
 their empty bodies.
+
+7.8. A service's definitions MAY give a failure of its catalogue one status of this table. A gateway
+MUST answer that failure with it on every route of the service, whether or not the procedure lists
+it, and an application failure its definitions give no status with 400:
+
+| Status | What the failure says                                                      |
+| -----: | -------------------------------------------------------------------------- |
+|    400 | its caller asked what it can mend                                          |
+|    403 | the call is refused, and did nothing                                       |
+|    404 | what the call names is not there, and the call did nothing                 |
+|    409 | the call conflicts with the state of what it names                         |
+|    410 | what the call names is gone, and will not come back                        |
+|    422 | the request reads, and asks what cannot be done                            |
+|    429 | its caller asks too much or too often, and the call did nothing            |
+|    500 | its server could not do what was asked, or all of it                       |
+|    502 | what its server asked in turn answered what it could not take              |
+|    503 | its server cannot take the call now, and the call did nothing              |
+|    504 | what its server asked in turn did not answer in time, and may have done it |
+
+Definitions SHOULD give 403, 404, 429 and 503 only to a failure whose call did nothing. An
+intermediary may write a body of its own over an error's, and section 12.4, item 3, then reads these
+four as a call never tried, every other status of this table as a call that may have run. This is this
+document's rule, none of RFC 9110's. An HTTP client that retries may send a call again on 429 or a
+status of 500 or above before anything reads its problem, a `POST` among them, though
+[RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2) says it SHOULD NOT; a
+failure of a call that must not run twice SHOULD take a status below 500 other than 429.
+
+A gateway MUST refuse, as it is built, a route table that gives a status to a code its catalogue does
+not hold, or a status outside 400 to 599; one whose response needs a field it does not write, 401,
+405, 407 or 426 ([RFC 9110 §15.5](https://www.rfc-editor.org/rfc/rfc9110#section-15.5)); or one a
+client may answer by sending its request again of itself, 408, 421 or 425
+([RFC 9110 §15.5.9](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.9) and
+[§15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20),
+[RFC 8470 §5.2](https://www.rfc-editor.org/rfc/rfc8470#section-5.2)). It takes any other, and the
+`title` of a status this section names none of is its number where its `type` is `about:blank`.
 
 ## 8. Notifications
 
@@ -631,7 +668,8 @@ result and `event: failure` for the failure that ends the stream; then `id: `, i
 
 8.6. A stream ends with a failure event, then the response's end: the failure that ends its
 subscription (section 11.7, item 2, of `spec.md`) — its queue past its bounds, `CAPACITY_EXCEEDED`;
-its session ended, `SESSION_REQUIRED`; a failure its application ends it with — as its problem; or
+its session ended, `SESSION_REQUIRED`; a failure its application ends it with — as its problem, whose
+`status` is section 7.6's while its response's stays 200; or
 the gateway's own, 502, where its exchange's connection closed before it. A stream whose client goes
 ends as its exchange's connection closes, which ends its subscription (section 11.7, item 3, of
 `spec.md`); a gateway that reads nothing more of its socket (section 15.12 of `spec.md`) learns it
@@ -793,7 +831,11 @@ field of `LEGACY_REQUIRED` presence of its message is left to the body — or it
 its encoding's media type; its 200 is its result's schema, or its `response_body`
 field's, and, for a procedure that notifies, `text/event-stream` beside it, its events' schemas in
 `x-bead-events`; its `default` is a `Problem`, its 422 a `ValidationProblem` where its request holds
-rules; its 401 carries `WWW-Authenticate`, since a credential that does not hold is refused whatever
+rules; each status its procedure's listed failures answer (section 7.8), 400 for one its definitions
+give none, is a `Problem`, or either of the two at 422, whose description names those failures and
+what sections 7.6 and 7.7 answer with it besides, and which holds the problem of each as an example,
+as its gateway writes it, its `detail` left out; its 429 and its 503 say the `retry-after` of
+sections 7.6 and 7.7; its 401 carries `WWW-Authenticate`, since a credential that does not hold is refused whatever
 its admission (section 9.2, step 6, of `spec.md`); and its 403 is a `Problem` where its admission
 holds a hook.
 
@@ -867,10 +909,9 @@ detail its problem's:
    `type-refused` `PAYLOAD_UNDECODABLE`; with none, by its status, read back from section 7.6's
    table, every status its table names none of `DESTINATION_LOST`;
 3. a status that carries no problem, from what stands in front of a gateway, is read by the line
-   section 9 of `spec.md` draws between a call never tried and a call that may have run: 503
-   `DESTINATION_UNREACHABLE` and 429 `CAPACITY_EXCEEDED`, which [RFC
-   9110](https://www.rfc-editor.org/rfc/rfc9110#section-15.6.4) has processed nothing; 404
-   `DESTINATION_UNREACHABLE`, which no route took; 401 `SESSION_REQUIRED`, 403 `ACCESS_DENIED` and
+   section 9 of `spec.md` draws between a call never tried and a call that may have run, as sections
+   7.6 and 7.8 keep it: 503 and 404 `DESTINATION_UNREACHABLE` and 429 `CAPACITY_EXCEEDED`, the
+   statuses of a call that did nothing; 401 `SESSION_REQUIRED`, 403 `ACCESS_DENIED` and
    413 `PAYLOAD_TOO_LARGE`, as a gateway's own; 502, 504, a redirect and any other status
    `DESTINATION_LOST`. Its status, and its `retry-after`, stay in its detail.
 

@@ -573,8 +573,8 @@ export const STATUSES = Object.freeze([
   [
     400,
     [
-      "PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application's failure",
-      "PAYLOAD_UNDECODABLE d'un corps, d'une chaîne de requête ou d'une variable, ou d'une requête json, text ou raw ; un échec de l'application",
+      "PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application's failure, unless its contract gives it another status, such as 404 or 409",
+      "PAYLOAD_UNDECODABLE d'un corps, d'une chaîne de requête ou d'une variable, ou d'une requête json, text ou raw ; un échec de l'application, à moins que son contrat lui donne un autre statut, 404 ou 409 par exemple",
     ],
   ],
   [

@@ -265,8 +265,9 @@ enum Aliased {
 // What the service's procedures answer instead.
 enum TranscodingFailure {
   TRANSCODING_FAILURE_UNSPECIFIED = 0;
-  TRANSCODING_FAILURE_REFUSED = 1;
-  TRANSCODING_FAILURE_COUNTED = 2;
+  TRANSCODING_FAILURE_REFUSED = 1 [(bead.failure).http_status = 409];
+  TRANSCODING_FAILURE_COUNTED = 2 [(bead.failure).http_status = 410];
+  TRANSCODING_FAILURE_UNSTATED = 3;
 }
 
 // A message the others hold.
