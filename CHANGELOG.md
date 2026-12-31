@@ -60,11 +60,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   succeeds on its broker's answer, also for a name whose subscription was still under way. It failed as stopped
   while the stop still waited for other names. With no answer it fails as the link ends, unless that subscription
   passes its own `connectTimeout` first: the name is let go then.
-- On the C# side, an AMQP 1.0 stop settles after the start, the publications and the unsubscriptions it fails. It
-  could settle just before them. Code that blocks its thread as an unsubscription fails can hold the stop 100 ms past
-  its `ConnectTimeout` at most.
+- On the C# side, an AMQP 1.0 stop settles after the start, the subscriptions, the publications and the
+  unsubscriptions it fails. It could settle just before them. Code that blocks its thread as the stop fails its
+  unsubscription can hold that stop 100 ms at most.
 - On the C# side, code that blocks its thread on an AMQP 1.0 stop, as a call that stop fails settles, no longer holds
-  the stop until it gives up.
+  the stop until it gives up, nor does code that blocks the one thread of its synchronization context, such as a
+  window's.
+- On the C# side, code that blocks its thread on an MQTT 5 stop, as that stop fails a start that waits for its
+  password, no longer holds the stop for good.
+- On the C# side, the unsubscription of an AMQP 1.0 inbox that its broker never answered fails, also when its link ends
+  meanwhile. It could succeed.
+- On the C# side, an AMQP 1.0 subscription given up once its receiver was given its credit succeeds and is held, as on
+  the TypeScript side. It failed with its receiver left attached, which could take a message nobody heard.
+- On the TypeScript and C# sides, an AMQP 1.0 link stays up when its broker refuses one of two unsubscriptions of its
+  inbox and grants the other. It could go down as lost.
+- On the C# side, an AMQP 1.0 stop whose broker never answers the deletion of its inbox writes nothing behind its CLOSE.
+  It could write the END of its management's session there.
 - On the TypeScript and C# sides, an AMQP 1.0 stop asked as the link is lost settles after the unsubscriptions that the
   loss fails.
 - On the C# side, an AMQP 1.0 subscription waits for the channel another name gives back, also while the inbox is let
@@ -4887,7 +4898,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - beadc makes its temporary folders, `breaking`'s and protoc's, under the project's `.beadc/` where a
   `beadc.yaml` is read, which `init`'s `.gitignore` and the repository's ignore.
 - An earlier's root that holds no `.proto` is refused, named as its `beadc.yaml` names it, `git
-  archive` writing a submodule as an empty folder.
+archive` writing a submodule as an empty folder.
 - An archive's pax `size` overrides its ustar size, as GNU tar and bsdtar read it; an empty or NUL
   path, and an entry over an earlier one, are refused.
 - buf's finding on a deleted file is placed at the earlier's path, and a `buf:` waiver is held to the
