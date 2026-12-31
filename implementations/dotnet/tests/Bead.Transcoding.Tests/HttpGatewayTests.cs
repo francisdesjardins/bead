@@ -2470,10 +2470,13 @@ public sealed class HttpGatewayTests
         Assert.StartsWith("a port is from 0 to 65535, not 70000", Assert.Single(reported), StringComparison.Ordinal);
     }
 
+    // transcoding 7.8
+    // * a status the builder's list lacks, 451: the gateway takes any 7.8 does not refuse
     [Theory]
     [InlineData(403)]
-    [InlineData(422)]
-    public async Task Answers_a_mapped_application_failure_with_its_HTTP_status_and_Bead_code(int status)
+    [InlineData(451)]
+    [InlineData(503)]
+    public async Task Answers_an_application_failure_the_status_its_definitions_give_it_on_a_call_and_in_a_stream(int status)
     {
         var started = await Started((options) =>
         {
@@ -2481,14 +2484,7 @@ public sealed class HttpGatewayTests
             {
                 Routes = [.. options.Routes.Select((route) =>
                 {
-                    if (route.Procedure == TranscodingProcedures.Ticks.Procedure)
-                    {
-                        return route with { FailureStatuses = new Dictionary<ushort, int> { [2] = status } };
-                    }
-
-                    return route.Procedure == TranscodingProcedures.Fail.Procedure
-                        ? route with { FailureStatuses = new Dictionary<ushort, int> { [1] = status } }
-                        : route;
+                    return route with { FailureStatuses = new Dictionary<ushort, int> { [1] = status, [2] = status } };
                 })],
             };
         });
@@ -2526,6 +2522,37 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // transcoding 7.8
+    [Fact]
+    public async Task Refuses_as_it_is_built_a_failure_status_its_response_cannot_keep_or_of_a_code_its_catalogue_lacks()
+    {
+        await using var service = await TranscodingService.Start();
+        var options = Exchanges.OptionsOf(service.Memory, null);
+        int[] refused = [200, 399, 401, 405, 407, 408, 421, 425, 426, 600, 999];
+        IEnumerable<Dictionary<ushort, int>> tables =
+        [
+            .. refused.Select((status) =>
+            {
+                return new Dictionary<ushort, int> { [1] = status };
+            }),
+            new() { [99] = 409 },
+        ];
+
+        foreach (var statuses in tables)
+        {
+            Assert.Contains("failure statuses take a code of its catalogue", Assert.Throws<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(options with
+                {
+                    Routes = [.. options.Routes.Select((route) =>
+                    {
+                        return route with { FailureStatuses = statuses };
+                    })],
+                });
+            }).Message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Reports_each_failure_it_answers_a_call_with_500_or_above_and_none_below()
     {
@@ -2540,7 +2567,7 @@ public sealed class HttpGatewayTests
                 Timeout = TimeSpan.FromMilliseconds(50),
                 Routes = [.. options.Routes.Select((route) =>
                 {
-                    return route.Procedure == TranscodingProcedures.Raw.Procedure ? route with { Procedure = route.Procedure with { ProcedureId = 99 } } : route;
+                    return route.Procedure == TranscodingProcedures.Raw.Procedure ? route with { Procedure = route.Procedure with { ProcedureId = 99 } } : route with { FailureStatuses = new Dictionary<ushort, int> { [1] = 503 } };
                 })],
             };
         });
@@ -2548,11 +2575,7 @@ public sealed class HttpGatewayTests
 
         try
         {
-            var raw = new HttpRequestMessage(HttpMethod.Post, "/api/Transcoding/raw") { Content = new ByteArrayContent("x"u8.ToArray()) };
-
-            raw.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-
-            using var unknown = await started.Client.SendAsync(raw, Cancelled);
+            using var unknown = await started.Client.SendAsync(Unknown(), Cancelled);
 
             Assert.Equal(HttpStatusCode.NotImplemented, unknown.StatusCode);
             Assert.Single(reported);
@@ -2571,16 +2594,29 @@ public sealed class HttpGatewayTests
             Assert.Equal(HttpStatusCode.GatewayTimeout, hung.StatusCode);
             Assert.Equal(2, reported.Count);
 
-            // an application failure is the caller's, 400, and no session one, 401: reported none
+            // an application failure, 503 as its definitions have it, and no session one, 401: reported none
             using var failed = await started.Client.SendAsync(Json("/api/Transcoding/fail", "{\"detail\":\"no\"}"), Cancelled);
             using var unknownSession = await started.Client.SendAsync(Json("/api/Transcoding/whoAmI", "{}"), Cancelled);
 
-            Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized), (failed.StatusCode, unknownSession.StatusCode));
-            Assert.Equal(2, reported.Count);
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.Unauthorized), (failed.StatusCode, unknownSession.StatusCode));
+
+            // * reports come in order: the next failure reported is the third, none of the two before it
+            using var last = await started.Client.SendAsync(Unknown(), Cancelled);
+
+            Assert.Equal(3, reported.Count);
         }
         finally
         {
             await Stopped(started);
+        }
+
+        static HttpRequestMessage Unknown()
+        {
+            var raw = new HttpRequestMessage(HttpMethod.Post, "/api/Transcoding/raw") { Content = new ByteArrayContent("x"u8.ToArray()) };
+
+            raw.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+
+            return raw;
         }
     }
 

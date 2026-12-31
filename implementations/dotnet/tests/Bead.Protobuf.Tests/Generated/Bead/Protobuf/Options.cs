@@ -42,32 +42,34 @@ namespace Bead.Protobuf {
             "bV9wYXlsb2FkX2J5dGVzGAUgASgNUhNtYXhpbXVtUGF5bG9hZEJ5dGVzEi8K",
             "E2RlcHJlY2F0aW9uX21lc3NhZ2UYBiABKAlSEmRlcHJlY2F0aW9uTWVzc2Fn",
             "ZRIaCghmYWlsdXJlcxgHIAMoCVIIZmFpbHVyZXNCEAoOcHJvY2VkdXJlX2tp",
-            "bmQiJAoITm90aWZpZXMSGAoHbWVzc2FnZRgBIAEoCVIHbWVzc2FnZSIJCgdD",
-            "b21tYW5kIuQCCglBZG1pc3Npb24SKgoEbm9uZRgBIAEoCzIULmJlYWQuQWRt",
-            "aXNzaW9uLk5vbmVIAFIEbm9uZRIzCgdzZXNzaW9uGAIgASgLMhcuYmVhZC5B",
-            "ZG1pc3Npb24uU2Vzc2lvbkgAUgdzZXNzaW9uEhQKBGhvb2sYAyABKAlIAFIE",
-            "aG9vaxIuCgZhbGxfb2YYBCABKAsyFS5iZWFkLkFkbWlzc2lvbi5BbGxPZkgA",
-            "UgVhbGxPZhoGCgROb25lGgkKB1Nlc3Npb24alAEKBUFsbE9mEjAKBXJ1bGVz",
-            "GAEgAygLMhouYmVhZC5BZG1pc3Npb24uQWxsT2YuUnVsZVIFcnVsZXMaWQoE",
-            "UnVsZRIzCgdzZXNzaW9uGAEgASgLMhcuYmVhZC5BZG1pc3Npb24uU2Vzc2lv",
-            "bkgAUgdzZXNzaW9uEhQKBGhvb2sYAiABKAlIAFIEaG9va0IGCgRydWxlQgYK",
-            "BHJ1bGUiMwoHSWRSYW5nZRIUCgVmaXJzdBgBIAEoDVIFZmlyc3QSEgoEbGFz",
-            "dBgCIAEoDVIEbGFzdCIZCgNSYXcSEgoEZGF0YRgBIAEoDFIEZGF0YSIaCgRU",
-            "ZXh0EhIKBHRleHQYASABKAlSBHRleHQiGgoESnNvbhISCgRqc29uGAEgASgJ",
-            "UgRqc29uOj4KBGZpbGUSHC5nb29nbGUucHJvdG9idWYuRmlsZU9wdGlvbnMY",
-            "hMkDIAEoCzIKLmJlYWQuRmlsZVIEZmlsZTpKCgdzZXJ2aWNlEh8uZ29vZ2xl",
-            "LnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGITJAyABKAsyDS5iZWFkLlNlcnZp",
-            "Y2VSB3NlcnZpY2U6TwoJcHJvY2VkdXJlEh4uZ29vZ2xlLnByb3RvYnVmLk1l",
-            "dGhvZE9wdGlvbnMYhMkDIAEoCzIPLmJlYWQuUHJvY2VkdXJlUglwcm9jZWR1",
-            "cmU6UwoTaHR0cF9mYWlsdXJlX3N0YXR1cxIhLmdvb2dsZS5wcm90b2J1Zi5F",
-            "bnVtVmFsdWVPcHRpb25zGITJAyABKA1SEWh0dHBGYWlsdXJlU3RhdHVzQhCq",
-            "Ag1CZWFkLlByb3RvYnVmYgZwcm90bzM="));
+            "bmQiKgoHRmFpbHVyZRIfCgtodHRwX3N0YXR1cxgBIAEoDVIKaHR0cFN0YXR1",
+            "cyIkCghOb3RpZmllcxIYCgdtZXNzYWdlGAEgASgJUgdtZXNzYWdlIgkKB0Nv",
+            "bW1hbmQi5AIKCUFkbWlzc2lvbhIqCgRub25lGAEgASgLMhQuYmVhZC5BZG1p",
+            "c3Npb24uTm9uZUgAUgRub25lEjMKB3Nlc3Npb24YAiABKAsyFy5iZWFkLkFk",
+            "bWlzc2lvbi5TZXNzaW9uSABSB3Nlc3Npb24SFAoEaG9vaxgDIAEoCUgAUgRo",
+            "b29rEi4KBmFsbF9vZhgEIAEoCzIVLmJlYWQuQWRtaXNzaW9uLkFsbE9mSABS",
+            "BWFsbE9mGgYKBE5vbmUaCQoHU2Vzc2lvbhqUAQoFQWxsT2YSMAoFcnVsZXMY",
+            "ASADKAsyGi5iZWFkLkFkbWlzc2lvbi5BbGxPZi5SdWxlUgVydWxlcxpZCgRS",
+            "dWxlEjMKB3Nlc3Npb24YASABKAsyFy5iZWFkLkFkbWlzc2lvbi5TZXNzaW9u",
+            "SABSB3Nlc3Npb24SFAoEaG9vaxgCIAEoCUgAUgRob29rQgYKBHJ1bGVCBgoE",
+            "cnVsZSIzCgdJZFJhbmdlEhQKBWZpcnN0GAEgASgNUgVmaXJzdBISCgRsYXN0",
+            "GAIgASgNUgRsYXN0IhkKA1JhdxISCgRkYXRhGAEgASgMUgRkYXRhIhoKBFRl",
+            "eHQSEgoEdGV4dBgBIAEoCVIEdGV4dCIaCgRKc29uEhIKBGpzb24YASABKAlS",
+            "BGpzb246PgoEZmlsZRIcLmdvb2dsZS5wcm90b2J1Zi5GaWxlT3B0aW9ucxiE",
+            "yQMgASgLMgouYmVhZC5GaWxlUgRmaWxlOkoKB3NlcnZpY2USHy5nb29nbGUu",
+            "cHJvdG9idWYuU2VydmljZU9wdGlvbnMYhMkDIAEoCzINLmJlYWQuU2Vydmlj",
+            "ZVIHc2VydmljZTpPCglwcm9jZWR1cmUSHi5nb29nbGUucHJvdG9idWYuTWV0",
+            "aG9kT3B0aW9ucxiEyQMgASgLMg8uYmVhZC5Qcm9jZWR1cmVSCXByb2NlZHVy",
+            "ZTpMCgdmYWlsdXJlEiEuZ29vZ2xlLnByb3RvYnVmLkVudW1WYWx1ZU9wdGlv",
+            "bnMYhMkDIAEoCzINLmJlYWQuRmFpbHVyZVIHZmFpbHVyZUIQqgINQmVhZC5Q",
+            "cm90b2J1ZmIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Google.Protobuf.Reflection.DescriptorReflection.Descriptor, },
-          new pbr::GeneratedClrTypeInfo(null, new pb::Extension[] { OptionsExtensions.File, OptionsExtensions.Service, OptionsExtensions.Procedure, OptionsExtensions.HttpFailureStatus }, new pbr::GeneratedClrTypeInfo[] {
+          new pbr::GeneratedClrTypeInfo(null, new pb::Extension[] { OptionsExtensions.File, OptionsExtensions.Service, OptionsExtensions.Procedure, OptionsExtensions.Failure }, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.File), global::Bead.Protobuf.File.Parser, new[]{ "Admission", "ReservedServices", "ReservedServiceNames" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Service), global::Bead.Protobuf.Service.Parser, new[]{ "Id", "Revision", "Admission", "Failures", "DeprecationMessage", "ReservedIds", "ReservedNames" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Procedure), global::Bead.Protobuf.Procedure.Parser, new[]{ "Id", "Notifies", "Command", "Admission", "MaximumPayloadBytes", "DeprecationMessage", "Failures" }, new[]{ "ProcedureKind" }, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Failure), global::Bead.Protobuf.Failure.Parser, new[]{ "HttpStatus" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Notifies), global::Bead.Protobuf.Notifies.Parser, new[]{ "Message" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Command), global::Bead.Protobuf.Command.Parser, null, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission), global::Bead.Protobuf.Admission.Parser, new[]{ "None", "Session", "Hook", "AllOf" }, new[]{ "Rule" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.None), global::Bead.Protobuf.Admission.Types.None.Parser, null, null, null, null, null),
@@ -90,11 +92,8 @@ namespace Bead.Protobuf {
       new pb::Extension<global::Google.Protobuf.Reflection.ServiceOptions, global::Bead.Protobuf.Service>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Service.Parser));
     public static readonly pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Procedure> Procedure =
       new pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Procedure>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Procedure.Parser));
-    /// <summary>
-    /// The HTTP response status of this application failure on a route that allows it.
-    /// </summary>
-    public static readonly pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, uint> HttpFailureStatus =
-      new pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, uint>(58500, pb::FieldCodec.ForUInt32(468000, 0));
+    public static readonly pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, global::Bead.Protobuf.Failure> Failure =
+      new pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, global::Bead.Protobuf.Failure>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Failure.Parser));
   }
 
   #region Messages
@@ -1282,6 +1281,213 @@ namespace Bead.Protobuf {
   }
 
   /// <summary>
+  /// A failure of a service, one value of the enum its `failures` names.
+  /// </summary>
+  [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+  internal sealed partial class Failure : pb::IMessage<Failure>
+  #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      , pb::IBufferMessage
+  #endif
+  {
+    private static readonly pb::MessageParser<Failure> _parser = new pb::MessageParser<Failure>(() => new Failure());
+    private pb::UnknownFieldSet _unknownFields;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pb::MessageParser<Failure> Parser { get { return _parser; } }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pbr::MessageDescriptor Descriptor {
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[3]; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    pbr::MessageDescriptor pb::IMessage.Descriptor {
+      get { return Descriptor; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public Failure() {
+      OnConstruction();
+    }
+
+    partial void OnConstruction();
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public Failure(Failure other) : this() {
+      httpStatus_ = other.httpStatus_;
+      _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public Failure Clone() {
+      return new Failure(this);
+    }
+
+    /// <summary>Field number for the "http_status" field.</summary>
+    public const int HttpStatusFieldNumber = 1;
+    private uint httpStatus_;
+    /// <summary>
+    /// The HTTP status a gateway answers it with (transcoding 7.8): 400, 403, 404, 409, 410, 422, 429, 500,
+    /// 502, 503 or 504; 400 when 0.
+    /// ! 403, 404, 429 and 503 tell a caller that the call did nothing. A failure met once something may
+    /// have been done takes another.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint HttpStatus {
+      get { return httpStatus_; }
+      set {
+        httpStatus_ = value;
+      }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override bool Equals(object other) {
+      return Equals(other as Failure);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Equals(Failure other) {
+      if (ReferenceEquals(other, null)) {
+        return false;
+      }
+      if (ReferenceEquals(other, this)) {
+        return true;
+      }
+      if (HttpStatus != other.HttpStatus) return false;
+      return Equals(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override int GetHashCode() {
+      int hash = 1;
+      if (HttpStatus != 0) hash ^= HttpStatus.GetHashCode();
+      if (_unknownFields != null) {
+        hash ^= _unknownFields.GetHashCode();
+      }
+      return hash;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override string ToString() {
+      return pb::JsonFormatter.ToDiagnosticString(this);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void WriteTo(pb::CodedOutputStream output) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      output.WriteRawMessage(this);
+    #else
+      if (HttpStatus != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(HttpStatus);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(output);
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+      if (HttpStatus != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(HttpStatus);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(ref output);
+      }
+    }
+    #endif
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int CalculateSize() {
+      int size = 0;
+      if (HttpStatus != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(HttpStatus);
+      }
+      if (_unknownFields != null) {
+        size += _unknownFields.CalculateSize();
+      }
+      return size;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(Failure other) {
+      if (other == null) {
+        return;
+      }
+      if (other.HttpStatus != 0) {
+        HttpStatus = other.HttpStatus;
+      }
+      _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(pb::CodedInputStream input) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      input.ReadRawMessage(this);
+    #else
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+            break;
+          case 8: {
+            HttpStatus = input.ReadUInt32();
+            break;
+          }
+        }
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+            break;
+          case 8: {
+            HttpStatus = input.ReadUInt32();
+            break;
+          }
+        }
+      }
+    }
+    #endif
+
+  }
+
+  /// <summary>
   /// A procedure that notifies (spec 11.2): a request to it that opens a subscription subscribes its
   /// requester to notifications of this message; one that opens none is answered as any request is.
   /// </summary>
@@ -1300,7 +1506,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[3]; }
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[4]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1504,7 +1710,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[4]; }
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[5]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1669,7 +1875,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[5]; }
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[6]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2910,7 +3116,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[6]; }
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[7]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3148,7 +3354,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[7]; }
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[8]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3349,7 +3555,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[8]; }
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[9]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3551,7 +3757,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[9]; }
+      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[10]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]

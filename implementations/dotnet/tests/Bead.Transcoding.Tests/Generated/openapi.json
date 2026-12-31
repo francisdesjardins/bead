@@ -1521,6 +1521,27 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "REFUSED": {
+                    "value": {
+                      "code": 1,
+                      "scope": "application",
+                      "status": 409,
+                      "title": "REFUSED",
+                      "type": "https://example.com/problems/REFUSED"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An application failure, its scope application: REFUSED."
+          },
           "default": {
             "content": {
               "application/problem+json": {
@@ -2469,7 +2490,7 @@
                 }
               }
             },
-            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them (transcoding 8)."
+            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them, its status in its problem alone (transcoding 8)."
           },
           "401": {
             "content": {
@@ -2488,6 +2509,27 @@
                 }
               }
             }
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "COUNTED": {
+                    "value": {
+                      "code": 2,
+                      "scope": "application",
+                      "status": 410,
+                      "title": "COUNTED",
+                      "type": "https://example.com/problems/COUNTED"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An application failure, its scope application: COUNTED."
           },
           "default": {
             "content": {
@@ -2556,7 +2598,7 @@
                 }
               }
             },
-            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them (transcoding 8)."
+            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them, its status in its problem alone (transcoding 8)."
           },
           "401": {
             "content": {
@@ -2575,6 +2617,27 @@
                 }
               }
             }
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "COUNTED": {
+                    "value": {
+                      "code": 2,
+                      "scope": "application",
+                      "status": 410,
+                      "title": "COUNTED",
+                      "type": "https://example.com/problems/COUNTED"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An application failure, its scope application: COUNTED."
           },
           "default": {
             "content": {
@@ -2794,7 +2857,7 @@
                 }
               }
             },
-            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them (transcoding 8)."
+            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them, its status in its problem alone (transcoding 8)."
           },
           "401": {
             "content": {
@@ -4161,7 +4224,7 @@
                 }
               }
             },
-            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them (transcoding 8)."
+            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them, its status in its problem alone (transcoding 8)."
           },
           "401": {
             "content": {

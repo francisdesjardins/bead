@@ -62,6 +62,7 @@ internal sealed record ProblemContext
     /// <summary>Its service's catalogue, each application failure's name by its code.</summary>
     public IReadOnlyDictionary<string, int>? Failures { get; init; }
 
+    /// <summary>The status its service's definitions give each application failure, by code; none, 400 (7.8).</summary>
     public IReadOnlyDictionary<ushort, int>? FailureStatuses { get; init; }
 
     /// <summary>Its request's message, which a <c>PAYLOAD_INVALID</c>'s pointers are named by.</summary>
@@ -113,6 +114,7 @@ internal static partial class HttpProblems
         [405] = "Method Not Allowed",
         [408] = "Request Timeout",
         [409] = "Conflict",
+        [410] = "Gone",
         [413] = "Content Too Large",
         [415] = "Unsupported Media Type",
         [422] = "Unprocessable Content",
@@ -194,8 +196,8 @@ internal static partial class HttpProblems
 
     /// <summary>
     /// <paramref name="failure"/> as a gateway answers it where it arose (transcoding 7.3 to 7.6): a
-    /// protocol code's problem, its type its tag and its name, or an application failure's, 400,
-    /// under its definitions' problem types.
+    /// protocol code's problem, its type its tag and its name, or an application failure's, the
+    /// status its definitions give it, 400 where they give none, under their problem types.
     /// </summary>
     public static HttpProblem Of(Failure failure, ProblemContext context)
     {
@@ -213,8 +215,8 @@ internal static partial class HttpProblems
                 return entry.Value == failure.Code;
             }).Key ?? failure.Code.ToString(CultureInfo.InvariantCulture);
 
-            var mapped = context.FailureStatuses?.GetValueOrDefault(failure.Code) ?? 0;
-            var applicationStatus = mapped is 400 or 403 or 404 or 409 or 422 or 429 or 503 ? mapped : 400;
+            var given = 0;
+            var applicationStatus = context.FailureStatuses?.TryGetValue(failure.Code, out given) == true ? given : 400;
 
             members["type"] = context.ProblemTypes is { } types ? types + name : "about:blank";
             members["title"] = context.ProblemTypes is null ? PhraseOf(applicationStatus) : name;
@@ -225,11 +227,6 @@ internal static partial class HttpProblems
             if (detail.Length > 0)
             {
                 members["detail"] = detail;
-            }
-
-            if (mapped == applicationStatus)
-            {
-                fields["cache-control"] = "no-store";
             }
 
             return new HttpProblem { Status = applicationStatus, Fields = fields, Body = Canonical(members) };

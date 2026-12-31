@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -390,6 +391,15 @@ public sealed class TranscodingTests
                     Challenge = StringOf(given, "challenge") ?? Root.GetProperty("defaults").GetProperty("challenge").GetString()!,
                     ProblemTypes = entry.TryGetProperty("problemTypes", out var types) ? types.GetString() : Root.GetProperty("defaults").GetProperty("problemTypes").GetString(),
                     Failures = RouteOf("fail").Failures,
+                    FailureStatuses = entry.TryGetProperty("failureStatuses", out var statuses)
+                        ? statuses.EnumerateObject().ToDictionary((status) =>
+                        {
+                            return ushort.Parse(status.Name, CultureInfo.InvariantCulture);
+                        }, (status) =>
+                        {
+                            return status.Value.GetInt32();
+                        })
+                        : RouteOf("fail").FailureStatuses,
                     Request = procedure?.Request.Descriptor,
                     Rule = route,
                     Place = PlaceOf(given),

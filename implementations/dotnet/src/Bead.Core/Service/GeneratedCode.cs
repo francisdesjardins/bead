@@ -63,4 +63,11 @@ public static class GeneratedCode
     /// (decision 0058).
     /// </summary>
     public const bool SupportsVersion14 = true;
+
+    /// <summary>
+    /// The runtime carries what a route table needs where it gives a failure an HTTP status: all of
+    /// <see cref="SupportsVersion5"/>, and <c>Bead.Transcoding</c>'s
+    /// <c>HttpRoute.FailureStatuses</c> (transcoding 7.8). A route table that gives none keeps to 5.
+    /// </summary>
+    public const bool SupportsVersion15 = true;
 }

@@ -167,12 +167,14 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             var name = route.Procedure.ProcedureName;
 
-            if (route.FailureStatuses is { } statuses && statuses.Any((entry) =>
+            foreach (var (code, status) in route.FailureStatuses ?? new Dictionary<ushort, int>())
             {
-                return !route.Failures.Values.Contains(entry.Key) || entry.Value is not (400 or 403 or 404 or 409 or 422 or 429 or 503);
-            }))
-            {
-                throw new ArgumentException($"{name}'s failure status requires a catalogue code and 400, 403, 404, 409, 422, 429 or 503", nameof(options));
+                // 401, 405, 407 and 426 need a field the gateway does not write, and a client may
+                // resend of itself on 408, 421 and 425 (7.8)
+                if (!route.Failures.Values.Contains(code) || status is < 400 or > 599 or 401 or 405 or 407 or 408 or 421 or 425 or 426)
+                {
+                    throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 421, 425 and 426: {code} is given {status}"), nameof(options));
+                }
             }
 
             // a notification exactly where its procedure notifies, by the kind its descriptor sets
@@ -1329,9 +1331,10 @@ public sealed class HttpGateway : IAsyncDisposable
 
                 var problem = HttpProblems.Of(failure.Failure, problems with { Arose = arose });
 
-                // * every failure it answers 500 or above is reported but PROCEDURE_FAILED, its
-                // server's report of its application's (7.6)
-                if (problem.Status >= 500 && !isScheme && !(failure.Code == (ushort)ProtocolCode.ProcedureFailed && failure.Scope == FailureScope.Protocol))
+                // * every failure it answers 500 or above is reported but its application's:
+                // PROCEDURE_FAILED, its server's report of it, and one of its catalogue, whose
+                // definitions chose the status (7.6)
+                if (problem.Status >= 500 && !isScheme && failure.Scope == FailureScope.Protocol && failure.Code != (ushort)ProtocolCode.ProcedureFailed)
                 {
                     Report(failure);
                 }
