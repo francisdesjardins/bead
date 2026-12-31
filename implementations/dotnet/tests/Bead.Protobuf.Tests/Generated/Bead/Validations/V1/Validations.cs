@@ -189,7 +189,7 @@ namespace Bead.Validations.V1 {
             "YWQudmFsaWRhdGlvbnMudjEuVGFrZW4iBqLIHAIIDRoIosgcBAgBEAFCCKLI",
             "HAQKAgoAYghlZGl0aW9uc3DoBw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
-          new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.WrappersReflection.Descriptor, },
+          new pbr::FileDescriptor[] { global::Bead.Protobuf.Options.OptionsReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.WrappersReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Bead.Validations.V1.Colour), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Validations.V1.Taken), global::Bead.Validations.V1.Taken.Parser, null, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Validations.V1.Inner), global::Bead.Validations.V1.Inner.Parser, new[]{ "Name" }, null, null, null, null),

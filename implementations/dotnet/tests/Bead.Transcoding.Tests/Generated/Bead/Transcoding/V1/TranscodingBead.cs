@@ -161,7 +161,7 @@ public sealed class TranscodingProcedures
             Result = global::Bead.PayloadCodecs.Json,
         });
 
-    /// <summary>Fails with REFUSED, its detail its request's. Admits every call.</summary>
+    /// <summary>Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's. Admits every call.</summary>
     public static global::Bead.RequestProcedure<TranscodingProcedures, global::Bead.Transcoding.V1.FailRequest, global::Google.Protobuf.WellKnownTypes.Empty, TranscodingFailures.Fail> Fail { get; } = new(
         new global::Bead.Procedure { ServiceId = 1, ProcedureId = 15, ProcedureName = "fail", ServiceRevision = 1 },
         new global::Bead.ProcedureBindings<global::Bead.Transcoding.V1.FailRequest, global::Google.Protobuf.WellKnownTypes.Empty>
@@ -708,7 +708,7 @@ public sealed class TranscodingClient
     /// <summary>Answers its request.</summary>
     public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Json { get; }
 
-    /// <summary>Fails with REFUSED, its detail its request's.</summary>
+    /// <summary>Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's.</summary>
     public global::Bead.Request<global::Bead.Transcoding.V1.FailRequest, global::Google.Protobuf.WellKnownTypes.Empty> Fail { get; }
 
     /// <summary>Answers its call's session's identifier.</summary>

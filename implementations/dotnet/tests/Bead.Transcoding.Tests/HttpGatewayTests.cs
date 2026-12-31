@@ -2524,11 +2524,42 @@ public sealed class HttpGatewayTests
 
     // transcoding 7.8
     [Fact]
+    public async Task Keeps_the_failure_statuses_it_judged_as_it_was_built_whatever_its_caller_changes_after()
+    {
+        var statuses = new Dictionary<ushort, int> { [1] = 409 };
+        var started = await Started((options) =>
+        {
+            return options with
+            {
+                Routes = [.. options.Routes.Select((route) =>
+                {
+                    return route with { FailureStatuses = statuses };
+                })],
+            };
+        });
+
+        try
+        {
+            // ! 401 with no WWW-Authenticate breaks RFC 9110 15.5.2: the gateway refuses it as it is built
+            statuses[1] = 401;
+
+            using var failed = await started.Client.SendAsync(Json("/api/Transcoding/fail", "{\"detail\":\"no\"}"), Cancelled);
+
+            Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
+    // transcoding 7.8
+    [Fact]
     public async Task Refuses_as_it_is_built_a_failure_status_its_response_cannot_keep_or_of_a_code_its_catalogue_lacks()
     {
         await using var service = await TranscodingService.Start();
         var options = Exchanges.OptionsOf(service.Memory, null);
-        int[] refused = [200, 399, 401, 405, 407, 408, 421, 425, 426, 600, 999];
+        int[] refused = [200, 399, 401, 405, 407, 408, 417, 421, 425, 426, 600, 999];
         IEnumerable<Dictionary<ushort, int>> tables =
         [
             .. refused.Select((status) =>

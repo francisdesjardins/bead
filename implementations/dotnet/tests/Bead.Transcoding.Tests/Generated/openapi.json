@@ -1479,7 +1479,7 @@
     },
     "/api/Transcoding/fail": {
       "post": {
-        "description": "Fails with REFUSED, its detail its request's.",
+        "description": "Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is \"unlisted\"; its detail its request's.",
         "operationId": "Transcoding.fail",
         "requestBody": {
           "content": {
@@ -1559,7 +1559,7 @@
             "credential": []
           }
         ],
-        "summary": "Fails with REFUSED, its detail its request's.",
+        "summary": "Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is \"unlisted\"; its detail its request's.",
         "tags": [
           "Transcoding"
         ],

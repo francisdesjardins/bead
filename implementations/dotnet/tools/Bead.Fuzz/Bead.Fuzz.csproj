@@ -38,7 +38,7 @@
          generated spec/transcoding.proto, and the files it imports, without a second copy -->
     <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Transcoding/V1/Transcoding.cs" Link="Generated/Transcoding.cs" />
     <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Transcoding/V1/TranscodingRequired.cs" Link="Generated/TranscodingRequired.cs" />
-    <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Protobuf/Options.cs" Link="Generated/Options.cs" />
+    <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Protobuf/Options/Options.cs" Link="Generated/Options.cs" />
   </ItemGroup>
 
   <ItemGroup>

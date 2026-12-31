@@ -143,6 +143,13 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             Hosts = applied.Hosts is { } hosts ? [.. hosts] : null,
             Origins = [.. applied.Origins ?? []],
+            Routes =
+            [
+                .. applied.Routes.Select((route) =>
+                {
+                    return route with { FailureStatuses = route.FailureStatuses?.ToDictionary() };
+                }),
+            ],
             HeadersTimeout = headersTimeout,
             BodyGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.BodyGracePeriod), nameof(HttpGatewayOptions.BodyGracePeriod)), applied.BodyGracePeriod),
             SendGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.SendGracePeriod), nameof(HttpGatewayOptions.SendGracePeriod)), applied.SendGracePeriod),
@@ -163,17 +170,17 @@ public sealed class HttpGateway : IAsyncDisposable
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumExchangesPerAddress), options.MaximumExchangesPerAddress));
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumUnsentBytes), options.MaximumUnsentBytes));
 
-        foreach (var route in options.Routes)
+        foreach (var route in _options.Routes)
         {
             var name = route.Procedure.ProcedureName;
 
             foreach (var (code, status) in route.FailureStatuses ?? new Dictionary<ushort, int>())
             {
                 // 401, 405, 407 and 426 need a field the gateway does not write, and a client may
-                // resend of itself on 408, 421 and 425 (7.8)
-                if (!route.Failures.Values.Contains(code) || status is < 400 or > 599 or 401 or 405 or 407 or 408 or 421 or 425 or 426)
+                // resend of itself on 408, 417, 421 and 425 (7.8)
+                if (!route.Failures.Values.Contains(code) || status is < 400 or > 599 or 401 or 405 or 407 or 408 or 417 or 421 or 425 or 426)
                 {
-                    throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 421, 425 and 426: {code} is given {status}"), nameof(options));
+                    throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 417, 421, 425 and 426: {code} is given {status}"), nameof(options));
                 }
             }
 

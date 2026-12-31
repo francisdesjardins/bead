@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Bead.Transcoding.V1;
 using Google.Protobuf.WellKnownTypes;
 
@@ -286,7 +287,10 @@ internal sealed class TranscodingService : IAsyncDisposable
         });
         transcoding.On(TranscodingProcedures.Fail, (request, response) =>
         {
-            return response.Fail(TranscodingFailures.Fail.Refused, request.Payload.Detail);
+            var detail = request.Payload.Detail;
+
+            // * a detail of `unlisted` asks COUNTED, a failure of the catalogue that `fail` does not list
+            return response.Fail(detail == "unlisted" ? FailOf(2) : TranscodingFailures.Fail.Refused, detail);
         });
         transcoding.On(TranscodingProcedures.WhoAmI, (request, response) =>
         {
@@ -378,4 +382,9 @@ internal sealed class TranscodingService : IAsyncDisposable
 
         transcoding.Offer(Server);
     }
+
+    // a failure of `fail`'s class that its list has none of, by the class's private constructor: a server
+    // of another language answers one
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern TranscodingFailures.Fail FailOf(ushort code);
 }

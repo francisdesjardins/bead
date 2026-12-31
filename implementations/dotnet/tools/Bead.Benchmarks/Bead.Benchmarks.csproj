@@ -12,7 +12,7 @@
     <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Transcoding/V1/Transcoding.cs" Link="Transcoding.cs" />
     <!-- spec/transcoding-required.proto's, whose Needs spec/transcoding.proto's Requiring holds -->
     <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Transcoding/V1/TranscodingRequired.cs" Link="TranscodingRequired.cs" />
-    <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Protobuf/Options.cs" Link="Options.cs" />
+    <Compile Include="../../tests/Bead.Transcoding.Tests/Generated/Bead/Protobuf/Options/Options.cs" Link="Options.cs" />
     <ProjectReference Include="../../src/Bead.Transport.Http/Bead.Transport.Http.csproj" />
     <ProjectReference Include="../../src/Bead.Transport.WebSockets/Bead.Transport.WebSockets.csproj" />
     <ProjectReference Include="../../src/Bead.Transcoding/Bead.Transcoding.csproj" />
