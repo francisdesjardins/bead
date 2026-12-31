@@ -98,13 +98,13 @@ mqtt	AUTHENTICATION_DATA	MQTT 5.0 §2.2.2.2, Table 2-4	0x16	-: MQTT.js writes it
 mqtt	WILL_DELAY_INTERVAL	MQTT 5.0 §2.2.2.2, Table 2-4	0x18	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	RESPONSE_INFORMATION	MQTT 5.0 §2.2.2.2, Table 2-4	0x1A	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	SERVER_REFERENCE	MQTT 5.0 §2.2.2.2, Table 2-4	0x1C	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	REASON_STRING	MQTT 5.0 §2.2.2.2, Table 2-4	0x1F	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	REASON_STRING	MQTT 5.0 §2.2.2.2, Table 2-4	0x1F	implementations/typescript/src/mqtt/packet-guard.ts	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	RECEIVE_MAXIMUM	MQTT 5.0 §2.2.2.2, Table 2-4	0x21	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	TOPIC_ALIAS_MAXIMUM	MQTT 5.0 §2.2.2.2, Table 2-4	0x22	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	TOPIC_ALIAS	MQTT 5.0 §2.2.2.2, Table 2-4	0x23	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	MAXIMUM_QOS	MQTT 5.0 §2.2.2.2, Table 2-4	0x24	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	RETAIN_AVAILABLE	MQTT 5.0 §2.2.2.2, Table 2-4	0x25	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	USER_PROPERTY	MQTT 5.0 §2.2.2.2, Table 2-4	0x26	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	USER_PROPERTY	MQTT 5.0 §2.2.2.2, Table 2-4	0x26	implementations/typescript/src/mqtt/packet-guard.ts	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	MAXIMUM_PACKET_SIZE_PROPERTY	MQTT 5.0 §2.2.2.2, Table 2-4	0x27	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	WILDCARD_SUBSCRIPTION_AVAILABLE	MQTT 5.0 §2.2.2.2, Table 2-4	0x28	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	SUBSCRIPTION_IDENTIFIERS_AVAILABLE	MQTT 5.0 §2.2.2.2, Table 2-4	0x29	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs

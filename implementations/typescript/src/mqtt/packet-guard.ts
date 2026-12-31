@@ -71,7 +71,8 @@ export interface IPacketGuardOptions {
    * bytes`, `an AUTH (first byte 0xF0), which its client does not read`, `a malformed packet: a
    * CONNACK's reserved flags set`, `a malformed packet: a Packet Identifier of 0`, `a malformed
    * packet: a PUBACK too short for its Packet Identifier`, `a PUBACK of 0x01, a Reason Code its table does not name`, `a
-   * SUBACK of 2 Reason Codes for one filter`, `an UNSUBACK of no Reason Code`.
+   * SUBACK of 2 Reason Codes for one filter`, `an UNSUBACK of no Reason Code`, or
+   * `a malformed packet: a SUBACK's properties`.
    */
   onTripped: (reason: string) => void;
 }
@@ -83,8 +84,15 @@ export interface IPacketGuard {
   readonly messages: number;
 }
 
-// the body of a packet of a Packet Identifier, followed byte by byte but for a PUBLISH's topic and
-// an acknowledgement's properties
+interface ISubscriptionProperties {
+  seenReasonString: boolean;
+  stringsLeft: number;
+  lengthHigh: number | undefined;
+  text: Uint8Array | undefined;
+  textOffset: number;
+}
+
+// the body of a packet of a Packet Identifier, judged byte by byte but for a PUBLISH's topic
 interface IJudgedBody {
   readonly type: number;
   /** Its Remaining Length. */
@@ -95,24 +103,25 @@ interface IJudgedBody {
   /** How many bytes of its identifier came. */
   identifierBytes: number;
   /** What its next byte is. */
-  phase: 'code' | 'identifier' | 'property-length' | 'topic-length';
+  phase: 'code' | 'identifier' | 'properties' | 'topic-length';
   /** A PUBLISH's Topic Length as read so far. */
   topicLength: number;
   /** Its Property Length as read so far, and how many of its digits came. */
   propertyLength: number;
   propertyDigits: number;
-  /** The bytes still to pass before what its phase reads: its topic's, or its properties'. */
+  /** The bytes still to pass before a PUBLISH's Packet Identifier. */
   skip: number;
+  /** The properties of a SUBACK or UNSUBACK, once its nonzero Property Length ends. */
+  properties?: ISubscriptionProperties;
 }
 
 interface IAcknowledgementBody extends IJudgedBody {
   readonly type: AcknowledgementType;
 }
 
-// what a byte of such a body says: nothing yet, its judgment done, a length it cannot
-// follow, or why it trips
+// what a byte of such a body says: nothing yet, its judgment done, or why it trips
 type Said =
-  | { readonly kind: 'judged' | 'more' | 'unjudged' }
+  | { readonly kind: 'judged' | 'more' }
   | { readonly kind: 'tripped'; readonly reason: string };
 
 // constants
@@ -123,10 +132,13 @@ const TOPIC_LENGTH_BYTES = 2;
 // a PUBLISH's QoS, 1 and 2 alone giving it a Packet Identifier (MQTT 5.0 §2.2.1)
 const QOS_MASK = 0x06;
 const BYTE = 256;
+// MQTT 5.0 §2.2.2.2, Table 2-4
+const REASON_STRING = 0x1f;
+const USER_PROPERTY = 0x26;
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const MORE: Said = Object.freeze({ kind: 'more' });
 const JUDGED: Said = Object.freeze({ kind: 'judged' });
-const UNJUDGED: Said = Object.freeze({ kind: 'unjudged' });
 
 const NAMES: Readonly<Record<AcknowledgementType, string>> = Object.freeze({
   [ACKNOWLEDGEMENT_TYPES.PUBACK]: 'a PUBACK',
@@ -191,33 +203,115 @@ const bodyOf = (type: number, length: number): IJudgedBody => {
   };
 };
 
+const malformedPropertiesOf = (type: AcknowledgementType): Said => {
+  return trippedBy(`a malformed packet: ${NAMES[type]}'s properties`);
+};
+
 // a SUBACK's or an UNSUBACK's Property Length, digit by digit: its count of codes judged as it ends
 const propertyDigitOf = (judged: IAcknowledgementBody, digit: number): Said => {
   judged.propertyLength += (digit & DIGIT_MASK) * DIGIT_RADIX ** judged.propertyDigits;
   judged.propertyDigits += 1;
 
   if ((digit & CONTINUATION_BIT) !== 0) {
-    // ! one still continuing at its body's last byte leaves no room for a code, and mqtt-packet,
-    // given no byte after it, reads it as granting nothing; a fifth digit is the library's to refuse
+    // ! mqtt-packet reads a Property Length still continuing at the body's last byte as no code
     if (judged.offset === judged.length) {
       return trippedBy(countOf(judged.type, 0));
     }
 
-    return judged.propertyDigits === LONGEST_VARIABLE_BYTE_INTEGER ? UNJUDGED : MORE;
+    return judged.propertyDigits === LONGEST_VARIABLE_BYTE_INTEGER
+      ? malformedPropertiesOf(judged.type)
+      : MORE;
   }
 
   const count = judged.length - judged.offset - judged.propertyLength;
 
-  if (count < 0) {
-    return UNJUDGED;
+  if (count < 0 || (judged.propertyDigits > 1 && digit === 0)) {
+    return malformedPropertiesOf(judged.type);
   }
 
   if (count !== 1) {
     return trippedBy(countOf(judged.type, count));
   }
 
-  judged.phase = 'code';
-  judged.skip = judged.propertyLength;
+  if (judged.propertyLength === 0) {
+    judged.phase = 'code';
+  } else {
+    judged.properties = {
+      lengthHigh: undefined,
+      seenReasonString: false,
+      stringsLeft: 0,
+      text: undefined,
+      textOffset: 0,
+    };
+  }
+
+  return MORE;
+};
+
+// MQTT 5.0 §1.5.4: well-formed UTF-8 without U+0000
+const isMqttString = (text: Uint8Array): boolean => {
+  try {
+    return !UTF8.decode(text).includes('\0');
+  } catch {
+    return false;
+  }
+};
+
+// MQTT 5.0 §3.9.2.1, §3.11.2.1: at most one Reason String and any number of User Properties
+const propertyByteOf = (
+  judged: IAcknowledgementBody,
+  { byte, properties }: { byte: number; properties: ISubscriptionProperties }
+): Said => {
+  const remaining = judged.length - judged.offset - 1;
+
+  if (properties.text !== undefined) {
+    properties.text[properties.textOffset] = byte;
+    properties.textOffset += 1;
+
+    if (properties.textOffset === properties.text.length) {
+      if (!isMqttString(properties.text)) {
+        return malformedPropertiesOf(judged.type);
+      }
+
+      properties.text = undefined;
+      properties.stringsLeft -= 1;
+    }
+  } else if (properties.stringsLeft === 0) {
+    if (byte === REASON_STRING && !properties.seenReasonString) {
+      properties.seenReasonString = true;
+      properties.stringsLeft = 1;
+    } else if (byte === USER_PROPERTY) {
+      properties.stringsLeft = 2;
+    } else {
+      return malformedPropertiesOf(judged.type);
+    }
+  } else if (properties.lengthHigh === undefined) {
+    properties.lengthHigh = byte;
+  } else {
+    const length = properties.lengthHigh * BYTE + byte;
+    const followingLengths = (properties.stringsLeft - 1) * 2;
+
+    if (length + followingLengths > remaining) {
+      return malformedPropertiesOf(judged.type);
+    }
+
+    properties.lengthHigh = undefined;
+
+    if (length === 0) {
+      properties.stringsLeft -= 1;
+    } else {
+      properties.text = new Uint8Array(length);
+      properties.textOffset = 0;
+    }
+  }
+
+  if (remaining === 0) {
+    if (properties.stringsLeft !== 0) {
+      return malformedPropertiesOf(judged.type);
+    }
+
+    judged.phase = 'code';
+  }
 
   return MORE;
 };
@@ -283,12 +377,12 @@ const identifierByteOf = (
   }
 
   // * a PUBACK's code follows its identifier; a SUBACK's and an UNSUBACK's, their properties
-  judged.phase = judged.type === ACKNOWLEDGEMENT_TYPES.PUBACK ? 'code' : 'property-length';
+  judged.phase = judged.type === ACKNOWLEDGEMENT_TYPES.PUBACK ? 'code' : 'properties';
 
   return MORE;
 };
 
-// one byte of a judged body, its Topic Length, identifier, Property Length or Reason Code
+// one byte of a judged body: its Topic Length, identifier, properties or Reason Code
 const stepOf = (
   judged: IJudgedBody,
   context: { at: number; chunk: Uint8Array } & Pick<
@@ -323,7 +417,13 @@ const stepOf = (
     return JUDGED;
   }
 
-  return judged.phase === 'code' ? codeOf(judged, context) : propertyDigitOf(judged, byte);
+  if (judged.phase === 'code') {
+    return codeOf(judged, context);
+  }
+
+  return judged.properties === undefined
+    ? propertyDigitOf(judged, byte)
+    : propertyByteOf(judged, { byte, properties: judged.properties });
 };
 
 // definition
@@ -341,18 +441,18 @@ const stepOf = (
  * - a PUBACK, a SUBACK or an UNSUBACK at its Reason Code, by its packet's table
  *   (`mqttAcknowledgementCodes`): a code of 0x80 or more its table does not name is handed on as
  *   0x80 and told to `onRefusal`; one under 0x80 its table does not name trips, and so does a
- *   SUBACK or an UNSUBACK whose count of codes is not one, as its Property Length ends;
+ *   SUBACK or an UNSUBACK whose count of codes is not one, as its Property Length ends, or whose
+ *   properties are malformed, before its code is judged;
  * - a CONNACK at its acknowledge flags: one of a reserved bit set trips;
  * - a DISCONNECT, or a first packet that is no CONNACK, once whole: told to `onEnded` by its Reason
  *   Code alone, whatever follows that code.
  *
- * A packet that trips tells `onTripped` why, and every later chunk is dropped, so that nothing of it
- * reaches the library; one told to `onEnded` does too, its stream read on to its end. Its library may
- * not have handled yet what came before either: `handed` says how many packets it was given whole. A
- * length it cannot follow — a Remaining Length or a Property Length still continuing at its fourth
- * byte, or a Property Length past its body — is left to the library, which refuses it, its link then
- * lost: nothing more is judged on that stream. It arms no timer and writes nothing; its end,
- * `push(null)`, always passes.
+ * A packet that trips tells `onTripped` why and drops the rest of the stream. The library may have
+ * its prefix from earlier chunks. A packet told to `onEnded` is held back from its first byte, its
+ * stream read on to its end. Its library may still be handling what came before: `handed` says how
+ * many packets it was given whole. A Remaining Length still continuing at its fourth byte is left
+ * to the library, which refuses it, its link then lost. The guard arms no timer and writes nothing.
+ * Its end, `push(null)`, always passes.
  */
 export const guardPackets = (
   stream: IGuardedStream,
@@ -449,7 +549,7 @@ export const guardPackets = (
         }
 
         if (judged === undefined || judged.skip > 0) {
-          // a body no judgment needs, or a topic or properties before what is judged, passed whole
+          // a body no judgment needs, or a PUBLISH's topic before its identifier, passed whole
           const passed = Math.min(body, chunk.length - at, judged?.skip ?? body);
 
           at += passed;
@@ -467,12 +567,6 @@ export const guardPackets = (
 
           if (said.kind === 'tripped') {
             return trip(said.reason);
-          }
-
-          if (said.kind === 'unjudged') {
-            isJudging = false;
-
-            return rest();
           }
 
           if (said.kind === 'judged') {

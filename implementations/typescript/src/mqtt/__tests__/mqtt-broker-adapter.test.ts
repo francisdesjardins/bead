@@ -5554,7 +5554,7 @@ test.describe('createMqttBrokerAdapter', () => {
       )
     );
     expect(await leaving).toMatchObject({
-      message: `the link of ${ID} went down: its broker sent a packet its client cannot read`,
+      message: `the link of ${ID} went down: its broker sent a malformed packet: an UNSUBACK's properties`,
     });
     expect(await closedWithin(link)).toBe(true);
     expect(downs).toHaveLength(4);
@@ -5575,6 +5575,7 @@ test.describe('createMqttBrokerAdapter', () => {
       bytesOf: (identifier: number) => number[];
       cmd: Packet['cmd'];
       packet: string;
+      malformedProperties?: true;
     }[] = [
       {
         ask: () => {
@@ -5630,8 +5631,7 @@ test.describe('createMqttBrokerAdapter', () => {
           packet: 'UNSUBACK',
         };
       }),
-      // * both wrong, a property MQTT 5 does not define and a code its table does not name: lost
-      // all the same, whichever check finds it
+      // * a property MQTT 5 does not define and a code its table does not name: the property trips first
       {
         ask: () => {
           return adapter.subscribe(['bead', 'd', 'bob']);
@@ -5640,6 +5640,7 @@ test.describe('createMqttBrokerAdapter', () => {
           return ackBytes(9, { codes: [0x03], identifier, properties: [0x7f, 0x00] });
         },
         cmd: 'subscribe',
+        malformedProperties: true,
         packet: 'SUBACK',
       },
     ];
@@ -5654,15 +5655,21 @@ test.describe('createMqttBrokerAdapter', () => {
       expect(cmdsOf(link)).not.toContain('disconnect');
     };
 
-    for (const [index, { ask, bytesOf, cmd, packet }] of awaitedCases.entries()) {
+    for (const [
+      index,
+      { ask, bytesOf, cmd, malformedProperties, packet },
+    ] of awaitedCases.entries()) {
       const link = await linkUp({ adapter, script });
       const failing = failureOf(ask());
       const request = await link.next(cmd);
 
       link.write(Uint8Array.from([...bytesOf(request.messageId ?? 0), ...INBOX_PUBLISH]));
       // * failed with the loss, never refused nor taken
+      const reason = malformedProperties
+        ? `a malformed packet: a ${packet}'s properties`
+        : `an? ${packet} of `;
       expect(await failing, `${String(index)}: ${packet}`).toMatchObject({
-        message: expect.stringMatching(new RegExp(`^${lost} an? ${packet} of `, 'u')),
+        message: expect.stringMatching(new RegExp(`^${lost} ${reason}`, 'u')),
       });
       await isLostIn(link, index + 1);
     }
@@ -8570,35 +8577,64 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  // docs/support.md, Differences, "An UNSUBACK behind an MQTT 5 message not handed on yet"
-  test('lets a subscription go on an UNSUBACK its MQTT client cannot read, behind a message its application has not settled, and loses its link once that message is settled', async () => {
-    await using peer = await createMqttScript();
-    const adapter = adapterOf(peer);
-    const { downs, messages } = heardOf(adapter);
-    const link = await linkUp({ adapter, script: peer });
-    const leaving = failureOf(adapter.unsubscribe(NAME));
-    const { messageId } = await link.next('unsubscribe');
+  const losesOnAcknowledgementProperties = async (type: 9 | 11, holdMessage: boolean) => {
+    const cases = [
+      { label: 'an undefined property', properties: [0x7f, 0x00] },
+      { label: 'two Reason Strings', properties: [0x1f, 0x00, 0x00, 0x1f, 0x00, 0x00] },
+      { label: 'a Reason String length past the packet', properties: [0x1f, 0x00, 0x05, 0x61] },
+    ];
 
-    link.write(inboxBytes(9));
-    await until(() => {
-      return messages.length === 1;
-    });
-    // * 0x7F, a property MQTT 5 does not define (MQTT 5.0 §2.2.2.2)
-    link.write(
-      Uint8Array.from(
-        ackBytes(11, { codes: [0x00], identifier: messageId ?? 0, properties: [0x7f, 0x00] })
-      )
-    );
-    expect(await leaving).toBeUndefined();
-    await sleep(BOUND_WAIT);
-    expect(downs, 'that packet unread behind the message').toEqual([]);
-    messages[0]?.settle();
-    expect(await closedWithin(link)).toBe(true);
-    await until(() => {
-      return downs.length === 1;
-    });
-    await adapter.stop();
-    expect(downs).toEqual([{ isTakenOver: false }]);
+    for (const { label, properties } of cases) {
+      await test.step(label, async () => {
+        await using peer = await createMqttScript();
+        const adapter = adapterOf(peer, { connectTimeout: 2_000 });
+        const { downs, messages } = heardOf(adapter);
+        const link = await linkUp({ adapter, script: peer });
+        const asking = failureOf(type === 9 ? adapter.subscribe(NAME) : adapter.unsubscribe(NAME));
+        const { messageId } = await link.next(type === 9 ? 'subscribe' : 'unsubscribe');
+
+        if (holdMessage) {
+          link.write(inboxBytes(9));
+          await until(() => {
+            return messages.length === 1;
+          });
+        }
+
+        const codes = [type === 9 ? 0x01 : 0x00];
+        link.write(
+          Uint8Array.from(ackBytes(type, { codes, identifier: messageId ?? 0, properties }))
+        );
+        expect.soft(await asking, label).toMatchObject({
+          message: expect.stringContaining(`the link of ${ID} went down: its broker sent`),
+        });
+        const closed = await closedWithin(link);
+        expect.soft(closed, label).toBe(true);
+
+        if (closed) {
+          await until(() => {
+            return downs.length === 1;
+          });
+          expect(cmdsOf(link)).not.toContain('disconnect');
+        } else {
+          link.end();
+        }
+
+        messages[0]?.settle();
+        await adapter.stop();
+      });
+    }
+  };
+
+  test('loses its link on a SUBACK with malformed properties (spec 15.29)', async () => {
+    await losesOnAcknowledgementProperties(9, false);
+  });
+
+  test('loses its link on a SUBACK with malformed properties behind an unsettled message (spec 15.29)', async () => {
+    await losesOnAcknowledgementProperties(9, true);
+  });
+
+  test('loses its link on an UNSUBACK with malformed properties behind an unsettled message (spec 15.29)', async () => {
+    await losesOnAcknowledgementProperties(11, true);
   });
 
   test('fails as stopped, no down told, what is left as its MQTT link is lost at its stop with no SUBACK nor PUBACK awaited, or once its DISCONNECT is asked (spec 15.24, 15.26)', async () => {
