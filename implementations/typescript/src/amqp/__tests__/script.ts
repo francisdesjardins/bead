@@ -59,6 +59,8 @@ export interface IAmqpScriptPolicy {
   attach: (
     attach: Pick<IScriptedAttach, 'address' | 'role'>
   ) => 'hold' | 'take' | { refuse: AmqpError } | { endSession: AmqpError };
+  /** The adapter's CLOSE read and answered, or held unread until a test releases it. */
+  close: () => 'answer' | 'hold';
   /** The credit granted each of the adapter's senders as it attaches. */
   credit: number;
   /** A DETACH of the adapter's answered, or held unanswered until a test releases it. */
@@ -94,10 +96,14 @@ export interface IAmqpScriptedLink {
   readonly endsHeld: Session[];
   /** Whether the adapter's end of it closed. */
   readonly isClosed: boolean;
+  /** Whether the adapter's CLOSE came and the policy holds it. */
+  readonly isCloseHeld: boolean;
   /** The adapter's OPEN. */
   readonly open: Record<string, unknown>;
   /** Each frame the adapter sent on a channel past its END, refused as it was read, its connection then ended (AMQP 1.0 §2.5.5). */
   readonly pastEnd: { readonly channel: number; readonly performative: string }[];
+  /** Each performative the adapter sent behind its CLOSE, which is its last (AMQP 1.0 §2.4.3). */
+  readonly pastClose: string[];
   /** What SASL PLAIN carried, where the adapter authenticated by it. */
   readonly plain: { password: string; username: string } | undefined;
   /** Every management request, in its order. */
@@ -119,6 +125,8 @@ export interface IAmqpScriptedLink {
   releaseAttaches(): void;
   /** Reads each BEGIN the policy held, then what came after it on its channel, in their order. */
   releaseBegins(): void;
+  /** Reads the CLOSE the policy held, and answers it. */
+  releaseClose(): void;
   /** Answers each DETACH the policy held, in its order. */
   releaseDetaches(): void;
   /** Answers the END held longest, alone. */
@@ -210,6 +218,9 @@ export const createAmqpScript = async (options?: {
     begin: () => {
       return 'answer';
     },
+    close: () => {
+      return 'answer';
+    },
     credit: 1_000,
     detach: () => {
       return 'answer';
@@ -258,6 +269,7 @@ export const createAmqpScript = async (options?: {
     const heldDetaches: (() => void)[] = [];
     const endsHeld: Session[] = [];
     const heldEnds: (() => void)[] = [];
+    const pastClose: string[] = [];
     const pastEnd: { channel: number; performative: string }[] = [];
     // the channels the adapter's END came on, until a BEGIN opens one anew
     const endedByAdapter = new Set<number>();
@@ -306,6 +318,24 @@ export const createAmqpScript = async (options?: {
       string,
       (frame: { channel: number; performative?: unknown }) => void
     > & { remote_channel_map: Record<number, unknown> };
+    const onClose = mapped['on_close'] as (frame: { channel: number }) => void;
+    let isCloseRead = false;
+    let heldClose: (() => void) | undefined;
+
+    mapped['on_close'] = (frame) => {
+      isCloseRead = true;
+
+      if (policy.close() === 'hold') {
+        heldClose = () => {
+          onClose.call(connection, frame);
+        };
+
+        return;
+      }
+
+      onClose.call(connection, frame);
+    };
+
     const onBegin = mapped['on_begin'] as (frame: { channel: number }) => void;
 
     mapped['on_begin'] = (frame) => {
@@ -342,6 +372,10 @@ export const createAmqpScript = async (options?: {
           pastEnd.push({ channel: frame.channel, performative });
         }
 
+        if (isCloseRead) {
+          pastClose.push(performative);
+        }
+
         delegated.call(connection, frame);
       };
     }
@@ -364,6 +398,10 @@ export const createAmqpScript = async (options?: {
 
       if (endedByAdapter.has(frame.channel)) {
         pastEnd.push({ channel: frame.channel, performative: 'end' });
+      }
+
+      if (isCloseRead) {
+        pastClose.push('end');
       }
 
       if (session === undefined) {
@@ -655,7 +693,11 @@ export const createAmqpScript = async (options?: {
       get isClosed() {
         return isClosed;
       },
+      get isCloseHeld() {
+        return heldClose !== undefined;
+      },
       open: (connection as unknown as { remote: { open: Record<string, unknown> } }).remote.open,
+      pastClose,
       pastEnd,
       get plain() {
         return plains.get(connection);
@@ -708,6 +750,10 @@ export const createAmqpScript = async (options?: {
             read();
           }
         }
+      },
+      releaseClose: () => {
+        heldClose?.();
+        heldClose = undefined;
       },
       releaseDetaches: () => {
         for (const release of heldDetaches.splice(0)) {

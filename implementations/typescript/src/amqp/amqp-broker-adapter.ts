@@ -108,9 +108,10 @@ export interface IAmqpBrokerAdapterOptions {
    * sessions, its inbox's subscription for its declaration, its binding and its receiver, and its
    * inbox's deletion; how long a name's subscription waits for its session and its ATTACH's answer,
    * past which it fails, its link kept; how long a name's let-go waits for what it handed on to be
-   * settled and its DETACH answered, past which its link is lost; how long a sending session begun
-   * after its start waits for its session and its ATTACH's answer, past which its link is lost; and
-   * its stop; in milliseconds (spec 15.34, 15.37). Defaults to {@link CONNECT_TIMEOUT}.
+   * settled and its DETACH answered, past which its link is lost, unless its stop is under way; how
+   * long a sending session begun after its start waits for its session and its ATTACH's answer, past
+   * which its link is lost; and its stop; in milliseconds (spec 15.34, 15.37). Defaults to
+   * {@link CONNECT_TIMEOUT}.
    */
   connectTimeout?: number | undefined;
   /** At least once by default, each transfer unsettled; at most once, each settled (spec 15.35). */
@@ -237,10 +238,10 @@ interface IWaiting {
   readonly use: (session: Session) => void;
 }
 
-// one network connection, from its OPEN to its end: every callback of a former one does nothing
 /** What fails each operation a link awaits, as that link ends. */
 type Failures = Set<(error: Error) => void>;
 
+// one network connection, from its OPEN to its end: every callback of a former one does nothing
 interface IIncarnation {
   /** Its broker's OPEN's channel-max: its sessions number one more at most. */
   channelMax: number;
@@ -274,6 +275,8 @@ interface IIncarnation {
   readonly pending: Map<
     string,
     {
+      /** Its ATTACH answered, refused or given up: what a let-go that met it waits for, at a stop too. */
+      readonly answered: Promise<void>;
       readonly attached: Promise<void>;
       isGivenUp: boolean;
       /** Gives up on it before its session began. */
@@ -494,7 +497,8 @@ const IN_THE_CLEAR =
  * settled `accepted`, never released nor modified; a name is let go within `connectTimeout`, what
  * it handed on settled and its DETACH answered, or its let-go fails, then its link is lost, a
  * microtask behind what its caller made as it awaited it, so that its caller reads that bound
- * passed, never its link lost (spec 15.21). Each publication is one message of the profile, counted
+ * passed, never its link lost (spec 15.21); under its stop, that let-go fails and its link goes on
+ * to the stop's own end (spec 15.34). Each publication is one message of the profile, counted
  * to its byte and refused past its sender's max-message-size, held to its sender's credit, later
  * ones waiting in their order; `accepted` is taken, `released` no
  * subscriber, any other outcome refuses it. The end of its connection, of its inbox's session or
@@ -1286,6 +1290,18 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           return;
         }
 
+        // ! no name held once its stop was asked, which fails each one awaiting its ATTACH: under credit, its
+        // broker would send it a message that nothing hands on (spec 15.33)
+        if (
+          incarnation.stopping !== undefined &&
+          !receiving.isLeaving &&
+          receiving.topic[1] !== 'i'
+        ) {
+          reject(new GenericError(`the link of ${id} stopped`));
+
+          return;
+        }
+
         // ! none to a name's first receiver an unsubscription met as it attached, so that its
         // broker sends it nothing before its DETACH: under at most once, a message sent settled
         // and not handed on would be lost
@@ -1305,8 +1321,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
   // a receiver's DETACH, asked: whatever came after is its own
   const close = (endpoint: Receiver | undefined): void => {
+    // ! its CLOSE is the last frame it writes (AMQP 1.0 §2.4.3)
+    if (endpoint?.connection.is_open() !== true) {
+      return;
+    }
+
     try {
-      endpoint?.close();
+      endpoint.close();
     } catch {
       // its connection ended
     }
@@ -1568,8 +1589,11 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       receiving.isLeaving = true;
       endSession(receiving.session);
     };
+    const answered = Promise.withResolvers<void>();
     let leave = noop;
     let timer: TimeoutId | undefined;
+
+    answered.promise.catch(noop);
     // its bound cleared as it settles, or as its link ends
     const cleared = (): void => {
       platform.clearTimeout(timer);
@@ -1582,6 +1606,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         leave = () => {
           cleared();
           forget();
+          answered.reject(metOf(key));
           reject(metOf(key));
         };
         // * held within connectTimeout of its asking, its session's BEGIN and its ATTACH's answer,
@@ -1600,6 +1625,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
               `the subscription of ${id} to ${key} was not held within ${String(connectTimeout)} ms, its connectTimeout${unfreed(incarnation, receiving)}`
             )
           );
+          answered.reject(metOf(key));
           forget();
         });
         incarnation.waiting.asked.push({
@@ -1623,11 +1649,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
                   incarnation.names.set(key, receiving);
                 }
 
+                answered.resolve();
                 resolve();
               },
               (reason: unknown) => {
                 cleared();
                 forget();
+                answered.reject(reason);
                 reject(toError(reason));
               }
             );
@@ -1638,11 +1666,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       onAbort: () => {
         cleared();
         entry.isGivenUp = true;
+        answered.reject(metOf(key));
         forget();
       },
       signal,
     });
-    const entry = { attached, isGivenUp: false, leave, receiving };
+    const entry = { answered: answered.promise, attached, isGivenUp: false, leave, receiving };
 
     if (!incarnation.isRetired && signal?.aborted !== true) {
       incarnation.pending.set(key, entry);
@@ -1667,8 +1696,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     const key = topicOf(receiving.topic);
     let timer: TimeoutId | undefined;
 
-    return awaited<void>(incarnation, {
-      among: incarnation.leavings,
+    return awaitedAmong<void>(incarnation.leavings, {
       begin: ({ reject, resolve }) => {
         const { receiver, session } = receiving;
         const done = (): void => {
@@ -1693,9 +1721,16 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // to its queue, and an OPEN whose connection its server took and has since closed would be
         // answered anew, its pair gone
         timer = afterConnectTimeout(() => {
-          losing.lost = new GenericError(
-            `the link of ${id} was lost: it let the name ${key} go within no ${String(connectTimeout)} ms, its connectTimeout`
-          );
+          const bound = `it let the name ${key} go within no ${String(connectTimeout)} ms, its connectTimeout`;
+
+          // ! no loss under a stop, whose own bound ends that link: what it was handed still goes
+          if (incarnation.stopping !== undefined) {
+            reject(new GenericError(`the link of ${id} stopped: ${bound}`));
+
+            return;
+          }
+
+          losing.lost = new GenericError(`the link of ${id} was lost: ${bound}`);
           reject(losing.lost);
         });
 
@@ -2267,20 +2302,24 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           pending.leave();
         }
 
-        leaving = pending.attached.then(
-          () => {
-            return letGo(incarnation, { losing, receiving: pending.receiving });
+        // ! failed as its link ends, lost or stopped, where its ATTACH was not answered: among the
+        // let-gos, so that an answer read while its stop goes on still lets it go (spec 15.34)
+        leaving = awaitedAmong<void>(incarnation.leavings, {
+          begin: ({ reject, resolve }) => {
+            pending.answered
+              .then(
+                () => {
+                  return letGo(incarnation, { losing, receiving: pending.receiving });
+                },
+                () => {
+                  // refused or given up: nothing is held to let go
+                }
+              )
+              .then(resolve, (reason: unknown) => {
+                reject(toError(reason));
+              });
           },
-          (reason: unknown) => {
-            // ! its link ended before its ATTACH was answered, lost or stopped: the let-go fails
-            // with it, as what else that link awaits does (spec 15.34)
-            if (incarnation.isRetired) {
-              throw toError(reason);
-            }
-
-            // refused or given up while its link holds: nothing is held to let go
-          }
-        );
+        });
       }
 
       // ! a let-go past its bound fails before its link is told lost: made first, this ends its link

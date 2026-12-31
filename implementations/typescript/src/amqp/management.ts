@@ -109,8 +109,13 @@ export const endSession = (session: Session | undefined): void => {
     return;
   }
 
+  // ! its CLOSE is the last frame a connection writes (AMQP 1.0 §2.4.3)
+  if (session?.connection.is_open() !== true) {
+    return;
+  }
+
   try {
-    session?.close();
+    session.close();
   } catch {
     // its connection ended already
   }

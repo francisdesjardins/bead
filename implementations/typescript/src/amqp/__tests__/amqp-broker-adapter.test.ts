@@ -56,6 +56,8 @@ const INBOX = Object.freeze(['bead', 'i', ID]);
 const INBOX_QUEUE = '/queues/bead.i.ada';
 const NAME = Object.freeze(['bead', 's', 'interop']);
 const NAME_QUEUE = '/queues/bead.s.interop';
+const OTHER = Object.freeze(['bead', 's', 'other']);
+const OTHER_QUEUE = '/queues/bead.s.other';
 const PEER_EXCHANGE = '/exchanges/bead/bead.i.peer';
 const PASSWORD = 'secret';
 
@@ -216,6 +218,13 @@ const attachesOf = (
   return link.attaches.filter((attach) => {
     return attach.address === address && attach.role === role;
   });
+};
+
+/** Credit to each sender of the adapter's parcels, for ten more. */
+const creditParcels = (link: IAmqpScriptedLink): void => {
+  for (const attach of attachesOf(link, { address: undefined, role: 'sender' })) {
+    link.grantCredit(attach, 10);
+  }
 };
 
 /** A publication's outcome, or what refused it. */
@@ -4142,6 +4151,312 @@ test.describe('createAmqpBrokerAdapter', () => {
     await leaving;
     expect(told).toEqual([expect.stringContaining('the link of ada stopped'), 'stopped']);
     expect(downs).toEqual([]);
+  });
+
+  test("lets go at its AMQP stop a name met as it attached, its ATTACH and its DETACH answered while its stop waits for another name's DETACH (spec 15.34)", async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+
+    await adapter.subscribe(OTHER);
+    script.policy.attach = ({ address, role }) => {
+      return address === NAME_QUEUE && role === 'receiver' ? 'hold' : 'take';
+    };
+    script.policy.detach = ({ address }) => {
+      return address === OTHER_QUEUE ? 'hold' : 'answer';
+    };
+
+    const subscribing = settledOf(adapter.subscribe(NAME));
+
+    await link.until(() => {
+      return link.heldAttaches === 1;
+    });
+
+    const leaving = watchedOf(adapter.unsubscribe(NAME));
+    const stopping = watchedOf(adapter.stop());
+
+    // * its stop drained, and waiting for the other name's DETACH
+    await link.until(() => {
+      return link.detached.some(({ address }) => {
+        return address === OTHER_QUEUE;
+      });
+    });
+    expect(leaving.said).toBeUndefined();
+    link.releaseAttaches();
+    await until(() => {
+      return leaving.said !== undefined;
+    });
+    expect([leaving.said, stopping.said]).toEqual(['done', undefined]);
+    expect(await subscribing).toBeInstanceOf(GenericError);
+    link.releaseDetaches();
+    await until(() => {
+      return stopping.said !== undefined;
+    });
+    expect([stopping.said, downs]).toEqual(['done', []]);
+  });
+
+  test('fails with its AMQP stop a name whose ATTACH is answered meanwhile, its receiver given no credit (spec 15.33)', async () => {
+    for (const awaited of ["a publication's credit", "another name's DETACH"]) {
+      const isSending = awaited === "a publication's credit";
+      const adapter = adapterOf(script);
+
+      script.policy.attach = () => {
+        return 'take';
+      };
+      script.policy.credit = isSending ? 0 : 1_000;
+
+      const link = await linkUp({ adapter, script });
+
+      script.policy.credit = 1_000;
+      await adapter.subscribe(INBOX);
+      await adapter.subscribe(OTHER);
+      script.policy.attach = ({ address, role }) => {
+        return address === NAME_QUEUE && role === 'receiver' ? 'hold' : 'take';
+      };
+      script.policy.detach = ({ address }) => {
+        return !isSending && address === OTHER_QUEUE ? 'hold' : 'answer';
+      };
+
+      const subscribing = settledOf(adapter.subscribe(NAME));
+
+      await link.until(() => {
+        return link.heldAttaches === 1;
+      });
+
+      const publishing = isSending
+        ? settledOf(adapter.publish({ payload: Uint8Array.of(7), topic: ['bead', 'i', 'peer'] }))
+        : undefined;
+      const stopping = watchedOf(adapter.stop());
+
+      if (!isSending) {
+        await link.until(() => {
+          return link.detached.some(({ address }) => {
+            return address === OTHER_QUEUE;
+          });
+        });
+      }
+
+      link.releaseAttaches();
+      expect(await subscribing, awaited).toMatchObject({ message: 'the link of ada stopped' });
+      expect(stopping.said, awaited).toBeUndefined();
+
+      if (isSending) {
+        creditParcels(link);
+        expect(await publishing).toBe(BROKER_PUBLISHED.TAKEN);
+      } else {
+        // * the CLOSE that comes behind it read with whatever credit went
+        await sleep(50);
+        link.releaseDetaches();
+      }
+
+      await until(() => {
+        return stopping.said !== undefined;
+      });
+      expect(stopping.said, awaited).toBe('done');
+
+      // * its every frame read: no credit went
+      await link.closed;
+
+      const { link: sender } = await link.attachOf(NAME_QUEUE, { role: 'receiver' });
+
+      expect(creditOf(sender as Sender), awaited).toBe(0);
+    }
+  });
+
+  test('sends at its AMQP stop what waits on its credit, though a let-go passes its own bound meanwhile and fails in its own words (spec 15.33, 15.34)', async () => {
+    const clock = createTestClock();
+    const adapter = adapterOf(script, { connectTimeout: 1_000, [PLATFORM]: clock });
+    const { downs } = heardOf(adapter);
+
+    script.policy.credit = 0;
+
+    const link = await linkUp({ adapter, script });
+
+    script.policy.credit = 1_000;
+    await adapter.subscribe(INBOX);
+    await adapter.subscribe(NAME);
+    script.policy.detach = ({ address }) => {
+      return address === NAME_QUEUE ? 'hold' : 'answer';
+    };
+
+    const leaving = settledOf(adapter.unsubscribe(NAME));
+
+    await link.until(() => {
+      return link.detached.length === 1;
+    });
+    await clock.tickAsync(700);
+
+    const publishing = settledOf(
+      adapter.publish({ payload: Uint8Array.of(7), topic: ['bead', 'i', 'peer'] })
+    );
+    const stopping = watchedOf(adapter.stop());
+
+    await clock.tickAsync(300);
+    expect(await leaving).toMatchObject({
+      message:
+        'the link of ada stopped: it let the name bead.s.interop go within no 1000 ms, its connectTimeout',
+    });
+    expect(stopping.said).toBeUndefined();
+    creditParcels(link);
+    expect(await publishing).toBe(BROKER_PUBLISHED.TAKEN);
+    await until(() => {
+      return stopping.said !== undefined;
+    });
+    expect([stopping.said, downs]).toEqual(['done', []]);
+  });
+
+  test('fails at its own bound an inbox let go ahead of its AMQP stop, which settles within its own (spec 15.33, 15.34)', async () => {
+    const clock = createTestClock();
+    const adapter = adapterOf(script, { connectTimeout: 1_000, [PLATFORM]: clock });
+    const link = await inboxUp({ adapter, script });
+
+    // * a broker that answers no session, no request and no end more
+    script.policy.begin = () => {
+      return 'hold';
+    };
+    script.policy.close = () => {
+      return 'hold';
+    };
+    script.policy.detach = () => {
+      return 'hold';
+    };
+    script.policy.end = () => {
+      return 'hold';
+    };
+
+    const leaving = settledOf(adapter.unsubscribe(INBOX));
+
+    await link.until(() => {
+      return link.beginsHeld.length === 1;
+    });
+    await clock.tickAsync(500);
+
+    const stopping = watchedOf(adapter.stop());
+
+    // * at its own bound, no END of its management's waited for past it
+    await clock.tickAsync(500);
+    expect(await leaving).toMatchObject({
+      message:
+        'the broker of ada answered the deletion of bead.i.ada within no 1000 ms, its connectTimeout',
+    });
+    expect(stopping.said).toBeUndefined();
+    await clock.tickAsync(500);
+    await until(() => {
+      return stopping.said !== undefined;
+    });
+    expect(stopping.said).toBe('done');
+  });
+
+  test('counts what its next link hands on, though the caller of a let-go past its bound stops and links it anew as that fails (spec 15.24)', async () => {
+    const adapter = adapterOf(script, { connectTimeout: 300 });
+    const { messages } = heardOf(adapter);
+
+    await inboxUp({ adapter, script });
+    await adapter.subscribe(NAME);
+    script.policy.detach = () => {
+      return 'hold';
+    };
+    await adapter.unsubscribe(NAME).catch(async () => {
+      const stopping = adapter.stop();
+
+      script.policy.detach = () => {
+        return 'answer';
+      };
+      await stopping;
+
+      const next = await inboxUp({ adapter, script });
+
+      await adapter.subscribe(NAME);
+      (await senderOf(next, NAME_QUEUE)).send(dataOf(Uint8Array.of(1)));
+    });
+    await until(() => {
+      return messages.length === 1;
+    });
+    // * the former link's end counts nothing of this one
+    await sleep(100);
+    expect(adapter.unsettled).toBe(1);
+    messages[0]?.settle();
+    expect(adapter.unsettled).toBe(0);
+    await adapter.stop();
+  });
+
+  test('settles its AMQP stop, though the caller of a let-go waits for that stop as its let-go fails (spec 15.33)', async () => {
+    const adapter = adapterOf(script, { connectTimeout: 500 });
+
+    await inboxUp({ adapter, script });
+    await adapter.subscribe(NAME);
+    script.policy.detach = () => {
+      return 'hold';
+    };
+
+    const waited = adapter.unsubscribe(NAME).catch(async () => {
+      await stopping;
+
+      return 'stopped';
+    });
+    const stopping = adapter.stop();
+
+    expect(await waited).toBe('stopped');
+  });
+
+  test('writes nothing behind its CLOSE, though a DETACH its AMQP stop left unanswered is answered there (spec 15.33)', async () => {
+    const adapter = adapterOf(script);
+    const link = await inboxUp({ adapter, script });
+
+    await adapter.subscribe(NAME);
+    script.policy.close = () => {
+      return 'hold';
+    };
+    script.policy.detach = ({ address }) => {
+      return address === NAME_QUEUE ? 'hold' : 'answer';
+    };
+
+    const leaving = adapter.unsubscribe(NAME);
+    const stopping = adapter.stop();
+
+    await link.until(() => {
+      return link.isCloseHeld;
+    });
+    link.releaseDetaches();
+    await leaving;
+    link.releaseClose();
+    await stopping;
+    await link.closed;
+    expect(link.pastClose).toEqual([]);
+  });
+
+  test('answers behind its CLOSE, as rhea does, the DETACH its broker sends there of its own', async () => {
+    const adapter = adapterOf(script);
+    const { messages } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+
+    await adapter.subscribe(NAME);
+    script.policy.close = () => {
+      return 'hold';
+    };
+
+    // * a name let go whose message is not settled yet, so that no DETACH of its own went
+    const sender = await senderOf(link, NAME_QUEUE);
+
+    sender.send(dataOf(Uint8Array.of(1)));
+    await until(() => {
+      return messages.length === 1;
+    });
+
+    const leaving = settledOf(adapter.unsubscribe(NAME));
+    const stopping = adapter.stop();
+
+    await link.until(() => {
+      return link.isCloseHeld;
+    });
+    sender.close();
+    await link.until(() => {
+      return link.pastClose.length > 0;
+    });
+    link.releaseClose();
+    await Promise.all([leaving, stopping]);
+    await link.closed;
+    expect(link.pastClose).toEqual(['detach']);
   });
 
   test('lets a name go within one connectTimeout, what it handed on settled and its DETACH answered, and tells its link lost past it (spec 15.34, 15.37)', async () => {
