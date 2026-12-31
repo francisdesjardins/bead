@@ -657,6 +657,12 @@ impl TranscodingFailures {
         ::core::num::NonZeroU16::new(2).expect("a failure's code, from 1 to 65,535 (spec 9.5)"),
     );
 
+    /// The failure `UNSTATED`, code 3.
+    pub const UNSTATED: ::bead::ListedFailure = ::bead::ListedFailure::new(
+        "UNSTATED",
+        ::core::num::NonZeroU16::new(3).expect("a failure's code, from 1 to 65,535 (spec 9.5)"),
+    );
+
     /// The catalogue of service 1, every failure of it, made once a process.
     ///
     /// # Errors
@@ -665,7 +671,7 @@ impl TranscodingFailures {
     pub fn catalogue() -> Result<&'static ::bead::FailureCatalogue, ::bead::ProgrammerError> {
         static CATALOGUE: ::std::sync::LazyLock<Result<::bead::FailureCatalogue, ::bead::ProgrammerError>> =
             ::std::sync::LazyLock::new(|| {
-                ::bead::failures_of(1, &[TranscodingFailures::REFUSED, TranscodingFailures::COUNTED])
+                ::bead::failures_of(1, &[TranscodingFailures::REFUSED, TranscodingFailures::COUNTED, TranscodingFailures::UNSTATED])
             });
 
         CATALOGUE.as_ref().map_err(::core::clone::Clone::clone)

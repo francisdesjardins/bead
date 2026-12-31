@@ -602,6 +602,7 @@ struct Failing {
     // none where not given, null where the definitions give none
     #[serde(default, deserialize_with = "nullable")]
     problem_types: Option<Value>,
+    failure_statuses: Option<BTreeMap<u16, u16>>,
     procedure: Option<String>,
     route: Option<Rule>,
 }
@@ -695,11 +696,10 @@ fn answer_failure(defaults: &Defaults, entry: &Failing) -> Result<(), Failed> {
         problem_of_own(own_of(own)?, failure.detail.as_deref().unwrap_or(""))
     } else {
         let routes = HttpRoutes::get().map_err(|error| Failed::from(error.to_string()))?;
-        let catalogue = routes
+        let first = routes
             .all
             .first()
-            .ok_or_else(|| Failed::from("a table of routes"))?
-            .failures();
+            .ok_or_else(|| Failed::from("a table of routes"))?;
         let problem_types = match &entry.problem_types {
             None => defaults.problem_types.clone(),
             Some(Value::String(types)) => Some(types.clone()),
@@ -729,7 +729,13 @@ fn answer_failure(defaults: &Defaults, entry: &Failing) -> Result<(), Failed> {
             .transpose()?;
         let mut options = ProblemOptions::default();
 
-        options.catalogue = Some(catalogue);
+        options.catalogue = Some(first.failures());
+        options.failure_statuses = Some(
+            entry
+                .failure_statuses
+                .as_ref()
+                .unwrap_or_else(|| first.failure_statuses()),
+        );
         options.challenge = Some(&challenge);
         options.problem_types = problem_types.as_deref();
         options.route = form

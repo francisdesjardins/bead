@@ -15,6 +15,7 @@ use core::future::poll_fn;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -3252,29 +3253,28 @@ async fn answers_500_without_detail_when_its_call_timer_fails() {
     fixture.dispose().await.expect("disposed");
 }
 
+/// The table, every route's failures given `statuses`.
+fn with_statuses(
+    routes: &[bead::HttpRoute],
+    statuses: &BTreeMap<u16, u16>,
+) -> Result<Vec<bead::HttpRoute>, bead::ProgrammerError> {
+    routes
+        .iter()
+        .map(|route| route.clone().with_failure_statuses(statuses.clone()))
+        .collect()
+}
+
+// transcoding 7.8
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn answers_a_mapped_application_failure_with_its_http_status_and_bead_code() {
-    for status in [403, 422] {
+async fn answers_an_application_failure_the_status_its_definitions_give_it_on_a_call_and_in_a_stream()
+ {
+    // * a status the builder's list lacks, 451: the gateway takes any 7.8 does not refuse
+    for status in [403, 451, 503] {
         let fixture = started_with((
             |options: &mut HttpGatewayOptions| {
-                options.routes = changed_routes(
-                    &options.routes,
-                    ("fail", &|route| {
-                        route
-                            .clone()
-                            .with_failure_statuses(std::collections::BTreeMap::from([(1, status)]))
-                            .expect("valid statuses")
-                    }),
-                );
-                options.routes = changed_routes(
-                    &options.routes,
-                    ("ticks", &|route| {
-                        route
-                            .clone()
-                            .with_failure_statuses(std::collections::BTreeMap::from([(2, status)]))
-                            .expect("valid statuses")
-                    }),
-                );
+                options.routes =
+                    with_statuses(&options.routes, &BTreeMap::from([(1, status), (2, status)]))
+                        .expect("the statuses");
             },
             true,
         ))
@@ -3322,6 +3322,28 @@ async fn answers_a_mapped_application_failure_with_its_http_status_and_bead_code
     }
 }
 
+// transcoding 7.8
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refuses_as_it_is_built_a_failure_status_its_response_cannot_keep_or_of_a_code_its_catalogue_lacks()
+ {
+    let routes = gateway_options().expect("the gateway's options").routes;
+    let refused = [200, 399, 401, 405, 407, 408, 421, 425, 426, 600, 999]
+        .map(|status| BTreeMap::from([(1, status)]))
+        .into_iter()
+        .chain([BTreeMap::from([(99, 409)])]);
+
+    for statuses in refused {
+        let error = with_statuses(&routes, &statuses).expect_err("refused");
+
+        assert!(
+            error
+                .to_string()
+                .contains("failure statuses take a code of its catalogue"),
+            "{statuses:?}: {error}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reports_each_failure_it_answers_a_call_with_500_or_above_and_none_below() {
     // * a route of a procedure its server does not offer, 501; a call past its timeout, 504, on a
@@ -3342,6 +3364,8 @@ async fn reports_each_failure_it_answers_a_call_with_500_or_above_and_none_below
                     rebuilt(route, (Some(unknown_raw(route)), None))
                 }),
             );
+            options.routes =
+                with_statuses(&options.routes, &BTreeMap::from([(1, 503)])).expect("the statuses");
         },
         true,
     ))
@@ -3377,7 +3401,7 @@ async fn reports_each_failure_it_answers_a_call_with_500_or_above_and_none_below
     assert_eq!(hung.head.status, 504);
     assert_eq!(locked(&reported).len(), 2);
 
-    // an application failure is the caller's, 400, and no session one, 401: reported none
+    // an application failure, 503 as its definitions have it, and no session one, 401: reported none
     let failed = posted(
         port,
         &Post {
@@ -3399,9 +3423,12 @@ async fn reports_each_failure_it_answers_a_call_with_500_or_above_and_none_below
 
     assert_eq!(
         (failed.head.status, unknown_session.head.status),
-        (400, 401)
+        (503, 401)
     );
-    assert_eq!(locked(&reported).len(), 2);
+
+    // * reports come in order: the next failure reported is the third, none of the two before it
+    raw_of(port, b"x").await;
+    assert_eq!(locked(&reported).len(), 3);
 
     fixture.dispose().await.expect("disposed");
 }

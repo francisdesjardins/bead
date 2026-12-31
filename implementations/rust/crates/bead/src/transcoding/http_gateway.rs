@@ -2761,11 +2761,13 @@ impl CallContext {
             },
         );
 
-        // * every failure it answers 500 or above is reported but PROCEDURE_FAILED, its server's
-        // report of its application's (7.6)
+        // * every failure it answers 500 or above is reported but its application's:
+        // PROCEDURE_FAILED, its server's report of it, and one of its catalogue, whose definitions
+        // chose the status (7.6)
         if problem.status >= 500
             && !is_scheme
-            && !(is_protocol && failure.protocol_code() == Some(ProtocolCode::PROCEDURE_FAILED))
+            && is_protocol
+            && failure.protocol_code() != Some(ProtocolCode::PROCEDURE_FAILED)
         {
             inner.report(&RouterError::Failure(failure.clone()));
         }

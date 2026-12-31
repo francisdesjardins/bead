@@ -267,6 +267,7 @@ crate
   use server::SessionManager
   use server::WARNING_RATIO
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_15 #[cfg(feature = "gateway")]
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_12
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_13
@@ -2377,6 +2378,7 @@ crate::service::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_12: bool
   const GENERATED_CODE_SUPPORTS_VERSION_13: bool
   const GENERATED_CODE_SUPPORTS_VERSION_14: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_15: bool
 crate::service::identity
   enum IdentityRefusal #[non_exhaustive]
     OutOfItsRange

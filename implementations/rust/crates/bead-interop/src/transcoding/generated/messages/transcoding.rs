@@ -122,6 +122,7 @@ pub enum TranscodingFailure {
     TRANSCODING_FAILURE_UNSPECIFIED = 0i32,
     TRANSCODING_FAILURE_REFUSED = 1i32,
     TRANSCODING_FAILURE_COUNTED = 2i32,
+    TRANSCODING_FAILURE_UNSTATED = 3i32,
 }
 impl TranscodingFailure {
     ///Idiomatic alias for [`Self::TRANSCODING_FAILURE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -133,6 +134,9 @@ impl TranscodingFailure {
     ///Idiomatic alias for [`Self::TRANSCODING_FAILURE_COUNTED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Counted: Self = Self::TRANSCODING_FAILURE_COUNTED;
+    ///Idiomatic alias for [`Self::TRANSCODING_FAILURE_UNSTATED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unstated: Self = Self::TRANSCODING_FAILURE_UNSTATED;
 }
 impl ::core::default::Default for TranscodingFailure {
     fn default() -> Self {
@@ -145,6 +149,7 @@ impl ::buffa::Enumeration for TranscodingFailure {
             0i32 => ::core::option::Option::Some(Self::TRANSCODING_FAILURE_UNSPECIFIED),
             1i32 => ::core::option::Option::Some(Self::TRANSCODING_FAILURE_REFUSED),
             2i32 => ::core::option::Option::Some(Self::TRANSCODING_FAILURE_COUNTED),
+            3i32 => ::core::option::Option::Some(Self::TRANSCODING_FAILURE_UNSTATED),
             _ => ::core::option::Option::None,
         }
     }
@@ -156,6 +161,7 @@ impl ::buffa::Enumeration for TranscodingFailure {
             Self::TRANSCODING_FAILURE_UNSPECIFIED => "TRANSCODING_FAILURE_UNSPECIFIED",
             Self::TRANSCODING_FAILURE_REFUSED => "TRANSCODING_FAILURE_REFUSED",
             Self::TRANSCODING_FAILURE_COUNTED => "TRANSCODING_FAILURE_COUNTED",
+            Self::TRANSCODING_FAILURE_UNSTATED => "TRANSCODING_FAILURE_UNSTATED",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -169,6 +175,9 @@ impl ::buffa::Enumeration for TranscodingFailure {
             "TRANSCODING_FAILURE_COUNTED" => {
                 ::core::option::Option::Some(Self::TRANSCODING_FAILURE_COUNTED)
             }
+            "TRANSCODING_FAILURE_UNSTATED" => {
+                ::core::option::Option::Some(Self::TRANSCODING_FAILURE_UNSTATED)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -177,6 +186,7 @@ impl ::buffa::Enumeration for TranscodingFailure {
             Self::TRANSCODING_FAILURE_UNSPECIFIED,
             Self::TRANSCODING_FAILURE_REFUSED,
             Self::TRANSCODING_FAILURE_COUNTED,
+            Self::TRANSCODING_FAILURE_UNSTATED,
         ]
     }
 }

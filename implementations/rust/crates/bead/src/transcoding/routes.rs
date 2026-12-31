@@ -115,21 +115,28 @@ pub struct HttpRoute {
 }
 
 impl HttpRoute {
-    /// Sets the HTTP statuses selected for this route's application failures.
+    /// Gives the HTTP status of each failure its service's definitions give one, by code
+    /// (transcoding 7.8).
     ///
     /// # Errors
     ///
-    /// A status must name a failure in the catalogue and be one of 400, 403, 404, 409, 422, 429 or 503.
+    /// A [`ProgrammerError`] for a code its catalogue does not hold, or a status out of 400 to 599
+    /// or that 7.8 refuses: 401, 405, 407, 408, 421, 425 and 426.
     pub fn with_failure_statuses(
         mut self,
         statuses: BTreeMap<u16, u16>,
     ) -> Result<Self, ProgrammerError> {
-        if statuses.iter().any(|(&code, &status)| {
-            !matches!(status, 400 | 403 | 404 | 409 | 422 | 429 | 503)
+        // 401, 405, 407 and 426 need a field the gateway does not write, and a client may resend of
+        // itself on 408, 421 and 425
+        let refused = statuses.iter().find(|&(&code, &status)| {
+            !(400..=599).contains(&status)
+                || matches!(status, 401 | 405 | 407 | 408 | 421 | 425 | 426)
                 || !self.failures().iter().any(|failure| failure.code() == code)
-        }) {
+        });
+
+        if let Some((code, status)) = refused {
             return Err(ProgrammerError::new(format!(
-                "{}'s failure status requires a catalogue code and 400, 403, 404, 409, 422, 429 or 503",
+                "{}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 421, 425 and 426: {code} is given {status}",
                 self.procedure().procedure().procedure_name
             )));
         }
@@ -139,7 +146,7 @@ impl HttpRoute {
         Ok(self)
     }
 
-    /// HTTP statuses chosen for the route's application failure codes.
+    /// The status of each failure its service's definitions give one, by code; none, 400.
     #[must_use]
     pub fn failure_statuses(&self) -> &BTreeMap<u16, u16> {
         &self.failure_statuses

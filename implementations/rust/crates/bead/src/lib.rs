@@ -168,7 +168,9 @@ pub use server::{
     SessionListener, SessionManager, WARNING_RATIO,
 };
 #[cfg(feature = "gateway")]
-pub use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
+pub use service::generated_code::{
+    GENERATED_CODE_SUPPORTS_VERSION_5, GENERATED_CODE_SUPPORTS_VERSION_15,
+};
 pub use service::generated_code::{
     GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_12,
     GENERATED_CODE_SUPPORTS_VERSION_13, GENERATED_CODE_SUPPORTS_VERSION_14,

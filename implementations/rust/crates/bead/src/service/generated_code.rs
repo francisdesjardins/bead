@@ -2,7 +2,7 @@
 //! generated file names the highest it needs, as a constant of its own, so a runtime too old for it
 //! fails its build, E0425 where the other sides fail with TS2724 and CS0117. The counter is one
 //! number a contract on every side, moved together: the Rust runtime holds 8, 12, 13 and 14, and 5
-//! where its gateway is built (decisions 0051 and 0052). It moves only when generated code needs
+//! and 15 where its gateway is built (decisions 0051 and 0052). It moves only when generated code needs
 //! something the runtime did not have. Before 1.0.0, an older constant goes once the code that
 //! names it no longer conforms through this runtime; from 1.0.0 it stays for the whole major. It
 //! names no release.
@@ -61,3 +61,11 @@ pub const GENERATED_CODE_SUPPORTS_VERSION_13: bool = true;
 /// [`reporter_of`](crate::reporter_of) and [`attach_reporter`](crate::attach_reporter), which give
 /// the wiring's `report` what each of its parts reports (decision 0058).
 pub const GENERATED_CODE_SUPPORTS_VERSION_14: bool = true;
+
+/// The runtime carries what a `bead_http.rs` names where a route gives a failure an HTTP status.
+///
+/// All of [`GENERATED_CODE_SUPPORTS_VERSION_5`], and
+/// [`HttpRoute::with_failure_statuses`](crate::HttpRoute::with_failure_statuses) (transcoding 7.8).
+/// A route table that gives none keeps to 5.
+#[cfg(feature = "gateway")]
+pub const GENERATED_CODE_SUPPORTS_VERSION_15: bool = true;
