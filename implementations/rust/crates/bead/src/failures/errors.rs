@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::debug::FilterRefusal;
 use crate::failures::failure::Failure;
 use crate::runtime::duration::DurationRefusal;
-use crate::service::identity::IdentityRefusal;
+use crate::service::identity::{IdentityRefusal, Procedure};
 use crate::transport::ReadyState;
 
 #[cfg(test)]
@@ -76,6 +76,40 @@ impl fmt::Display for ProgrammerError {
 
 impl Error for ProgrammerError {}
 
+/// A registration of a notification that is subscribed, or being subscribed, and not by its request.
+///
+/// It is refused here, before anything is sent. The subscription goes on for those registered on it.
+/// Take their callbacks away first, or register with `join_existing` to hear what that subscription
+/// hears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DifferentRequestError {
+    procedure: Procedure,
+}
+
+impl DifferentRequestError {
+    pub(crate) fn new(procedure: Procedure) -> Self {
+        Self { procedure }
+    }
+
+    /// The notification's procedure.
+    #[must_use]
+    pub fn procedure(&self) -> &Procedure {
+        &self.procedure
+    }
+}
+
+impl fmt::Display for DifferentRequestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{} is subscribed, or being subscribed, and not by this request: leave that subscription first, or join it as it is",
+            self.procedure.procedure_name
+        )
+    }
+}
+
+impl Error for DifferentRequestError {}
+
 /// How a call ended, other than with its result.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -91,6 +125,9 @@ pub enum CallError {
     /// Refused by its transport's ready state before its open: uninitialized or connecting
     /// (debugging 9.7).
     ReadyState(ReadyStateError),
+    /// A registration refused: its notification is subscribed, or being subscribed, and not by its
+    /// request.
+    DifferentRequest(Box<DifferentRequestError>),
     /// No answer came within its timeout.
     TimedOut(Duration),
     /// Refused as it started, before it went, as its side judged it.
@@ -119,6 +156,7 @@ impl fmt::Display for CallError {
             Self::Cancelled(None) => formatter.write_str("the call was cancelled"),
             Self::Disconnected(reason) => formatter.write_str(reason),
             Self::ReadyState(error) => write!(formatter, "{error}"),
+            Self::DifferentRequest(error) => write!(formatter, "{error}"),
             Self::TimedOut(timeout) => {
                 write!(
                     formatter,
@@ -142,7 +180,10 @@ impl Error for CallError {
                 let source: &(dyn Error + 'static) = error.as_ref();
                 source.source()
             }
-            Self::Cancelled(_) | Self::Disconnected(_) | Self::TimedOut(_) => None,
+            Self::DifferentRequest(_)
+            | Self::Cancelled(_)
+            | Self::Disconnected(_)
+            | Self::TimedOut(_) => None,
         }
     }
 }

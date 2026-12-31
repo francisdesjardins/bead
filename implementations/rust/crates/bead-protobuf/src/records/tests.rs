@@ -17,7 +17,7 @@ use buffa_descriptor::generated::descriptor::{
 };
 use buffa_descriptor::{DescriptorPool, ScalarType, SingularKind};
 
-use super::{Holds, ProtoSchema, check_proto_records};
+use super::{Holds, ProtoSchema, check_proto_records, in_map_order};
 use crate::testing::codecs::Probe;
 
 // bytes as the conformance files write them, in hexadecimal, a space between two
@@ -180,6 +180,67 @@ fn reads_enum_map_values_as_varints_and_refuses_other_wire_types_or_undeclared_e
         "0A 02 08 01",
     ] {
         refuses(&schema, hex);
+    }
+}
+
+#[test]
+fn puts_a_map_s_entries_in_the_order_of_their_bytes_in_a_group_of_the_map_s_own_number_too() {
+    let message = |name: &str, number_1: FieldDescriptorProto| DescriptorProto {
+        name: Some(name.to_owned()),
+        field: vec![number_1],
+        ..DescriptorProto::default()
+    };
+    let mut held = message(
+        "Held",
+        FieldDescriptorProto {
+            label: Some(Label::LABEL_REPEATED),
+            type_name: Some(".coverage.Held.CountsEntry".to_owned()),
+            ..field_of("counts", (1, Type::TYPE_MESSAGE))
+        },
+    );
+    let mut entry = message("CountsEntry", field_of("key", (1, Type::TYPE_STRING)));
+
+    entry.field.push(field_of("value", (2, Type::TYPE_UINT32)));
+    entry.options = MessageField::some(MessageOptions {
+        map_entry: Some(true),
+        ..MessageOptions::default()
+    });
+    held.nested_type.push(entry);
+
+    // a group is proto2's
+    let holder = message(
+        "Holder",
+        FieldDescriptorProto {
+            type_name: Some(".coverage.Held".to_owned()),
+            ..field_of("held", (1, Type::TYPE_GROUP))
+        },
+    );
+    let pool = DescriptorPool::new(FileDescriptorSet {
+        file: vec![FileDescriptorProto {
+            name: Some("grouped.proto".to_owned()),
+            package: Some("coverage".to_owned()),
+            syntax: Some("proto2".to_owned()),
+            message_type: vec![held, holder],
+            ..FileDescriptorProto::default()
+        }],
+        ..FileDescriptorSet::default()
+    })
+    .expect("a pool of the file");
+    let index = pool.message_index("coverage.Holder").expect("its Holder");
+    let schema = ProtoSchema::new(Arc::new(pool), index);
+
+    for (written, ordered) in [
+        (
+            "0B 0A 05 0A 01 62 10 02 0A 05 0A 01 61 10 01 0C",
+            "0B 0A 05 0A 01 61 10 01 0A 05 0A 01 62 10 02 0C",
+        ),
+        ("0B 0C", "0B 0C"),
+    ] {
+        assert_eq!(
+            in_map_order(&bytes_of(written).into(), &schema),
+            bytes_of(ordered),
+            "{written}"
+        );
     }
 }
 

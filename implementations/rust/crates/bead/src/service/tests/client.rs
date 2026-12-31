@@ -628,7 +628,7 @@ async fn a_second_client_side_of_one_contract_is_judged_by_its_rules_when_its_op
         news.register(
             payload.to_owned(),
             Arc::new(|_| Box::pin(async { Ok(()) })),
-            &RegistrationOptions::default(),
+            &RegistrationOptions::default().join_existing(true),
         )
     };
 

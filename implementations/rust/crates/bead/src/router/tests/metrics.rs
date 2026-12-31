@@ -371,6 +371,7 @@ async fn counts_a_call_refused_before_it_goes_session_required_or_destination_un
             CallError::Cancelled(_)
             | CallError::Disconnected(_)
             | CallError::ReadyState(_)
+            | CallError::DifferentRequest(_)
             | CallError::TimedOut(_)
             | CallError::Refused(_)
             | CallError::Other(_),

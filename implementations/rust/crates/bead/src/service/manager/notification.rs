@@ -16,12 +16,12 @@ use tokio::sync::{Notify, oneshot};
 
 use super::{
     Inner, Maker, RegistrationOptions, Request, RequestDependencies, RequestShared, RouterLike,
-    ServiceManager, Step, Traced, Validate, traced,
+    ServiceManager, Step, Subscribing, Traced, Validate, traced,
 };
 use crate::debug::{DebugDirection, DebugType};
 use crate::envelope::constants::ProtocolCode;
-use crate::envelope::payloads::{CodecRefusal, PayloadCodec};
-use crate::failures::errors::{CallError, ProgrammerError};
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, encoded};
+use crate::failures::errors::{CallError, DifferentRequestError, ProgrammerError};
 use crate::failures::failure::Failure;
 use crate::router::client::{NotificationLike, UnregisterNotificationOptions};
 use crate::router::core::DISPOSED;
@@ -142,6 +142,9 @@ trait NotificationReader: Any + Send + Sync {
     fn read(&self, payload: &Bytes) -> Result<Read, CodecRefusal>;
 
     fn traced(&self, read: &Read) -> Option<Traced>;
+
+    // `bytes`, which its request's codec wrote, a map's entries put in one order
+    fn in_order(&self, bytes: &Bytes) -> Bytes;
 }
 
 // a copy, held by what it reads for
@@ -172,6 +175,56 @@ struct Listening {
     call: Calling,
 }
 
+// a request as its registration wrote it, and the copy whose codec did
+#[derive(Clone)]
+struct Written {
+    bytes: Bytes,
+    by: Reader,
+}
+
+impl Written {
+    // whether `other` was written to the same bytes, protobuf's maps in any order. ! Each read by its own
+    // codec: two copies of one message can declare its fields differently
+    fn is_same_as(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+            || (self.bytes.len() == other.bytes.len() && self.in_order() == other.in_order())
+    }
+
+    fn in_order(&self) -> Bytes {
+        self.by.in_order(&self.bytes)
+    }
+}
+
+// what one registration asks for: what hears it, its request as it was written, or why it did not,
+// and whether it joins whatever subscription there is
+struct Ask {
+    call: Calling,
+    written: Result<Written, CodecRefusal>,
+    joins_existing: bool,
+}
+
+impl Ask {
+    // whether it asks for what `held` asked for
+    fn is_same_as(&self, held: Option<&Written>) -> bool {
+        matches!((&self.written, held), (Ok(asked), Some(held)) if asked.is_same_as(held))
+    }
+
+    // why it cannot join the subscription `held` asked for, if it cannot
+    fn refusal_of(&self, held: Option<&Written>, procedure: &Procedure) -> Option<CallError> {
+        if self.joins_existing {
+            return None;
+        }
+
+        match &self.written {
+            Err(refused) => Some(CallError::Other(Arc::new(refused.clone()))),
+            Ok(_) if self.is_same_as(held) => None,
+            Ok(_) => Some(CallError::DifferentRequest(Box::new(
+                DifferentRequestError::new(procedure.clone()),
+            ))),
+        }
+    }
+}
+
 // what a copy's subscribing request gives: what leaves the subscription, if anything does
 type Subscribed = BoxFuture<Result<Option<Leaving>, CallError>>;
 
@@ -183,6 +236,9 @@ struct State {
     // the copy whose request subscribed last
     subscriber: Option<Reader>,
     next: u64,
+    // the request that subscribed, or the one in flight; none when it is not known, as for a
+    // notification the application had the router hold by hand
+    request: Option<Written>,
     registering: Option<Arc<Settling>>,
     // what the next request waits for: the last callback leaving, or a registration dropped under way
     ending: Option<Arc<Settling>>,
@@ -276,15 +332,13 @@ impl NotificationShared {
     // `subscribing`, its copy's request
     fn register(
         self: &Arc<Self>,
-        (copy, call): (Reader, Calling),
+        (copy, ask): (Reader, Ask),
         subscribing: impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send + 'static,
     ) -> BoxFuture<Result<NotificationRegistration, CallError>> {
         let made = Arc::clone(self);
-        let (id, (own, reader), way) = {
+        let (id, (own, reader), way, let_go) = {
             let mut state = locked(&self.state);
-            let id = state.next;
-
-            state.next = state.next.saturating_add(1);
+            let mut let_go = None;
 
             // ! a leave under way still has its router hold the notification: what comes after it
             // subscribes anew once it settled
@@ -295,7 +349,19 @@ impl NotificationShared {
                 (None, false) => {
                     let settling = Arc::new(Settling::default());
 
+                    // ! held no more, with nothing under way: its application let go of it by hand. Those
+                    // registered on that subscription asked for it, not for another request
+                    if state.ending.is_none()
+                        && !state.listening.is_empty()
+                        && !ask.is_same_as(state.request.as_ref())
+                    {
+                        state.generation = state.generation.saturating_add(1);
+                        let_go =
+                            Some((core::mem::take(&mut state.listening), state.leaving.take()));
+                    }
+
                     state.registering = Some(Arc::clone(&settling));
+                    state.request = ask.written.clone().ok();
 
                     Way::Subscribes {
                         settling,
@@ -304,13 +370,33 @@ impl NotificationShared {
                 }
             };
 
+            // ! before it listens: one refused hears nothing
+            if !matches!(way, Way::Subscribes { .. })
+                && let Some(refusal) = ask.refusal_of(state.request.as_ref(), &self.procedure)
+            {
+                drop(state);
+
+                return Box::pin(async move { Err(refusal) });
+            }
+
+            let id = state.next;
+
+            state.next = state.next.saturating_add(1);
+
             let reader = Arc::clone(&copy);
 
             // listening first, so a notification the registration lets through is not lost
-            state.listening.push(Arc::new(Listening { id, copy, call }));
+            state.listening.push(Arc::new(Listening {
+                id,
+                copy,
+                call: ask.call,
+            }));
 
-            (id, (state.generation, reader), way)
+            (id, (state.generation, reader), way, let_go)
         };
+
+        // the application's callbacks, dropped with nothing locked
+        drop(let_go);
 
         if matches!(way, Way::Held) {
             return Box::pin(async move {
@@ -355,7 +441,21 @@ impl NotificationShared {
                             .await;
                     }
 
-                    locked(&made.state).over(&settling);
+                    {
+                        let mut state = locked(&made.state);
+
+                        // ! one that failed holds nothing, and another's may have taken its place by now
+                        if subscribed.is_err()
+                            && state
+                                .registering
+                                .as_ref()
+                                .is_some_and(|held| Arc::ptr_eq(held, &settling))
+                        {
+                            state.request = None;
+                        }
+
+                        state.over(&settling);
+                    }
 
                     drop(reply.send(told));
                     settling.settle(subscribed);
@@ -561,6 +661,8 @@ impl NotificationLike for NotificationShared {
                 state.ending = Some(settling);
             }
 
+            state.request = None;
+
             (state.leaving.take(), core::mem::take(&mut state.listening))
         };
 
@@ -683,6 +785,10 @@ where
         read.downcast_ref::<Not::Value>()
             .map(|value| traced(value.clone()))
     }
+
+    fn in_order(&self, bytes: &Bytes) -> Bytes {
+        self.request.in_order(bytes)
+    }
 }
 
 // what a notification nobody listens to settles to
@@ -761,6 +867,7 @@ impl NotificationRegistration {
             let settling = Arc::new(Settling::default());
 
             state.ending = Some(Arc::clone(&settling));
+            state.request = None;
 
             settling
         });
@@ -851,11 +958,16 @@ where
     }
 
     /// Registers `callback`, listening first: its subscribing call goes with `payload` when no
-    /// subscription is held, and the registration waits for it. While one is, `payload` goes nowhere.
+    /// subscription is held, and the registration waits for it. Those of the same request join it,
+    /// whatever their other options. Two requests are the same when they are written to the same bytes,
+    /// protobuf's maps in any order. One whose request differs is refused with a
+    /// [`CallError::DifferentRequest`], unless it gives [`RegistrationOptions::join_existing`]: take
+    /// the callbacks of the first away before you ask for something else.
     ///
     /// # Errors
     ///
-    /// A [`CallError`] when the subscribing call is refused, cancelled, disconnected or fails.
+    /// A [`CallError`] when the subscribing call is refused, cancelled, disconnected or fails, and
+    /// [`CallError::DifferentRequest`] when another request subscribed.
     pub fn register(
         &self,
         payload: Req::Value,
@@ -875,30 +987,42 @@ where
         }
 
         let copy: Reader = Arc::<NotificationCopy<Req, Res, Not>>::clone(&self.copy);
+        // ! written once, before anything is locked or decided: its codec is the application's, and what
+        // is compared is what goes
+        let written = encoded(&*self.copy.request, &payload);
+        let ask = Ask {
+            call: Box::new(move |read| match read.downcast_ref::<Not::Value>() {
+                Some(value) => callback(value.clone()),
+                // its own copy read it, so it is of its type
+                None => Box::pin(async { Ok(()) }),
+            }),
+            written: written.clone().map(|bytes| Written {
+                bytes,
+                by: Arc::clone(&copy),
+            }),
+            joins_existing: options.join_existing.unwrap_or(false),
+        };
         let (asking, options) = (self.clone(), options.clone());
 
-        self.shared.register(
-            (
-                copy,
-                Box::new(move |read| match read.downcast_ref::<Not::Value>() {
-                    Some(value) => callback(value.clone()),
-                    // its own copy read it, so it is of its type
-                    None => Box::pin(async { Ok(()) }),
-                }),
-            ),
-            move |liked| Box::pin(async move { asking.subscribe(liked, (payload, options)).await }),
-        )
+        self.shared.register((copy, ask), move |notification| {
+            let subscribing = Subscribing {
+                notification,
+                written,
+            };
+
+            Box::pin(async move { asking.subscribe(subscribing, (payload, options)).await })
+        })
     }
 
     // * its answer is read by what unsubscribes it alone, this ask's, whichever leaves last
     async fn subscribe(
         &self,
-        liked: Arc<dyn NotificationLike>,
+        subscribing: Subscribing,
         (payload, options): (Req::Value, RegistrationOptions),
     ) -> Result<Option<Leaving>, CallError> {
         let (call_id, response) = self
             .requester
-            .subscribe_with(payload, (&options, liked))
+            .subscribe_with(payload, (&options, subscribing))
             .map_err(CallError::Refused)?
             .with_call_id()
             .await?;
@@ -1136,6 +1260,7 @@ where
                     listening: Vec::new(),
                     subscriber: None,
                     next: 1,
+                    request: None,
                     registering: None,
                     ending: None,
                     leaving: None,

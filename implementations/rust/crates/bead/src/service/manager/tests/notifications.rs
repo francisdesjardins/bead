@@ -224,7 +224,7 @@ async fn callbacks_registering_at_once_share_one_request_and_one_registration() 
         &RegistrationOptions::default(),
     );
     let mut second = notification.register(
-        "b".to_owned(),
+        "a".to_owned(),
         callback(&heard, "b "),
         &RegistrationOptions::default(),
     );
@@ -316,7 +316,7 @@ async fn the_last_callback_taken_away_unregisters_the_notification_taking_one_aw
     let first = subscribed(&fixture, (&notification, callback(&heard, "first "))).await;
     let second = notification
         .register(
-            "s".to_owned(),
+            "subscribe".to_owned(),
             callback(&heard, "second "),
             &RegistrationOptions::default(),
         )
@@ -367,7 +367,7 @@ async fn the_last_callback_out_unsubscribes_with_the_call_id_and_the_answer_that
     let first = subscribed(&fixture, (&notification, callback(&Heard::default(), ""))).await;
     let second = notification
         .register(
-            "s".to_owned(),
+            "subscribe".to_owned(),
             callback(&Heard::default(), ""),
             &RegistrationOptions::default(),
         )
@@ -389,7 +389,11 @@ async fn taking_the_same_registration_away_twice_leaves_another_of_the_same_call
     let callback = callback(&heard, "");
     let first = subscribed(&fixture, (&notification, Arc::clone(&callback))).await;
     let second = notification
-        .register("s".to_owned(), callback, &RegistrationOptions::default())
+        .register(
+            "subscribe".to_owned(),
+            callback,
+            &RegistrationOptions::default(),
+        )
         .await
         .expect("joined");
     first.unregister().await.expect("first out");
@@ -413,7 +417,7 @@ async fn a_callback_taken_away_before_a_notification_is_handed_on_does_not_hear_
     let _stays = subscribed(&fixture, (&notification, callback(&heard, "stays "))).await;
     let taken = notification
         .register(
-            "s".to_owned(),
+            "subscribe".to_owned(),
             callback(&heard, "taken away "),
             &RegistrationOptions::default(),
         )
@@ -433,7 +437,7 @@ async fn a_callback_taken_away_before_a_notification_is_handed_on_does_not_hear_
         if let Some((taken, notification)) = changing {
             drop(taken.unregister());
             drop(notification.register(
-                "s".to_owned(),
+                "subscribe".to_owned(),
                 Arc::clone(&registering),
                 &RegistrationOptions::default(),
             ));
@@ -468,7 +472,7 @@ async fn a_registration_arriving_while_the_router_subscribes_waits_for_the_subsc
     assert!(router.holds(&procedure()), "held while it subscribes");
 
     let mut second = notification.register(
-        "b".to_owned(),
+        "a".to_owned(),
         callback(&heard, "b "),
         &RegistrationOptions::default(),
     );
@@ -569,7 +573,7 @@ async fn the_same_procedure_gives_the_same_notification_so_every_callback_is_hea
     let one = subscribed(&fixture, (&first, callback(&heard, "first "))).await;
     let two = second
         .register(
-            "s".to_owned(),
+            "subscribe".to_owned(),
             callback(&heard, "second "),
             &RegistrationOptions::default(),
         )

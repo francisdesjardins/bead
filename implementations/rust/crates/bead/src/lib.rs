@@ -95,8 +95,8 @@ pub use envelope::{
 };
 pub use failures::error_line::error_line_of;
 pub use failures::errors::{
-    CallError, CapacityError, ConnectError, Disposed, ProgrammerError, ReadyStateError,
-    ReconnectError, Refusal, ResolverError, TransportError,
+    CallError, CapacityError, ConnectError, DifferentRequestError, Disposed, ProgrammerError,
+    ReadyStateError, ReconnectError, Refusal, ResolverError, TransportError,
 };
 pub use failures::escaped::escaped_of;
 pub use failures::failure::{Failure, FailureOrigin, ProcedureAddress};

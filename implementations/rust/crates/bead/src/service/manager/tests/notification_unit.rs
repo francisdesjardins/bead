@@ -34,7 +34,7 @@ async fn is_held_by_the_router_before_its_one_request_goes_out_however_many_regi
         &RegistrationOptions::default(),
     );
     let mut second = notification.register(
-        "second".to_owned(),
+        "first".to_owned(),
         callback(&heard, "b "),
         &RegistrationOptions::default(),
     );
@@ -83,7 +83,7 @@ async fn the_last_callback_out_unsubscribes_then_unregisters_the_notification_wi
     let first = subscribed(&fixture, (&notification, callback(&Heard::default(), ""))).await;
     let second = notification
         .register(
-            "s".to_owned(),
+            "subscribe".to_owned(),
             callback(&Heard::default(), ""),
             &RegistrationOptions::default(),
         )
@@ -162,7 +162,11 @@ async fn a_trigger_settles_as_every_callback_did_the_tasks_they_returned_too_sce
         })
     });
     let second = notification
-        .register("s".to_owned(), fetching, &RegistrationOptions::default())
+        .register(
+            "subscribe".to_owned(),
+            fetching,
+            &RegistrationOptions::default(),
+        )
         .await
         .expect("second subscribed");
     let failure: Arc<dyn std::error::Error + Send + Sync> =
@@ -170,7 +174,7 @@ async fn a_trigger_settles_as_every_callback_did_the_tasks_they_returned_too_sce
     let failing = Arc::clone(&failure);
     let third = notification
         .register(
-            "s".to_owned(),
+            "subscribe".to_owned(),
             Arc::new(move |_| {
                 let failure = Arc::clone(&failing);
                 Box::pin(async move { Err(failure) })
@@ -231,8 +235,13 @@ async fn the_same_callback_registered_twice_is_heard_twice_and_its_registrations
     let fixture = ClientFixture::new();
     let heard = Heard::default();
     let notification = notification(&fixture);
-    let joining =
-        |callback| notification.register("s".to_owned(), callback, &RegistrationOptions::default());
+    let joining = |callback| {
+        notification.register(
+            "subscribe".to_owned(),
+            callback,
+            &RegistrationOptions::default(),
+        )
+    };
     let between = callback(&heard, "between ");
     let callback = callback(&heard, "");
     let first = subscribed(&fixture, (&notification, Arc::clone(&callback))).await;
@@ -481,7 +490,11 @@ async fn calls_each_callback_of_a_notification_though_one_throws_waits_for_them_
 
     for callback in after {
         notification
-            .register("s".to_owned(), callback, &RegistrationOptions::default())
+            .register(
+                "subscribe".to_owned(),
+                callback,
+                &RegistrationOptions::default(),
+            )
             .await
             .expect("subscribed");
     }

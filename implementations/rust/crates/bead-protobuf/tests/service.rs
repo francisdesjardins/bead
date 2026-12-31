@@ -11,9 +11,11 @@
     reason = "a native target: its calls wait on tokio's timers"
 )]
 
+use core::fmt;
 use core::time::Duration;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use bead::testing::hexadecimal;
 use bead::testing::instants::new_year;
 use bead::testing::pair::{Pair, PairOptions, echo};
 use bead::{
@@ -453,10 +455,23 @@ async fn two_client_sides_generated_from_one_proto_share_a_subscription_and_each
         .await
         .expect("answered within patience")
         .expect("subscribed");
-    let _also = second
+    let refused = second
         .register(
             closed::Toned {
                 pick: Some(ClosedPick::Word("two".to_owned())),
+                ..closed::Toned::default()
+            },
+            Arc::new(|_toned| Box::pin(async { Ok(()) })),
+            &RegistrationOptions::default(),
+        )
+        .await;
+
+    assert!(matches!(refused, Err(CallError::DifferentRequest(_))));
+
+    let _also = second
+        .register(
+            closed::Toned {
+                pick: Some(ClosedPick::Word("one".to_owned())),
                 ..closed::Toned::default()
             },
             Arc::new(move |toned| {
@@ -484,7 +499,6 @@ async fn two_client_sides_generated_from_one_proto_share_a_subscription_and_each
         .await;
     pair.settle().await;
     assert_eq!(*locked(&heard), ["first news", "second news"]);
-    // the first to register asks for both: what the second gives goes nowhere
     assert_eq!(*locked(&asked), [word("one")]);
 
     // another message, whatever its type, is another payload
@@ -628,7 +642,7 @@ impl Heard {
 
                 Box::pin(async { Ok(()) })
             }),
-            &RegistrationOptions::default(),
+            &RegistrationOptions::default().join_existing(true),
         );
 
         tokio::time::timeout(PATIENCE, registering)
@@ -679,6 +693,225 @@ fn serving(
 }
 
 #[tokio::test]
+async fn two_client_sides_of_a_request_with_a_map_join_when_it_is_filled_in_two_orders() {
+    use buffa_types::google::protobuf::{Struct, Value};
+
+    let pair = pair().await.expect("a pair connected");
+    let typed = news::<Struct>();
+    let codec = {
+        let schema = ProtoCodec::<Struct>::new().expect("its codec");
+        DynamicCodec::new(
+            Arc::clone(schema.schema().pool()),
+            schema.schema().message(),
+        )
+    };
+    let dynamic = news_by(|| codec.clone());
+    let served = ServiceServer::new(vec![(&typed).into()], &ServiceServerOptions::default())
+        .expect("a server side");
+    let asked = Arc::new(Mutex::new(0));
+    let asking = Arc::clone(&asked);
+
+    served
+        .on_notifying(
+            &typed,
+            Arc::new(move |request, response| {
+                *locked(&asking) += 1;
+                response.answer(request.payload)
+            }),
+        )
+        .expect("resolved");
+    served.offer(&pair.server).expect("offered");
+
+    let options = ServiceClientOptions::default();
+    let given = |names: &[&str]| Struct {
+        fields: names
+            .iter()
+            .map(|name| ((*name).to_owned(), Value::from(*name)))
+            .collect(),
+        ..Struct::default()
+    };
+    let by_type = ServiceClient::new(vec![(&typed).into()], &pair.client, &options)
+        .expect("a client side")
+        .notification_of(&typed)
+        .expect("its notification");
+    let by_schema = ServiceClient::new(vec![(&dynamic).into()], &pair.client, &options)
+        .expect("another")
+        .notification_of(&dynamic)
+        .expect("its notification");
+    let ask = |names: &[&str]| {
+        by_type.register(
+            given(names),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+            &RegistrationOptions::default(),
+        )
+    };
+    // a registration dropped listens on
+    drop(ask(&["a", "b", "c", "d"]).await.expect("subscribed"));
+
+    for _ in 0..50 {
+        drop(ask(&["d", "c", "b", "a"]).await.expect("joined"));
+
+        let written = ProtoCodec::<Struct>::new()
+            .expect("its codec")
+            .encode(&given(&["b", "d", "a", "c"]))
+            .expect("written");
+        let read = codec.decode(&written).expect("read");
+
+        drop(
+            by_schema
+                .register(
+                    read,
+                    Arc::new(|_| Box::pin(async { Ok(()) })),
+                    &RegistrationOptions::default(),
+                )
+                .await
+                .expect("joined by its schema alone"),
+        );
+    }
+
+    assert!(matches!(
+        ask(&["a"]).await,
+        Err(CallError::DifferentRequest(_))
+    ));
+    assert_eq!(*locked(&asked), 1);
+}
+
+#[tokio::test]
+async fn two_protobuf_requests_are_the_same_when_what_they_write_differs_by_the_order_of_their_maps_alone()
+ {
+    // each request read from its bytes
+    for (one, other, is_same) in [
+        // a map, then one in a message, in a map's message and in a group
+        (
+            "82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02",
+            "82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01",
+            true,
+        ),
+        (
+            "1A 10 82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02",
+            "1A 10 82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01",
+            true,
+        ),
+        (
+            "62 15 0A 01 78 12 10 82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02",
+            "62 15 0A 01 78 12 10 82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01",
+            true,
+        ),
+        (
+            "6B 82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02 6C",
+            "6B 82 01 05 0A 01 62 10 02 82 01 05 0A 01 61 10 01 6C",
+            true,
+        ),
+        // each key's value the other's
+        (
+            "82 01 05 0A 01 61 10 01 82 01 05 0A 01 62 10 02",
+            "82 01 05 0A 01 61 10 02 82 01 05 0A 01 62 10 01",
+            false,
+        ),
+        // a field of its own presence, and a message, left unset or set to what they are by default
+        ("", "70 00", false),
+        ("", "1A 00", false),
+        // a field its message does not declare
+        ("10 01", "10 01 F8 07 01", false),
+        ("10 01 F8 07 01", "10 01 F8 07 01", true),
+    ] {
+        assert_eq!(
+            is_joined::<Probe>((one, other)).await,
+            is_same,
+            "{one} and {other}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn two_doubles_of_two_requests_are_the_same_when_their_bits_are() {
+    use buffa_types::google::protobuf::Value;
+
+    for (one, other, is_same) in [
+        (
+            "11 00 00 00 00 00 00 F8 7F",
+            "11 00 00 00 00 00 00 F8 7F",
+            true,
+        ),
+        (
+            "11 00 00 00 00 00 00 00 80",
+            "11 00 00 00 00 00 00 00 00",
+            false,
+        ),
+    ] {
+        assert_eq!(
+            is_joined::<Value>((one, other)).await,
+            is_same,
+            "{one} and {other}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_double_of_minus_zero_and_one_of_zero_with_no_presence_are_two_requests_the_first_alone_written()
+ {
+    use buffa_types::google::protobuf::DoubleValue;
+
+    assert!(!is_joined::<DoubleValue>(("09 00 00 00 00 00 00 00 80", "")).await);
+}
+
+// whether a registration of the message `other` holds joins the one of the message `one` holds
+#[expect(
+    clippy::expect_used,
+    reason = "the pair and the messages hold no fault"
+)]
+async fn is_joined<M>((one, other): (&str, &str)) -> bool
+where
+    M: HasMessageView + ReflectMessage + Default + Clone + fmt::Debug + Send + Sync + 'static,
+    for<'a> M::View<'a>: ReflectMessage,
+{
+    let pair = pair().await.expect("a pair connected");
+    let described = news::<M>();
+    let served = ServiceServer::new(vec![(&described).into()], &ServiceServerOptions::default())
+        .expect("a server side");
+
+    served
+        .on_notifying(
+            &described,
+            Arc::new(|request, response| response.answer(request.payload)),
+        )
+        .expect("resolved");
+    served.offer(&pair.server).expect("offered");
+
+    let notification = ServiceClient::new(
+        vec![(&described).into()],
+        &pair.client,
+        &ServiceClientOptions::default(),
+    )
+    .expect("a client side")
+    .notification_of(&described)
+    .expect("its notification");
+    let registering = |hex: &str| {
+        let bytes = Bytes::from(hexadecimal::bytes_of(hex).expect("bytes in hexadecimal"));
+        let request = ProtoCodec::<M>::new().expect("its codec").decode(&bytes);
+
+        notification.register(
+            request.expect("its message"),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+            &RegistrationOptions::default(),
+        )
+    };
+    let _held = registering(one).await.expect("subscribed");
+
+    match registering(other).await {
+        Ok(_joined) => true,
+        Err(refused) => {
+            assert!(
+                matches!(refused, CallError::DifferentRequest(_)),
+                "{refused}"
+            );
+
+            false
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_second_client_side_of_a_later_version_asks_and_hears_by_its_own_codec() {
     use opened::__buffa::oneof::toned::Pick;
 
@@ -710,7 +943,7 @@ async fn a_second_client_side_of_a_later_version_asks_and_hears_by_its_own_codec
 
                 Box::pin(async { Ok(()) })
             }),
-            &RegistrationOptions::default(),
+            &RegistrationOptions::default().join_existing(true),
         )
         .await
         .expect("registered");

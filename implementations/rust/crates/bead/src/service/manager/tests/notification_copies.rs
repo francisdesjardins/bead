@@ -495,14 +495,15 @@ fn written_by<C: PayloadCodec<Value = String>>(
         .expect("a copy of its own")
 }
 
-// a registration by `notification`, a request it sends answered with what it asked
+// a registration by `notification`, joining what there is whatever form asked for it; a request it
+// sends is answered with what it asked
 async fn registered_by<C: PayloadCodec<Value = String>>(
     fixture: &ClientFixture,
     (notification, heard): (&Notification<C, C, C>, NotificationCallback<String>),
 ) -> NotificationRegistration {
     let asked = requests(fixture).len();
-    let registering =
-        notification.register("news".to_owned(), heard, &RegistrationOptions::default());
+    let options = RegistrationOptions::default().join_existing(true);
+    let registering = notification.register("news".to_owned(), heard, &options);
 
     fixture.clock.settle().await;
 
@@ -889,7 +890,7 @@ async fn two_copies_registered_at_once_send_one_request_and_the_answer_is_read_b
     )
     .expect("its other copy");
     let mut subscribing = second.register(
-        Copied("second".to_owned()),
+        Copied("first".to_owned()),
         hearing(&Heard::default(), ""),
         &RegistrationOptions::default(),
     );
@@ -909,7 +910,7 @@ async fn two_copies_registered_at_once_send_one_request_and_the_answer_is_read_b
 
     assert_eq!((one.read(), two.read()), (0, 1));
     assert!(
-        matches!(&*requests(&fixture), [Envelope::Request { payload, .. }] if payload.as_ref() == b"second")
+        matches!(&*requests(&fixture), [Envelope::Request { payload, .. }] if payload.as_ref() == b"first")
     );
     asked.unregister().await.expect("the first out");
     joined.unregister().await.expect("the last out");
@@ -936,7 +937,7 @@ async fn a_second_copy_waiting_on_the_first_to_register_fails_as_the_first_is_ca
         &RegistrationOptions::default().signal(giving_up.clone()),
     );
     let mut waiting = second.register(
-        Copied("second".to_owned()),
+        Copied("first".to_owned()),
         hearing(&Heard::default(), ""),
         &RegistrationOptions::default(),
     );

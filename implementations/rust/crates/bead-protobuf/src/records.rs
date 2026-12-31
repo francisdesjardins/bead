@@ -20,6 +20,7 @@ use buffa_descriptor::reflect::ReflectMessage;
 use buffa_descriptor::{
     DescriptorPool, EnumIndex, FieldDescriptor, FieldKind, MessageIndex, ScalarType, SingularKind,
 };
+use bytes::Bytes;
 
 use crate::refusal::{NESTED_PAST_100, NOT_ITS_MESSAGE, found};
 
@@ -636,6 +637,25 @@ pub(crate) fn filtered<'a>(
     Ok(Cow::Owned(output))
 }
 
+/// `bytes`, which a writer of `schema`'s message wrote, with each map's entries in the order of
+/// their bytes: protobuf leaves that order to the writer (Encoding, "Maps"), so two writings of one
+/// message can differ by it.
+pub(crate) fn in_map_order(bytes: &Bytes, schema: &ProtoSchema) -> Bytes {
+    let mut reader = Reader::of(bytes, schema);
+    let mut output = Vec::with_capacity(bytes.len());
+
+    reader.sorts = true;
+
+    // ! a writer's bytes were checked as it wrote them, so the walk takes them
+    match reader.rewrite(
+        Some(Holds::Message(schema.message)),
+        ((bytes.len(), NO_GROUP), &mut output),
+    ) {
+        Ok(()) => Bytes::from(output),
+        Err(_unread) => bytes.clone(),
+    }
+}
+
 // where a message's records end, how deep it is below the top one, and the number of the group it
 // is, or NO_GROUP
 #[derive(Debug, Clone, Copy)]
@@ -671,6 +691,25 @@ struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
     undeclared: bool,
+    // whether its rewrite puts each map's entries in the order of their bytes and drops nothing
+    sorts: bool,
+}
+
+// the entries of one map, side by side in what a rewrite writes, put in the order of their bytes
+#[derive(Default)]
+struct Entries {
+    of: u32,
+    each: Vec<Vec<u8>>,
+}
+
+impl Entries {
+    fn settle(&mut self, output: &mut Vec<u8>) {
+        self.each.sort_unstable();
+
+        for entry in self.each.drain(..) {
+            output.extend_from_slice(&entry);
+        }
+    }
 }
 
 impl<'a> Reader<'a> {
@@ -680,6 +719,7 @@ impl<'a> Reader<'a> {
             bytes,
             at: 0,
             undeclared: false,
+            sorts: false,
         }
     }
 
@@ -822,11 +862,19 @@ impl<'a> Reader<'a> {
         within: Option<Holds>,
         ((end, group), output): ((usize, u32), &mut Vec<u8>),
     ) -> Result<(), CodecRefusal> {
+        let mut entries = Entries::default();
+
         while self.at < end {
             let start = self.at;
             let tag = self.tag(end)?;
             let after_tag = self.at;
-            let field = self.field_of(within, tag >> FIELD_NUMBER_SHIFT);
+            let number = tag >> FIELD_NUMBER_SHIFT;
+            let field = self.field_of(within, number);
+
+            if number != entries.of || tag & WIRE_TYPE_MASK == EGROUP {
+                entries.settle(output);
+                entries.of = number;
+            }
 
             match tag & WIRE_TYPE_MASK {
                 EGROUP if tag >> FIELD_NUMBER_SHIFT == group => {
@@ -837,7 +885,7 @@ impl<'a> Reader<'a> {
                 VARINT => {
                     let value = self.varint(end)?;
 
-                    if self.sets_nothing(field, value) {
+                    if !self.sorts && self.sets_nothing(field, value) {
                         continue;
                     }
                 }
@@ -849,12 +897,22 @@ impl<'a> Reader<'a> {
                     if let Some(holds) = field.and_then(|field| field.holds) {
                         let mut inner = Vec::with_capacity(delimited.saturating_sub(self.at));
 
-                        output.extend_from_slice(
-                            self.bytes.get(start..after_tag).unwrap_or_default(),
-                        );
                         self.rewrite(Some(holds), ((delimited, NO_GROUP), &mut inner))?;
-                        length_into(output, inner.len());
-                        output.extend_from_slice(&inner);
+
+                        let mut record = self
+                            .bytes
+                            .get(start..after_tag)
+                            .unwrap_or_default()
+                            .to_vec();
+
+                        length_into(&mut record, inner.len());
+                        record.extend_from_slice(&inner);
+
+                        if self.sorts && matches!(holds, Holds::Entry { .. }) {
+                            entries.each.push(record);
+                        } else {
+                            output.extend_from_slice(&record);
+                        }
 
                         continue;
                     }
@@ -876,6 +934,8 @@ impl<'a> Reader<'a> {
 
             output.extend_from_slice(self.span(start));
         }
+
+        entries.settle(output);
 
         Ok(())
     }

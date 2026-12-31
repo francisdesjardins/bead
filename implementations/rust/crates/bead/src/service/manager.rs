@@ -20,7 +20,7 @@ use crate::credentials::admissions::BeforeRequest;
 use crate::debug::metrics::ProcedureSeries;
 use crate::debug::{DebugDirection, DebugType};
 use crate::envelope::constants::{ProtocolCode, RouterSide, SERVER_CONNECTION_HANDLE};
-use crate::envelope::payloads::{PayloadCodec, decoded, encoded, refusal_saying};
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, decoded, encoded, refusal_saying};
 use crate::envelope::{EnvelopeHeader, FailureHeader, FailureRecord, RequestHeader};
 use crate::failures::errors::{CallError, ProgrammerError, ResolverError};
 use crate::failures::failure::Failure;
@@ -276,6 +276,12 @@ impl CommandOptions {
     }
 }
 
+// a notification a call subscribes, and its request as it was written when its registration was made
+pub(crate) struct Subscribing {
+    pub(crate) notification: Arc<dyn NotificationLike>,
+    pub(crate) written: Result<Bytes, CodecRefusal>,
+}
+
 /// What a notification's registration takes.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -284,14 +290,29 @@ pub struct RegistrationOptions {
     pub timeout: Option<Duration>,
     /// What it is for behind the peer.
     pub destination_id: Option<u32>,
-    /// [`RequestCredential::None`], so that it subscribes in no session, as an anonymous caller; any
-    /// other refuses the registration. Its subscription is its connection's when none is given.
+    /// [`RequestCredential::None`], so that its call presents no default of the client's and runs in its
+    /// connection's session, in none when the connection has none (spec 13.1); any other refuses the
+    /// registration. Given nothing, its call presents the client's default.
     pub credential: Option<RequestCredential>,
     /// What cancels its subscribing call.
     pub signal: Option<CancellationToken>,
+    /// Whether it joins the subscription there is, or the one under way, whatever request asked for
+    /// it, and hears what that one asked for, in the form its codec had the server write. Without it,
+    /// a registration whose request differs is refused with a [`CallError::DifferentRequest`], also
+    /// while a first one that its `signal` cancelled settles. With no subscription, it asks for one by
+    /// its own request.
+    pub join_existing: Option<bool>,
 }
 
 impl RegistrationOptions {
+    /// Sets whether it joins the subscription there is whatever request asked for it.
+    #[must_use]
+    pub fn join_existing(mut self, join_existing: bool) -> Self {
+        self.join_existing = Some(join_existing);
+
+        self
+    }
+
     /// Sets the credential its subscribing call presents.
     #[must_use]
     pub fn credential(mut self, credential: RequestCredential) -> Self {
@@ -528,6 +549,7 @@ fn traced_failure_of(error: &CallError) -> Option<Traced> {
         CallError::Cancelled(_)
         | CallError::Disconnected(_)
         | CallError::ReadyState(_)
+        | CallError::DifferentRequest(_)
         | CallError::TimedOut(_)
         | CallError::Refused(_)
         | CallError::Other(_) => None,
@@ -627,7 +649,8 @@ impl ServiceManager {
     /// application writes, which [`PayloadCodec`] tells apart. A notification that one does not read
     /// is reported by the router, and its callbacks do not hear it. The first registration subscribes
     /// for them all, by the rules of its ask, and the last one taken away leaves by the
-    /// `unsubscribe` of that ask. The payloads given to the others go nowhere.
+    /// `unsubscribe` of that ask. A registration whose request differs from the one
+    /// that subscribed is refused, unless it says to join.
     ///
     /// # Errors
     ///
@@ -1465,11 +1488,11 @@ where
         self.shared.call_with(payload, (resolved, None))
     }
 
-    // a notification's subscribing call: none in writing, or its connection's session
+    // a notification's subscribing call: its client's default credential, or none in writing
     pub(crate) fn subscribe_with(
         &self,
         payload: Req::Value,
-        (options, subscribes): (&RegistrationOptions, Arc<dyn NotificationLike>),
+        (options, subscribes): (&RegistrationOptions, Subscribing),
     ) -> Result<ServiceCall<Res::Value>, ProgrammerError> {
         let mut resolved = self.shared.resolved_of(options.timeout)?;
 
@@ -1574,11 +1597,14 @@ where
     fn call_with(
         self: &Arc<Self>,
         payload: Req::Value,
-        (resolved, subscribes): (ResolvedRequestOptions, Option<Arc<dyn NotificationLike>>),
+        (resolved, subscribing): (ResolvedRequestOptions, Option<Subscribing>),
     ) -> Result<ServiceCall<Res::Value>, ProgrammerError> {
         let shared = self;
         let manager = &shared.manager;
         let procedure = &shared.procedure;
+        let (subscribes, written) = subscribing
+            .map(|subscribing| (subscribing.notification, subscribing.written))
+            .unzip();
 
         // * judged before it is written: PAYLOAD_INVALID, its detail under this side's bound; a rule
         // that fails to judge, or panics, fails the call before anything goes, as a value that
@@ -1589,14 +1615,16 @@ where
         };
         let encoded = match &refusal {
             Some(_) => Bytes::new(),
-            None => match encoded(&shared.dependencies.request, &payload) {
-                Ok(encoded) => encoded,
-                // a value that does not write fails before anything goes: nothing requested,
-                // traced or deprecated
-                Err(refused) => {
-                    return Ok(ServiceCall::failed(CallError::Other(Arc::new(refused))));
+            None => {
+                match written.unwrap_or_else(|| encoded(&shared.dependencies.request, &payload)) {
+                    Ok(encoded) => encoded,
+                    // a value that does not write fails before anything goes: nothing requested,
+                    // traced or deprecated
+                    Err(refused) => {
+                        return Ok(ServiceCall::failed(CallError::Other(Arc::new(refused))));
+                    }
                 }
-            },
+            }
         };
         // * the one check a call makes while nobody listens: no clock is read, no step is built
         let traced = manager.is_debugging().then(|| Step {

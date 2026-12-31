@@ -400,12 +400,17 @@ The first `?` is for a call refused as you make it, for a timeout of zero, say. 
 registration's `unregister()` takes the callback away. With a window of 1, as in the client above, the server
 sends the next notification once your callback's future has completed. Without one, callbacks can overlap.
 
-A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
-sends no request, so its payload goes nowhere. A callback of another client side built on the same client,
-of the same revision of the contract, joins it too, so two client sides that ask for different things take a
-client each. A notification asked for again at another revision is refused, so a side of another revision
-takes a client of its own. If the first registration fails or is cancelled before it is answered, the ones
-that joined it meanwhile fail with it. Register them again.
+A client subscribes to a procedure once. While that subscription stands, a second callback that gives the
+same request joins it, and sends nothing. One that gives a different request is refused with a
+`CallError::DifferentRequest`, and the subscription goes on. To ask for something else, unregister the first
+callbacks, or use a second client to hear both. To hear what is already subscribed, whatever it asked for,
+pass `RegistrationOptions::default().join_existing(true)`. A callback of another client side built on the
+same client, of the same revision of the contract, goes by the same rule. A notification asked for again at
+another revision is refused, so a side of another revision takes a client of its own.
+
+If the first registration fails or is cancelled before it is answered, the ones that joined it meanwhile fail
+with it. Register them again. Once you cancel the first, await its future before you ask for
+something else: until then, a different request is refused.
 
 The server checks a message's protovalidate rules before the resolver runs, and answers `PAYLOAD_INVALID`.
 `violations_of(&failure)` reads the violations back.

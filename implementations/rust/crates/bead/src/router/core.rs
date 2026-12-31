@@ -891,6 +891,7 @@ pub(crate) fn reported_call(error: CallError) -> RouterError {
         other @ (CallError::Cancelled(_)
         | CallError::Disconnected(_)
         | CallError::ReadyState(_)
+        | CallError::DifferentRequest(_)
         | CallError::TimedOut(_)
         | CallError::Refused(_)) => RouterError::Other(Arc::new(other)),
     }

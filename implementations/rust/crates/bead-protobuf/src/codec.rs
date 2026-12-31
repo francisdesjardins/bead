@@ -21,7 +21,7 @@ use buffa_descriptor::reflect::{DynamicMessage, ReflectMessage};
 use buffa_descriptor::{DescriptorPool, FieldKind, MessageIndex, SingularKind};
 use bytes::Bytes;
 
-use crate::records::{DEPTH, ProtoSchema, check_proto_records, filtered};
+use crate::records::{DEPTH, ProtoSchema, check_proto_records, filtered, in_map_order};
 use crate::refusal::{NOT_ITS_MESSAGE, found, refusal};
 use crate::required::{Presence, bounded, checked};
 
@@ -218,6 +218,10 @@ where
         Some(&self.schema.root().full_name)
     }
 
+    fn in_order(&self, bytes: &Bytes) -> Bytes {
+        in_map_order(bytes, &self.schema)
+    }
+
     // its schema is its type's
     fn is_same_codec(&self, _other: &Self) -> bool {
         true
@@ -301,6 +305,10 @@ impl PayloadCodec for DynamicCodec {
 
     fn message(&self) -> Option<&str> {
         Some(&self.schema.root().full_name)
+    }
+
+    fn in_order(&self, bytes: &Bytes) -> Bytes {
+        in_map_order(bytes, &self.schema)
     }
 
     fn is_same_codec(&self, other: &Self) -> bool {

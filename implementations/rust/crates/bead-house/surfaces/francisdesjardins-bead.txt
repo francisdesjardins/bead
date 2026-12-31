@@ -117,6 +117,7 @@ crate
   use failures::errors::CallError
   use failures::errors::CapacityError
   use failures::errors::ConnectError
+  use failures::errors::DifferentRequestError
   use failures::errors::Disposed
   use failures::errors::ProgrammerError
   use failures::errors::ReadyStateError
@@ -1131,6 +1132,7 @@ crate::envelope::payloads
     fn encode(&self, value: &Self::Value) -> Result<Bytes, CodecRefusal>
     fn encoding(&self) -> &'static str
     fn message(&self) -> Option<&str>
+    fn in_order(&self, bytes: &Bytes) -> Bytes
     fn made_by_bead(&self) -> Option<TypeId>
     fn is_same_codec(&self, _other: &Self) -> bool where Self: Sized,
   struct RawCodec;
@@ -1160,11 +1162,16 @@ crate::failures::errors
     fn reason(&self) -> Option<Refusal>
     implements Display, Error
     derives Clone, Debug, Eq, PartialEq
+  struct DifferentRequestError
+    fn procedure(&self) -> &Procedure
+    implements Display, Error
+    derives Clone, Debug, Eq, PartialEq
   enum CallError #[non_exhaustive]
     Failure(Failure)
     Cancelled(Option<u32>)
     Disconnected(String)
     ReadyState(ReadyStateError)
+    DifferentRequest(Box<DifferentRequestError>)
     TimedOut(Duration)
     Refused(ProgrammerError)
     Other(Arc<dyn Error + Send + Sync>)
@@ -2477,6 +2484,8 @@ crate::service::manager
     pub destination_id: Option<u32>
     pub credential: Option<RequestCredential>
     pub signal: Option<CancellationToken>
+    pub join_existing: Option<bool>
+    fn join_existing(mut self, join_existing: bool) -> Self
     fn credential(mut self, credential: RequestCredential) -> Self
     fn timeout(mut self, timeout: Duration) -> Self
     fn destination_id(mut self, destination_id: u32) -> Self

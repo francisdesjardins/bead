@@ -142,6 +142,13 @@ pub trait PayloadCodec: Send + Sync + fmt::Debug + 'static {
         None
     }
 
+    // `bytes`, which it wrote, the entries of a protobuf message's maps put in one order; another
+    // codec's are as they are
+    #[doc(hidden)]
+    fn in_order(&self, bytes: &Bytes) -> Bytes {
+        bytes.clone()
+    }
+
     // its type, where Bead makes it and it names no message: that type tells its payload apart, text and
     // JSON of one string being two
     #[doc(hidden)]
@@ -180,6 +187,10 @@ impl<C: PayloadCodec + ?Sized> PayloadCodec for Arc<C> {
 
     fn message(&self) -> Option<&str> {
         (**self).message()
+    }
+
+    fn in_order(&self, bytes: &Bytes) -> Bytes {
+        (**self).in_order(bytes)
     }
 
     fn made_by_bead(&self) -> Option<TypeId> {

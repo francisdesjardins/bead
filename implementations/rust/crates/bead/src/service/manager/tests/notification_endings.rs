@@ -30,7 +30,7 @@ use crate::{
 };
 
 // what a server ends the call `call_id` with
-fn failed(call_id: u32) -> Envelope {
+pub(super) fn failed(call_id: u32) -> Envelope {
     Envelope::Failure {
         header: FailureHeader {
             call_id,
@@ -228,14 +228,14 @@ async fn a_registration_while_the_last_one_is_leaving_waits_for_it_then_register
     release.send(()).expect("the last callback waits");
     left.await.expect("left");
     let mut after = notification.register(
-        "after".to_owned(),
+        "joining".to_owned(),
         callback(&Heard::default(), ""),
         &RegistrationOptions::default(),
     );
     pending(&mut joining).await;
     pending(&mut after).await;
     fixture.clock.settle().await;
-    // the first to register asks for both, though the other came as soon as the last had left
+    // the first to register asks for both, the same request, though the other came as soon as the last had left
     assert!(matches!(
         requests(&fixture).as_slice(),
         [_, Envelope::Request { payload, .. }] if payload.as_ref() == b"joining"
@@ -362,7 +362,7 @@ async fn an_unsubscribe_that_throws_as_it_is_called_or_later_fails_the_leave_alo
         let first = subscribed(&fixture, (&subscribing, callback(&Heard::default(), ""))).await;
         let last = joining
             .register(
-                "s".to_owned(),
+                "subscribe".to_owned(),
                 callback(&Heard::default(), ""),
                 &RegistrationOptions::default(),
             )
@@ -504,9 +504,9 @@ async fn a_registration_made_as_its_notification_is_dropped_asks_anew_whatever_w
             &RegistrationOptions::default(),
         ));
     }));
-    let mut before = ["s", "beside"].map(|payload| {
+    let mut before = [(); 2].map(|()| {
         notification.register(
-            payload.to_owned(),
+            "s".to_owned(),
             callback(&Heard::default(), ""),
             &RegistrationOptions::default(),
         )
@@ -1056,11 +1056,24 @@ async fn a_callback_that_joins_a_subscription_made_by_hand_hears_it_though_the_o
         fixture.transport.deliver(&result(3, b"s"));
         asking.await.expect("answered");
 
+        // what was asked for by hand is not known to the notification
+        for before in ["s", "subscribe"] {
+            let refused = notification
+                .register(
+                    before.to_owned(),
+                    callback(&Heard::default(), ""),
+                    &RegistrationOptions::default(),
+                )
+                .await;
+
+            assert!(matches!(refused, Err(CallError::DifferentRequest(_))));
+        }
+
         let _registration = notification
             .register(
                 "joining".to_owned(),
                 callback(&heard, ""),
-                &RegistrationOptions::default(),
+                &RegistrationOptions::default().join_existing(true),
             )
             .await
             .expect("joined");
