@@ -84,7 +84,7 @@ test.describe('createMemoryTransportServer', () => {
     using client = createRouterClient(caller, {
       credential: { carried: 'Bearer token', scheme: CredentialScheme.ELSEWHERE },
     });
-    const clientAddress = { address: '192.0.2.7', kind: 'ip' } as const;
+    const clientAddress = { address: '2001:db8::7', kind: 'ip' } as const;
     const refusals: IAccessRefusal<TransportServerConnectionHandle>[] = [];
     const heard: unknown[] = [];
 
@@ -102,7 +102,11 @@ test.describe('createMemoryTransportServer', () => {
     server.on('message', ({ clientAddress: from, port }, connectionHandle) => {
       heard.push([from, port, connectionHandle]);
     });
-    await caller.connect({ clientAddress, port: 50_000, server });
+    await caller.connect({
+      clientAddress: { address: '2001:0DB8:0:0:0:0:0:7', kind: 'ip' },
+      port: 50_000,
+      server,
+    });
     await nameless.connect({ server });
     await nameless.send({ data: new Uint8Array([0]) });
 
@@ -114,20 +118,20 @@ test.describe('createMemoryTransportServer', () => {
 
     expect(refusals).toMatchObject([
       {
-        address: '192.0.2.7',
+        address: '2001:db8::7',
         code: ProtocolCode.CREDENTIAL_UNSUPPORTED,
-        connectionHandle: 'type=MEMORY;ip=192.0.2.7;ordinal=1',
+        connectionHandle: 'type=MEMORY;ip=2001:db8::7;ordinal=1',
         port: 50_000,
       },
     ]);
     expect(heard).toEqual([
       [undefined, undefined, 'type=MEMORY;ip=local;ordinal=2'],
-      [clientAddress, 50_000, 'type=MEMORY;ip=192.0.2.7;ordinal=1'],
+      [clientAddress, 50_000, 'type=MEMORY;ip=2001:db8::7;ordinal=1'],
     ]);
     expect(server.clients).toEqual([
       {
-        address: '192.0.2.7',
-        connectionHandle: 'type=MEMORY;ip=192.0.2.7;ordinal=1',
+        address: '2001:db8::7',
+        connectionHandle: 'type=MEMORY;ip=2001:db8::7;ordinal=1',
         lastActivity: Date.UTC(2026, 9, 21),
         port: 50_000,
         type: 'MEMORY',
@@ -161,6 +165,10 @@ test.describe('createMemoryTransportServer', () => {
         "an in-memory connect's client address"
       );
     }
+
+    await expect(
+      nameless.connect({ clientAddress: { address: 'example.test', kind: 'ip' }, server })
+    ).rejects.toThrow("an in-memory connect's client IP address must be a bare IP address");
 
     for (const port of [-1, 65_536, 1.5, Number.NaN]) {
       await expect(nameless.connect({ port, server })).rejects.toThrow(

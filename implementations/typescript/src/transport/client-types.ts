@@ -761,8 +761,9 @@ export interface IMemoryTransportClientConnectOptions extends ITransportClientCo
   /**
    * The client's address its server hands with each envelope and names its connection by (spec
    * 15.13): that of the client a gateway connects for, say. When not given, none is handed, and the
-   * connection's handle says `local`. Its text is visible ASCII but `;`, which ends a handle's part;
-   * any other is a {@link ProgrammerError}.
+   * connection's handle says `local`. An IP address is bare, and held in the form of section 15.12.
+   * A participant's id is visible ASCII but `;`, which ends a handle's part. Any other address is a
+   * {@link ProgrammerError}.
    */
   clientAddress?: ClientAddress | undefined;
   /** The port its server hands beside the address: a whole number from 0 to 65535; none by default. */

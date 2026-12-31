@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 
 namespace Bead;
 
@@ -58,60 +57,6 @@ internal static class TrustedProxies
     private static IPAddress Unzoned(IPAddress address)
     {
         return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : new IPAddress(address.GetAddressBytes());
-    }
-
-    // an IPv6 address as RFC 5952 §4 writes it: each group in lower-case hexadecimal without its
-    // leading zeros, the longest run of two zero groups or more, the first of equals, as "::"
-    private static string IPv6TextOf(IPAddress address)
-    {
-        var bytes = address.GetAddressBytes();
-        var groups = new int[8];
-
-        for (var index = 0; index < groups.Length; index += 1)
-        {
-            groups[index] = (bytes[2 * index] << 8) | bytes[(2 * index) + 1];
-        }
-
-        var (runStart, runLength) = (-1, 0);
-
-        for (var index = 0; index < groups.Length; index += 1)
-        {
-            var length = 0;
-
-            while (index + length < groups.Length && groups[index + length] == 0)
-            {
-                length += 1;
-            }
-
-            if (length > runLength && length > 1)
-            {
-                (runStart, runLength) = (index, length);
-            }
-
-            index += length;
-        }
-
-        var text = new StringBuilder();
-
-        for (var index = 0; index < groups.Length; index += 1)
-        {
-            if (index == runStart)
-            {
-                text.Append("::");
-                index += runLength - 1;
-
-                continue;
-            }
-
-            if (text.Length > 0 && text[^1] != ':')
-            {
-                text.Append(':');
-            }
-
-            text.Append(groups[index].ToString("x", CultureInfo.InvariantCulture));
-        }
-
-        return text.ToString();
     }
 
     // an entry read by RFC 7239 §6's node forms, unquoted: an IPv4 address, bare or with its port;
@@ -216,27 +161,13 @@ internal static class TrustedProxies
         // network other than the one written
         if (!masked.SequenceEqual(bytes))
         {
-            throw Refused(option, string.Create(CultureInfo.InvariantCulture, $"its bits past the prefix are set: write {FormOf(new IPAddress(masked))}/{length}, not {entry}"));
+            throw Refused(option, string.Create(CultureInfo.InvariantCulture, $"its bits past the prefix are set: write {IpAddressText.Format(new IPAddress(masked))}/{length}, not {entry}"));
         }
 
         return new IPNetwork(address, length);
     }
 
     // definition
-
-    /// <summary>
-    /// An address in its one form (spec 15.12): an IPv4-mapped one, or an IPv4 one, as its IPv4
-    /// address in four decimal numbers; any other IPv6 one as RFC 5952 §4 writes it, its zone left
-    /// out.
-    /// </summary>
-    public static string FormOf(IPAddress address)
-    {
-        ArgumentNullException.ThrowIfNull(address);
-
-        var unzoned = Unzoned(address);
-
-        return unzoned.AddressFamily == AddressFamily.InterNetwork ? unzoned.ToString() : IPv6TextOf(unzoned);
-    }
 
     /// <summary>
     /// An <c>X-Forwarded-For</c> entry read as an address in its one form, its surrounding
@@ -248,7 +179,7 @@ internal static class TrustedProxies
     {
         ArgumentNullException.ThrowIfNull(entry);
 
-        return ParsedEntry(entry) is { } address ? FormOf(address) : null;
+        return ParsedEntry(entry) is { } address ? IpAddressText.Format(address) : null;
     }
 
     /// <summary>
@@ -304,7 +235,7 @@ internal static class TrustedProxies
     /// passed, which then counts it, the next entry of <c>X-Forwarded-For</c> from the right, its
     /// lines joined by commas, when that entry is an address; any other entry, or the field's end,
     /// ends the walk. A proxy named costs none of the count, wherever it stands. Its one form, as
-    /// <see cref="FormOf"/> writes it.
+    /// <see cref="IpAddressText.Format"/> writes it.
     /// </summary>
     public static string ClientAddressOf(IPAddress remote, (string? Forwarded, ProxyTrust Trust) given)
     {
@@ -340,6 +271,6 @@ internal static class TrustedProxies
             address = read;
         }
 
-        return FormOf(address);
+        return IpAddressText.Format(address);
     }
 }

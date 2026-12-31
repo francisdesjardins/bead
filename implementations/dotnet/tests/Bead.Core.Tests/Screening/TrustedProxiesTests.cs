@@ -389,7 +389,7 @@ public sealed class TrustedProxiesTests
             ["127.0.0.1", "::1", "::1", "::c000:201", "127.0.0.1", "2001:db8::1", "fe80::1", "192.0.2.7"],
             SocketAddresses.Select((address) =>
             {
-                return TrustedProxies.FormOf(IPAddress.Parse(address));
+                return IpAddressText.Format(IPAddress.Parse(address));
             }));
     }
 

@@ -2,7 +2,11 @@
 
 // dependencies
 
-import { clientAddressTextOf } from '../transport/client-address';
+import {
+  clientAddressTextOf,
+  heldClientAddressOf,
+  ipAddressTextOf,
+} from '../transport/client-address';
 import { CLOSE_EVENT, MESSAGE_EVENT } from '../transport/constants';
 import { createPromise } from '../runtime/create-promise';
 import {
@@ -135,6 +139,15 @@ export const createMemoryTransportClient = ({
             );
           }
 
+          if (
+            clientAddress?.kind === 'ip' &&
+            ipAddressTextOf(clientAddress.address) === undefined
+          ) {
+            throw new ProgrammerError(
+              "an in-memory connect's client IP address must be a bare IP address"
+            );
+          }
+
           if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port <= 65_535)) {
             throw new ProgrammerError(
               "an in-memory connect's port is a whole number from 0 to 65535"
@@ -166,9 +179,9 @@ export const createMemoryTransportClient = ({
             return current?.peer === peer;
           };
 
+          const held = heldClientAddressOf(clientAddress);
           const peer: IMemoryPeerLike = {
-            clientAddress:
-              clientAddress === undefined ? undefined : Object.freeze({ ...clientAddress }),
+            clientAddress: held?.kind === 'broker' ? Object.freeze({ ...held }) : held,
             port,
 
             // the server closed it: CLOSED, as a socket the peer closed, not clean at this end

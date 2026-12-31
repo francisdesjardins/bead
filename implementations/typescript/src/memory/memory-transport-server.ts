@@ -2,7 +2,7 @@
 
 // dependencies
 
-import { clientAddressTextOf } from '../transport/client-address';
+import { clientAddressTextOf, heldClientAddressOf } from '../transport/client-address';
 import {
   CLOSE_EVENT,
   CONNECTION_EVENT,
@@ -139,7 +139,7 @@ export const createMemoryTransportServer = (
               );
             }
 
-            const { clientAddress } = peer;
+            const clientAddress = heldClientAddressOf(peer.clientAddress);
             const address =
               clientAddress === undefined
                 ? START_DEFAULTS.address

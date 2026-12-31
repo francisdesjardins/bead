@@ -5,7 +5,13 @@
 import { BlockList, isIPv6 } from 'node:net';
 import { ProgrammerError } from '../transport/errors';
 import { writtenOf } from '../runtime/written-of';
-import { IPV4_MAPPED_PIECES, isIPAddress, isIPv4Address } from './hosts-and-origins';
+import {
+  ipAddressTextOf,
+  ipv4TextOf,
+  ipv6TextOf,
+  isIPv4Address,
+} from '../transport/client-address';
+import { isIPAddress } from './hosts-and-origins';
 
 // types
 
@@ -50,13 +56,6 @@ const trimmed = (value: string): string => {
   return value.replaceAll(/^[\t ]+|[\t ]+$/gu, '');
 };
 
-// an IPv6 address in the text RFC 5952 §4 recommends, lower case and compressed, hexadecimal
-// throughout, as the URL Standard serializes it — the deprecated IPv4-compatible form among them,
-// which a platform may write dotted; none for one the URL Standard does not take, a zone among them
-const ipv6TextOf = (address: string): string | undefined => {
-  return URL.parse(`http://[${address}]/`)?.hostname.slice(1, -1);
-};
-
 const ipv4BitsOf = (address: string): bigint => {
   return address.split('.').reduce((bits, octet) => {
     return (bits << 8n) | BigInt(octet);
@@ -84,11 +83,7 @@ const ipv6BitsOf = (text: string): bigint => {
 // an address written back from its bits: dotted for IPv4, RFC 5952's text for IPv6
 const textOfBits = (bits: bigint, width: number): string => {
   if (width === IPV4_BITS) {
-    return [24n, 16n, 8n, 0n]
-      .map((shift) => {
-        return String((bits >> shift) & 0xffn);
-      })
-      .join('.');
+    return ipv4TextOf(Number(bits));
   }
 
   const pieces = [112n, 96n, 80n, 64n, 48n, 32n, 16n, 0n].map((shift) => {
@@ -106,28 +101,14 @@ const familyOf = (address: string): 'ipv4' | 'ipv6' => {
 // definition
 
 /**
- * An address in the one form a server holds it in (spec 15.12), for its bound, its handle and its
- * refusals: an IPv4 address as written; an IPv4-mapped IPv6 address as that IPv4 address (RFC 4291
- * §2.5.5.2), in any of its forms; any other IPv6 address in the text RFC 5952 §4 recommends,
- * hexadecimal throughout, its zone, a link-local socket's, left out. One that is no address stays as
- * it came.
+ * A socket's address in its one form (spec 15.12), with the zone of a scoped IPv6 address left
+ * out. A socket that gives no IP address has none.
  */
-export const heldAddressOf = (address: string): string => {
-  if (isIPv4Address(address) || !isIPv6(address)) {
-    return address;
-  }
+export const heldAddressOf = (address: string): string | undefined => {
+  const bare =
+    address.includes('%') && isIPv6(address) ? address.slice(0, address.indexOf('%')) : address;
 
-  const text = ipv6TextOf(address.replace(/%.*$/su, ''));
-
-  if (text === undefined) {
-    return address;
-  }
-
-  const { high, low } = IPV4_MAPPED_PIECES.exec(text)?.groups ?? {};
-
-  return high === undefined || low === undefined
-    ? text
-    : textOfBits((BigInt(`0x${high}`) << 16n) | BigInt(`0x${low}`), IPV4_BITS);
+  return ipAddressTextOf(bare);
 };
 
 /**
@@ -154,7 +135,7 @@ export const addressOfEntry = (entry: string): string | undefined => {
   // proxy's own
   const address = IPV6_IN_BRACKETS.exec(value)?.groups?.['address'] ?? value;
 
-  return address.includes('%') || !isIPv6(address) ? undefined : heldAddressOf(address);
+  return address.includes(':') ? ipAddressTextOf(address) : undefined;
 };
 
 /**
@@ -254,7 +235,7 @@ export const trustedProxiesOf = (
 
   for (const entry of entries ?? []) {
     const { address = entry, prefix } = NETWORK.exec(entry)?.groups ?? {};
-    const held = heldAddressOf(address);
+    const held = ipAddressTextOf(address) ?? address;
     const family = familyOf(held);
 
     if (prefix === undefined) {
@@ -279,20 +260,21 @@ export const trustedProxiesOf = (
 export const clientAddressOf = (
   remoteAddress: string,
   options?: { forwarded?: string | undefined; trustedProxies?: ITrustedProxies | undefined }
-): string => {
+): string | undefined => {
+  let client = heldAddressOf(remoteAddress);
+
+  if (client === undefined) {
+    return undefined;
+  }
+
   const { forwarded, trustedProxies } = options ?? {};
   const entries = forwarded === undefined ? [] : forwarded.split(',');
-  let client = heldAddressOf(remoteAddress);
   let unnamed = trustedProxies?.unnamed ?? 0;
 
   const isNamed = (address: string): boolean => {
     const family = familyOf(address);
 
-    return (
-      trustedProxies !== undefined &&
-      (isIPv4Address(address) || isIPv6(address)) &&
-      trustedProxies[family].check(address, family)
-    );
+    return trustedProxies !== undefined && trustedProxies[family].check(address, family);
   };
 
   for (let index = entries.length - 1; index >= 0; index -= 1) {
