@@ -114,8 +114,11 @@ address as it came to the request's admission, a relay's `beforeRoute` among the
 resolver, as `clientAddress`. Where the transport knows none, there is none: no `local`, which an
 application would have to know to refuse, and no error, since a call over a Web Worker or in memory
 is a sound one. An admission that lets in the addresses it lists refuses an absent one by itself. A
-socket that its client reset is another matter: Node no longer reports its address, and a request
-read from it is lost with its connection rather than handed on with none.
+call over a Unix socket is a sound one too, and it is handed on with none. A socket that its client
+reset is another matter. Node no longer reports its address, and an admission that refuses a listed
+address would let its request through, so the request is lost: with its connection over HTTP, cut at
+a gateway. Node tells the two apart by the socket's state: a Unix socket is open and tells neither
+end, where a reset one tells its own end alone, is closed, or was destroyed.
 
 **The admission comes after the credential** (spec 9.2, step 6). So an admission by address
 screens no flood of credentials that do not hold: each is verified, then refused, before it is
@@ -155,7 +158,9 @@ port to its transport after its proxy policy`, `hands beforeRoute the address of
 `tells a client's address in one text: its IP, or its participant's id`; on the TypeScript side alone
 by `hands on no request whose socket was reset, which no longer reports its address: lost with its
 connection` and `serves nothing to a client whose socket was reset, which no longer reports its
-address`.
+address`; on the TypeScript and C# sides by `hands on with no address a call that comes over a Unix
+socket, its connection kept`; and on the C# side by
+`Refuses_an_upgrade_over_a_Unix_socket_400_marked_malformed_which_tells_no_address`.
 
 ## The Tenth Man
 
@@ -195,3 +200,20 @@ Ten objections, nine accepted and one accepted in part:
 Judged: the 70 files of the change, which are the three sides' routers, transports, in-memory
 transport and gateways with their tests, `docs/support.md`, `CHANGELOG.md` and `tools/names.tsv`. The
 dissent was argued by Opus 5.6 at xhigh effort.
+
+### On the client's address, a second round
+
+This round answers the revision of the first. Five objections, four accepted and one in part:
+
+| Objection                                                                                                                                                                                                                                                                      | Answer                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Over HTTP/2 under TLS the gateway still runs a reset client's call with no address. Behind an application that hands requests on late, once it verified a signature say, the socket tells neither end and is not destroyed yet, and the guard takes it for a Unix socket.      | **Accepted; revises round 1**, whose guard read one sign. `isReset` reads three: a socket that tells its own end alone, one whose `readyState` is `closed`, and a stream destroyed. The gateway and the HTTP transport both ask it.                                                                                                   |
+| The TypeScript HTTP transport loses every request with no address, one over a Unix socket among them. Its live client loses its connection and its other calls with it, where the C# side hands the call on with none.                                                         | **Accepted; revises round 1.** Spec 15.1 says "A transport that does not know its client's address MUST hand none", so the C# side is right. The TypeScript side loses a reset socket's request alone, and hands on with no address one that comes over a Unix socket.                                                                |
+| In TypeScript a transport that still writes `address` compiles, from a variable or a spread, and every reader gets no address.                                                                                                                                                 | **Accepted; revises round 1**, whose "no longer compiles" held of a literal alone. The message and the in-memory connect declare `address` as `never`, which refuses the other shapes too. What goes through an `any` still passes.                                                                                                   |
+| An `ip` takes a name or an IPv4-mapped address, which an admission then compares and misses. On the Rust side an address and its text disagree, and the TypeScript connect takes a value of neither form.                                                                      | **Accepted.** `IpClientAddress::new` holds the one form of 15.12, the TypeScript connect refuses a value with no text, and the TypeScript and C# types say which form to give. That connect also runs in a page, where the address reader, built on `node:net`, does not: judging the form there is an open row of `docs/support.md`. |
+| Two differences between the sides have no row of `docs/support.md`: a reset client's request, and one over a Unix socket. The C# WebSocket server opens an upgrade over one, its connection named with an empty address, and the TypeScript one answers 101 before it cuts it. | **Accepted in part.** Both have their row, and the C# server refuses that upgrade 400 `malformed`, as an HTTP server refuses the connect. The TypeScript part does not happen: its WebSocket server binds an address and a port on an HTTP server of its own, so no upgrade comes to it over a Unix socket.                           |
+
+Judged: the revision's four commits, its design and its rationale; the guards of a reset socket on
+the HTTP transport and the gateway, the message and the in-memory connect of each side, the Rust
+types, and each server's code for a client over a Unix socket. The dissent was argued by Opus 5.6 at
+xhigh effort.

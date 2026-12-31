@@ -66,8 +66,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the client's address in `clientAddress`, `ClientAddress` or `client_address`, where they gave a string in `address`,
   `Address` or `address`. If you write a server transport, give `{ kind: 'ip', address }` or
   `{ kind: 'broker', participantId, transportType }`, and leave it out for a client that is neither: an admission by
-  address then refuses it. An access refused still tells its `address` in a string. In memory with no address given it
-  now tells none, where it told `local`; the connection's handle still says `local`.
+  address then refuses it. The old member no longer compiles. An access refused still tells its `address` in a string.
+  In memory with no address given it now tells none, where it told `local`; the connection's handle still says `local`.
 
 ### Fixed
 
@@ -103,6 +103,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the notification was dropped, and the server kept a subscription that nobody held. It no longer goes.
 - On every side, an HTTP gateway answers a stream 502 when its connection closes as it subscribes. It could answer
   500, and report a programmer's error that the program had not made.
+- On the C# side, a WebSocket server refuses an upgrade over a Unix socket, which Kestrel's configuration can
+  name, 400 `malformed`, as the HTTP server refuses its connect. It opened a connection with an empty address,
+  and counted all such clients as one address.
 - The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
   a spurious receive-quota warning on QoS 1 traffic.
 - C# projects from `beadc init` take their Google.Protobuf version through Bead.Protobuf.
