@@ -376,7 +376,7 @@ internal static class Program
 
         public Task Connect(MemoryTransportServer server)
         {
-            return Transport.Connect(new MemoryTransportClientConnectOptions { Server = server, Address = "127.0.0.1", Port = 50_000 });
+            return Transport.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("127.0.0.1"), Port = 50_000 });
         }
 
         public Task Disconnect(TransportClientDisconnectOptions? options = null)
