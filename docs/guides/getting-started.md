@@ -1039,6 +1039,22 @@ What each line shows:
   overlap, and the last sample always arrives. Newer samples replaced those in between, and which ones you
   see changes from run to run.
 
+The client holds one subscription to `watchTelemetry` at a time. To watch another station, take the callback
+away first:
+
+```ts
+let watching = await station.notifications.watchTelemetry(
+  { stationId: 'ST-001', samples: 20 },
+  show
+);
+
+await watching.unregister();
+watching = await station.notifications.watchTelemetry({ stationId: 'ST-002', samples: 20 }, show);
+```
+
+Without the `unregister`, the second call fails with a `DifferentRequestError`, and `show` goes on hearing
+`ST-001`. To hear two stations at once, use two clients.
+
 If a call fails in a way the client does not expect, it prints the error's line on its standard error and
 exits 1. With no server on that port, the line is `client: 1006`, since Node's own `WebSocket` gives no reason.
 

@@ -91,6 +91,7 @@ Destination	IDestination [record]	Destination [record]	Destination [record]	same
 DestinationOptions	IDestinationOptions [record]	DestinationOptions [record]	DestinationOptions [record]	same
 DestinationRegistration	IDestinationRegistration [record]	DestinationRegistration [record]	DestinationRegistration [record]	same
 detailBoundOf	detailBoundOf [function]	-	detail_bound_of [function]	same
+DifferentRequestError	DifferentRequestError [record]	DifferentRequestException [record]	DifferentRequestError [record]	rendered: error (0007, 0044)
 DisconnectError	DisconnectError [record]	DisconnectException [record]	CallError::Disconnected [variant]	rendered: error (0007, 0044)
 DroppedListener	-	-	DroppedListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 DurationRefusal	-	-	DurationRefusal [choice]	own: a Result's error, where the other sides throw (0044)

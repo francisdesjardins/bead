@@ -4,6 +4,7 @@ const HELLO = '../../../../../examples/hello/typescript';
 const BEAD = '@francisdesjardins/bead';
 // What beadc writes for the guides' own contracts, which `generate --check` holds.
 const GUIDES = '../../../../../docs/guides/contracts';
+const STATION = `${GUIDES}/station/typescript/station/v1/station_bead.ts`;
 const OFFICE = `${GUIDES}/office/typescript/office/v1/office_bead.ts`;
 const OFFICE_MESSAGES = `${GUIDES}/office/typescript/office/v1/office_pb.ts`;
 
@@ -167,6 +168,16 @@ const resolvers: {
       '};',
     ];
   }
+  if (start.startsWith('let watching = ')) {
+    return [
+      `
+import type { StationClient } from '${STATION}';
+declare const station: StationClient;
+declare function show(sample: { readonly sequence: number }): void;
+`,
+      '',
+    ];
+  }
   if (start.startsWith('try {')) {
     return [`${GREETER}\nconst callGreeter = async () => {`, ''];
   }
@@ -175,10 +186,7 @@ const resolvers: {
 
 export function guideModule(example) {
   const code = example.code
-    .replaceAll(
-      /(?:\.\.\/)+generated\/station\/v1\/station_bead\.ts/g,
-      `${GUIDES}/station/typescript/station/v1/station_bead.ts`
-    )
+    .replaceAll(/(?:\.\.\/)+generated\/station\/v1\/station_bead\.ts/g, STATION)
     .replaceAll(/(?:\.\.\/)+generated\/office\/v1\/office_bead\.ts/g, OFFICE)
     .replaceAll(
       /(?:\.\.\/)+generated\/hello\/v1\/hello_bead\.ts/g,
