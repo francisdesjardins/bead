@@ -7038,6 +7038,25 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             return starting.WaitAsync(Patience, Cancelled);
         }));
         await IsLostIn((beside, 3));
+
+        // * a success code with an undefined property in the UNSUBACK cannot let the subscription go
+        _script.IsHoldingUnsubscribes = true;
+        var awaiting = await LinkUp((adapter, _script));
+        var leaving = adapter.Unsubscribe(Name);
+        var unsubscribe = await awaiting.Next<MqttUnsubscribePacket>();
+
+        await awaiting.Write([0xB0, 0x06, .. IdentifierOf(unsubscribe.PacketIdentifier), 0x02, 0x7F, 0x00, 0x00]);
+        var failure = Assert.IsType<IOException>(await FailureOf(() =>
+        {
+            return leaving.WaitAsync(Patience, Cancelled);
+        }));
+        Assert.StartsWith("the link of ada was lost:", failure.Message, StringComparison.Ordinal);
+        await awaiting.Closed.WaitAsync(Patience, Cancelled);
+        await Until(() => { return downs.Count >= 4; });
+        Assert.Equal(Enumerable.Repeat(new BrokerDown(), 4), downs);
+        Assert.False(adapter.IsLinked);
+        Assert.Equal(2, awaiting.Packets.Count);
+        Assert.Empty(awaiting.PacketsOf<MqttDisconnectPacket>());
         Assert.Empty(messages);
     }
 
@@ -10159,6 +10178,17 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await Until(() => { return !own.Messages.IsEmpty; });
         await UnsubAckOf((own.Link, unsubscribe.PacketIdentifier, MqttUnsubscribeReasonCode.Success));
         await leaving.WaitAsync(Patience, Cancelled);
+
+        var other = own.Adapter.Unsubscribe(Inbox);
+        var otherUnsubscribe = await own.Link.Next<MqttUnsubscribePacket>();
+
+        await own.Link.Write([.. EncodedOf(MqttPingRespPacket.Instance), .. EncodedOf(new MqttUnsubAckPacket
+        {
+            PacketIdentifier = otherUnsubscribe.PacketIdentifier,
+            ReasonCodes = [MqttUnsubscribeReasonCode.Success],
+        })]);
+        await other.WaitAsync(Patience, Cancelled);
+        Assert.Empty(own.Link.PacketsOf<MqttPubAckPacket>());
 
         var again = own.Adapter.Subscribe(Name);
 

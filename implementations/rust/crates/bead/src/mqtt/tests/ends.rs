@@ -517,6 +517,13 @@ async fn lets_a_subscription_go_over_mqtt_on_an_unsuback_behind_a_message_its_ap
     link.send(unsuback(unsubscribe.identifier(), 0));
     patience(PATIENCE, leaving).await.unwrap().unwrap();
 
+    let other = adapter.unsubscribe(&inbox());
+    let other_unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+    link.send([pingresp(), unsuback(other_unsubscribe.identifier(), 0)].concat());
+    patience(PATIENCE, other).await.unwrap().unwrap();
+    assert!(link.of(Kind::Puback).is_empty(), "still unsettled");
+
     let again = adapter.subscribe(&name(), BrokerSubscription::default());
 
     suback_of(&link, 1).await;
