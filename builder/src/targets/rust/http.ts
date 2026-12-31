@@ -22,7 +22,7 @@ import type {
   IProcedureEntry,
   IServiceEntry,
 } from '../../model/blueprint.ts';
-import { type IRouteEntry, routeTableOf } from '../../model/routes.ts';
+import { type IRouteEntry, routeContractOf, routeTableOf } from '../../model/routes.ts';
 import { bindingsOf, deprecationOf, isMessage } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import type { IHttpInput } from '../target.ts';
@@ -384,7 +384,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
     '',
     ...clients,
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_5;',
+    `const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_${String(routeContractOf(table))};`,
     '',
   ];
 };

@@ -230,7 +230,7 @@ const sourceOf = (content: string): string | undefined => {
 
 /**
  * The document `config` asks of `blueprint`, the whole one's for `openapi.out`, a gateway's view of
- * it for an output: its routes' prefix, its title and its security scheme.
+ * it for an output: its routes' prefix, its title, its security scheme and its problem types.
  */
 export const documentTextOf = (blueprint: IBlueprint, config: IConfig): string => {
   const { openapi } = config;
@@ -239,6 +239,7 @@ export const documentTextOf = (blueprint: IBlueprint, config: IConfig): string =
     prefix: config.http?.prefix ?? DEFAULT_PREFIX,
     ...(openapi?.title === undefined ? {} : { title: openapi.title }),
     ...(openapi?.security === undefined ? {} : { security: openapi.security }),
+    ...(openapi?.problemTypes === undefined ? {} : { problemTypes: openapi.problemTypes }),
   });
 };
 

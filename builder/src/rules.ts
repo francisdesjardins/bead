@@ -89,6 +89,7 @@ export const RULES = Object.freeze({
   HTTP_REQUIRED_UNBOUND: { level: Level.PROTO, severity: Severity.ERROR },
   HTTP_PATCH_REQUIRED: { level: Level.PROTO, severity: Severity.WARNING },
   HTTP_ANY: { level: Level.PROTO, severity: Severity.WARNING },
+  HTTP_FAILURE_STATUS_UNUSED: { level: Level.PROTO, severity: Severity.WARNING },
   // on both
   ADMISSION_EMPTY: { level: Level.BOTH, severity: Severity.ERROR },
   ADMISSION_UNIQUE: { level: Level.BOTH, severity: Severity.ERROR },
@@ -207,6 +208,11 @@ export const RULES = Object.freeze({
   },
   HTTP_GET_NO_DELETE: { level: Level.BREAKING, severity: Severity.ERROR, category: HTTP_CATEGORY },
   HTTP_ROUTE_SHADOWED: {
+    level: Level.BREAKING,
+    severity: Severity.ERROR,
+    category: HTTP_CATEGORY,
+  },
+  HTTP_FAILURE_SAME_STATUS: {
     level: Level.BREAKING,
     severity: Severity.ERROR,
     category: HTTP_CATEGORY,

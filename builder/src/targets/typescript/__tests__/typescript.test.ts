@@ -146,7 +146,10 @@ const transcodingInput = (): {
       set: checked.set,
       sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
     },
-    document: documentOf(checked.blueprint, { prefix: '/api' }),
+    document: documentOf(checked.blueprint, {
+      prefix: '/api',
+      problemTypes: 'https://example.com/problems/',
+    }),
   };
 };
 

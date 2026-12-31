@@ -7,13 +7,13 @@ import "bead/options.proto";
 option (bead.file) = {admission: {none: {}}};
 
 enum LookupFailure {
-  LOOKUP_FAILURE_UNSPECIFIED = 0 [(bead.http_failure_status) = 400];
-  LOOKUP_FAILURE_MISSING = 1 [(bead.http_failure_status) = 405];
+  LOOKUP_FAILURE_UNSPECIFIED = 0 [(bead.failure).http_status = 400];
+  LOOKUP_FAILURE_MISSING = 1 [(bead.failure).http_status = 405];
 }
 
 enum LookupState {
   LOOKUP_STATE_UNSPECIFIED = 0;
-  LOOKUP_STATE_READY = 1 [(bead.http_failure_status) = 404];
+  LOOKUP_STATE_READY = 1 [(bead.failure).http_status = 200];
 }
 
 // A lookup service.

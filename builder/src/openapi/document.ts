@@ -12,14 +12,13 @@
 // parameter's value holds no unescaped `/`; the query's fields by their JSON paths. The body its
 // request's schema less what its path binds, or its `body` field's; its 200 its result's, or its
 // `response_body` field's, and for a procedure that notifies `text/event-stream` beside it, its
-// events' schemas in `x-bead-events`; `default` a `Problem`, 422 a `ValidationProblem` where its
-// request holds rules, 401 with its `WWW-Authenticate`, 403 where its admission holds a hook. One
-// security scheme, `{type: http, scheme: bearer}` unless `beadc.yaml` gives one, which an operation
+// events' schemas in `x-bead-events`; `default` a `Problem`, 401 with its `WWW-Authenticate`, and its
+// other failures by their status (`failures.ts`). One security scheme, `{type: http, scheme: bearer}` unless `beadc.yaml` gives one, which an operation
 // whose admission holds no `session` takes optionally.
 
 // dependencies
 
-import { hooksIn, rulesOf } from '../model/admission.ts';
+import { rulesOf } from '../model/admission.ts';
 import type {
   IBlueprint,
   IFieldEntry,
@@ -31,7 +30,6 @@ import { membersSortedTextOf } from '../model/form.ts';
 import { judgedMessagesOf } from '../model/rules.ts';
 import {
   DEFAULT_PREFIX,
-  failureStatusesOf,
   type IRoute,
   isMultiSegment,
   type ITemplate,
@@ -42,6 +40,7 @@ import {
   templateOf,
   WELL_KNOWN_MESSAGES,
 } from '../model/routes.ts';
+import { failureResponsesOf, PROBLEM } from './failures.ts';
 import type { Schema } from './rules.ts';
 import {
   componentSchemasOf,
@@ -61,6 +60,8 @@ export interface IDocumentOptions {
   readonly prefix?: string;
   readonly title?: string;
   readonly security?: Readonly<Record<string, unknown>>;
+  /** The base of an application failure's problem type, as the gateway of the same run is given it. */
+  readonly problemTypes?: string;
 }
 
 // constants
@@ -76,9 +77,6 @@ export const SECURITY_SCHEME = 'credential';
 
 // the security scheme a document states where `beadc.yaml` gives none
 const BEARER = Object.freeze({ type: 'http', scheme: 'bearer' });
-
-// a failure's media type, RFC 9457's
-const PROBLEM = 'application/problem+json';
 
 // what a failure's problem holds (transcoding 7.1)
 const PROBLEM_SCHEMA: Schema = {
@@ -519,60 +517,6 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
           }
         : {}),
     };
-    const applications = new Map<number, Record<string, unknown>>();
-    const phrases: Readonly<Record<number, string>> = {
-      400: 'Bad Request',
-      403: 'Forbidden',
-      404: 'Not Found',
-      409: 'Conflict',
-      422: 'Unprocessable Content',
-      429: 'Too Many Requests',
-      503: 'Service Unavailable',
-    };
-
-    for (const { code, failureName, httpStatus } of failureStatusesOf(service, procedure)) {
-      const examples = applications.get(httpStatus) ?? {};
-      examples[failureName] = {
-        value: {
-          code,
-          scope: 'application',
-          status: httpStatus,
-          title: phrases[httpStatus],
-          type: 'about:blank',
-        },
-      };
-      applications.set(httpStatus, examples);
-    }
-
-    const applicationResponses = Object.fromEntries(
-      Array.from(applications, ([status, examples]) => {
-        const isValidation =
-          status === 422 &&
-          procedure.request.message !== undefined &&
-          judged.has(procedure.request.message);
-        const protocol =
-          status === 403 && hooksIn(procedure.admission).length > 0
-            ? ' ACCESS_DENIED and gateway refusals also use this status.'
-            : isValidation
-              ? ' PAYLOAD_INVALID also uses this status.'
-              : '';
-
-        return [
-          String(status),
-          {
-            description: `Application failure.${protocol}`,
-            content: {
-              [PROBLEM]: {
-                schema: isValidation
-                  ? { anyOf: [refOf('ValidationProblem'), refOf('Problem')] }
-                  : refOf('Problem'),
-                examples,
-              },
-            },
-          },
-        ];
-      })
-    );
     const requestBody = body();
     const needsCredential = rulesOf(procedure.admission).includes('session');
     const description = procedure.description;
@@ -606,7 +550,7 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
         responses: {
           '200': {
             description: notifies
-              ? 'The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them (transcoding 8).'
+              ? 'The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them, its status in its problem alone (transcoding 8).'
               : 'The result.',
             content,
           },
@@ -621,24 +565,12 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
             },
             content: { [PROBLEM]: { schema: refOf('Problem') } },
           },
-          ...(hooksIn(procedure.admission).length > 0
-            ? {
-                '403': {
-                  description:
-                    "ACCESS_DENIED: a call that is refused; or the gateway's own refusal, named by bead-refusal.",
-                  content: { [PROBLEM]: { schema: refOf('Problem') } },
-                },
-              }
-            : {}),
-          ...(procedure.request.message !== undefined && judged.has(procedure.request.message)
-            ? {
-                '422': {
-                  description: "PAYLOAD_INVALID: its request's rules refused it.",
-                  content: { [PROBLEM]: { schema: refOf('ValidationProblem') } },
-                },
-              }
-            : {}),
-          ...applicationResponses,
+          ...failureResponsesOf(service, {
+            procedure,
+            judged:
+              procedure.request.message !== undefined && judged.has(procedure.request.message),
+            ...(options.problemTypes === undefined ? {} : { problemTypes: options.problemTypes }),
+          }),
           default: {
             description: 'A failure (transcoding 7).',
             content: { [PROBLEM]: { schema: refOf('Problem') } },

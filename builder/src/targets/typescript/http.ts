@@ -14,7 +14,7 @@ import type { DescMessage } from '@bufbuild/protobuf';
 import type { GeneratedFile, Printable } from '@bufbuild/protoplugin';
 
 import type { IBinding, IBlueprint, IServiceEntry } from '../../model/blueprint.ts';
-import { routeTableOf } from '../../model/routes.ts';
+import { routeContractOf, routeTableOf } from '../../model/routes.ts';
 import { deprecationOf, isMessage } from '../../model/service.ts';
 import { upperFirst } from '../names.ts';
 import type { IHttpInput } from '../target.ts';
@@ -233,14 +233,9 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
   );
   f.print(CONTRACT_DIRECTIVE);
-  f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_5', runtime), ';');
-  if (
-    table.some(({ entries }) => {
-      return entries.some(({ failureStatuses }) => {
-        return failureStatuses.length > 0;
-      });
-    })
-  ) {
-    f.print('void ', f.import('GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS', runtime), ';');
-  }
+  f.print(
+    'void ',
+    f.import(`GENERATED_CODE_SUPPORTS_VERSION_${String(routeContractOf(table))}`, runtime),
+    ';'
+  );
 };

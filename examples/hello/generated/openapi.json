@@ -239,7 +239,7 @@
                 }
               }
             },
-            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them (transcoding 8)."
+            "description": "The result; with Accept: text/event-stream, the result, then each notification, then the failure that ends them, its status in its problem alone (transcoding 8)."
           },
           "401": {
             "content": {
@@ -406,6 +406,27 @@
               }
             },
             "description": "The result."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "NAMELESS": {
+                    "value": {
+                      "code": 1,
+                      "scope": "application",
+                      "status": 400,
+                      "title": "Bad Request",
+                      "type": "about:blank"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An application failure, its scope application: NAMELESS. PAYLOAD_UNDECODABLE: a request that does not read; or the gateway's own refusal, named by bead-refusal."
           },
           "401": {
             "content": {

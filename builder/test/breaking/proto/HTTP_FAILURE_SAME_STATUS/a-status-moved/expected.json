@@ -1,0 +1,16 @@
+{
+  "WIRE": [
+    {
+      "rule": "HTTP_FAILURE_SAME_STATUS",
+      "line": 11,
+      "column": 3
+    }
+  ],
+  "API": [
+    {
+      "rule": "HTTP_FAILURE_SAME_STATUS",
+      "line": 11,
+      "column": 3
+    }
+  ]
+}

@@ -26,8 +26,7 @@ extend google.protobuf.MethodOptions {
 }
 
 extend google.protobuf.EnumValueOptions {
-  // The HTTP response status of this application failure on a route that allows it.
-  uint32 http_failure_status = 58500;
+  Failure failure = 58500;
 }
 
 // What a file's services admit when they say nothing, and the service ids and names its package
@@ -73,6 +72,15 @@ message Procedure {
   string deprecation_message = 6;
   // The values of its service's failures enum it may answer, each by its name as the enum writes it.
   repeated string failures = 7;
+}
+
+// A failure of a service, one value of the enum its `failures` names.
+message Failure {
+  // The HTTP status a gateway answers it with (transcoding 7.8): 400, 403, 404, 409, 410, 422, 429, 500,
+  // 502, 503 or 504; 400 when 0.
+  // ! 403, 404, 429 and 503 tell a caller that the call did nothing. A failure met once something may
+  // have been done takes another.
+  uint32 http_status = 1;
 }
 
 // A procedure that notifies (spec 11.2): a request to it that opens a subscription subscribes its

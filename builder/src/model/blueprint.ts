@@ -25,6 +25,7 @@ import type { RuleName } from '../rules.ts';
 import { FORMAT, specUrlOf, specVersion } from '../version.ts';
 import type { AdmissionRule } from './admission.ts';
 import { checkBlueprint } from './check-blueprint.ts';
+import { FAILURE_STATUSES_TEXT } from './failure-statuses.ts';
 import { reasonRankOf } from './identity.ts';
 import { type IPosition, scan } from './scan.ts';
 
@@ -99,6 +100,7 @@ export interface IProcedureEntry {
 export interface IFailureEntry {
   readonly code: number;
   readonly failureName: string;
+  /** The HTTP status a gateway answers it with; 400 where it states none. */
   readonly httpStatus?: number;
   readonly description?: string;
   readonly deprecation?: IDeprecation;
@@ -330,7 +332,7 @@ const RULE_OF_PLACE: readonly (readonly [RegExp, RuleName, string])[] = [
   [
     /^\/services\/\d+\/failures\/\d+\/httpStatus$/u,
     'HTTP_FAILURE_STATUS',
-    'choose 400, 403, 404, 409, 422, 429 or 503 for the failure HTTP status',
+    `choose ${FAILURE_STATUSES_TEXT} for a failure's HTTP status (transcoding 7.8)`,
   ],
   [
     /^\/services\/\d+\/failures\/\d+\/code$/u,

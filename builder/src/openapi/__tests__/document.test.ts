@@ -302,33 +302,9 @@ test("every JSON body spec/transcoding.json's exchanges answer is valid against 
 // transcoding 11.3, 11.4, 11.5 and 11.6: the operations, their parameters, bodies, responses and
 // security
 test("a path a route: a multi-segment variable written expanded, each * named by the literal before it, a ** one parameter; an operation's id, its kind, its security and its failures", () => {
-  const blueprint = transcodingBlueprint();
-  const document = documentValueOf(
-    {
-      ...blueprint,
-      services: blueprint.services.map((service) => {
-        const failures = service.failures.map((failure) => {
-          return { ...failure, httpStatus: 422 };
-        });
-
-        return {
-          ...service,
-          failures,
-          procedures: service.procedures.map((procedure) => {
-            return procedure.procedureName === 'judge'
-              ? {
-                  ...procedure,
-                  failures: failures.map(({ failureName }) => {
-                    return failureName;
-                  }),
-                }
-              : procedure;
-          }),
-        };
-      }),
-    },
-    { prefix: '/api' }
-  ) as { paths: Record<string, Record<string, Record<string, unknown>>> };
+  const document = documentValueOf(transcodingBlueprint(), { prefix: '/api' }) as {
+    paths: Record<string, Record<string, Record<string, unknown>>>;
+  };
   const get = document.paths['/v1/shelves/{shelves}/books/{books}']?.['get'];
   const operation = document.paths['/v1/operations/{operations}']?.['get'];
   const whoAmI = document.paths['/api/Transcoding/whoAmI']?.['post'];
@@ -370,32 +346,7 @@ test("a path a route: a multi-segment variable written expanded, each * named by
     'Transcoding.getBook.http1'
   );
   expect(whoAmI).toMatchObject({ security: [{ credential: [] }], responses: { '401': {} } });
-  expect(judge).toMatchObject({
-    responses: {
-      '422': {
-        description: 'Application failure. PAYLOAD_INVALID also uses this status.',
-        content: {
-          'application/problem+json': {
-            schema: {
-              anyOf: [
-                { $ref: '#/components/schemas/ValidationProblem' },
-                { $ref: '#/components/schemas/Problem' },
-              ],
-            },
-            examples: {
-              REFUSED: {
-                value: { code: 1, scope: 'application', status: 422 },
-              },
-              COUNTED: {
-                value: { code: 2, scope: 'application', status: 422 },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
-  expect(whoAmI?.['responses']).not.toHaveProperty('422');
+  expect(judge).toMatchObject({ responses: { '422': {} } });
   expect(Object.keys(ticks.responses['200'].content).sort()).toEqual([
     'application/json',
     'text/event-stream',

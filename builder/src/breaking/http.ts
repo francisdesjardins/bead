@@ -7,7 +7,8 @@
 // template, its method, its body or its response body changed (HTTP_ROUTE_NO_DELETE); a procedure
 // that had a default `GET` and has none (HTTP_GET_NO_DELETE); a route the current adds that, by 3.5's
 // precedence, takes a path one of the earlier's answered (HTTP_ROUTE_SHADOWED), a new procedure's
-// default route, literal whole, over a rule's `**` among them. Every route under the current's
+// default route, literal whole, over a rule's `**` among them; a failure both hold whose status moved,
+// 400 where it states none (HTTP_FAILURE_SAME_STATUS). Every route under the current's
 // prefix, since an earlier's `beadc.yaml` is read for its source alone. buf's `WIRE_JSON` rules hold
 // the names the JSON reads (`buf.ts`); a service or a procedure renamed moves its default route,
 // which `SERVICE_SAME_NAME` and `PROCEDURE_SAME_NAME` hold under `API`.
@@ -15,6 +16,7 @@
 // dependencies
 
 import type { IBlueprint, IProcedureEntry, IServiceEntry } from '../model/blueprint.ts';
+import { DEFAULT_FAILURE_STATUS } from '../model/failure-statuses.ts';
 import {
   comparePrecedence,
   hasDefaultGet,
@@ -93,12 +95,20 @@ const winnerOf = (
 
 // definition
 
-/** Whether `blueprint` states an HTTP member: a rule, or an idempotency level, of any procedure. */
+/**
+ * Whether `blueprint` states an HTTP member: a rule or an idempotency level of any procedure, or a
+ * failure's status.
+ */
 export const holdsHttp = (blueprint: IBlueprint): boolean => {
   return blueprint.services.some((service) => {
-    return service.procedures.some((procedure) => {
-      return procedure.http !== undefined;
-    });
+    return (
+      service.procedures.some((procedure) => {
+        return procedure.http !== undefined;
+      }) ||
+      service.failures.some((failure) => {
+        return failure.httpStatus !== undefined;
+      })
+    );
   });
 };
 
@@ -170,6 +180,41 @@ export const httpBreakingOf = (
           pointer: `${place.at}/http`,
           message: `${named} had a default GET, NO_SIDE_EFFECTS and its request carried by the query, and has none now: a client of GET ${prefix}/${now.serviceName}/${after.procedureName} is answered 405`,
           subject: place.subject,
+        });
+      }
+    }
+  }
+
+  // * a failure's status moved; a service of commands alone answers nothing over HTTP
+  for (const was of earlier.services) {
+    const serviceAt = current.services.findIndex((each) => {
+      return each.serviceId === was.serviceId;
+    });
+    const now = current.services[serviceAt];
+
+    if (
+      now === undefined ||
+      was.procedures.every((procedure) => {
+        return procedure.procedureKind === 'command';
+      })
+    ) {
+      continue;
+    }
+
+    for (const failure of was.failures) {
+      const failureAt = now.failures.findIndex((each) => {
+        return each.code === failure.code;
+      });
+      const kept = now.failures[failureAt];
+      const before = failure.httpStatus ?? DEFAULT_FAILURE_STATUS;
+      const after = kept?.httpStatus ?? DEFAULT_FAILURE_STATUS;
+
+      if (kept !== undefined && before !== after) {
+        findings.push({
+          rule: 'HTTP_FAILURE_SAME_STATUS',
+          pointer: `/services/${String(serviceAt)}/failures/${String(failureAt)}`,
+          message: `failure ${String(failure.code)} ${failure.failureName} of ${was.serviceName} was answered ${String(before)}, and is answered ${String(after)} now: an HTTP client that reads the status takes it for another`,
+          subject: `service:${String(was.serviceId)}/failure:${String(failure.code)}`,
         });
       }
     }

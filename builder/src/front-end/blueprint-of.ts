@@ -51,8 +51,8 @@ import type { IProtoFile, IProtoInput } from './input.ts';
 import {
   admissionOf,
   FIELD,
-  httpFailureStatusOf,
   fileOptionsOf,
+  httpStatusOf,
   OPTIONS_FIELD,
   optionPathOf,
   procedureOptionsOf,
@@ -361,7 +361,7 @@ export const blueprintOf = (input: IProtoInput): IProtoBlueprint => {
       })
       .map((value) => {
         const description = leadingOf(value.parent.file, pathOf(value));
-        const httpStatus = httpFailureStatusOf(value);
+        const httpStatus = httpStatusOf(value);
         const deprecation = deprecationOf(value.proto.options?.deprecated === true, '');
         const failure: IFailureEntry = {
           code: value.number,

@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package x.v1;
+
+import "bead/options.proto";
+
+option (bead.file) = {admission: {none: {}}};
+
+enum LookupFailure {
+  LOOKUP_FAILURE_UNSPECIFIED = 0;
+  LOOKUP_FAILURE_MISSING = 1 [(bead.failure).http_status = 504];
+  LOOKUP_FAILURE_LISTED_NOWHERE = 2 [(bead.failure).http_status = 409];
+}
+
+enum LookupState {
+  LOOKUP_STATE_UNSPECIFIED = 0;
+  LOOKUP_STATE_READY = 1 [(bead.failure).http_status = 404];
+}
+
+// A lookup service.
+service LookupService {
+  option (bead.service) = {id: 1 revision: 1 failures: "x.v1.LookupFailure"};
+
+  rpc Lookup(bead.Json) returns (bead.Json) {
+    option (bead.procedure) = {id: 1 failures: ["LOOKUP_FAILURE_MISSING"]};
+  }
+}

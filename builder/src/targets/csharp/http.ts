@@ -13,7 +13,7 @@
 // dependencies
 
 import type { IBinding, IBlueprint, IServiceEntry } from '../../model/blueprint.ts';
-import { routeTableOf } from '../../model/routes.ts';
+import { routeContractOf, routeTableOf } from '../../model/routes.ts';
 import { deprecationOf, isMessage } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import { upperFirst } from '../names.ts';
@@ -209,7 +209,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
     'file static class GeneratedCodeContract',
     '{',
-    `${INDENT}private const bool Supported = global::Bead.GeneratedCode.SupportsVersion5;`,
+    `${INDENT}private const bool Supported = global::Bead.GeneratedCode.SupportsVersion${String(routeContractOf(table))};`,
     '}',
     '',
   ];

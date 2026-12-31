@@ -168,6 +168,7 @@ const SHAPES_OF_RULE: Readonly<Partial<Record<RuleName, readonly Shape[]>>> = Ob
   HTTP_ROUTE_NO_DELETE: ['procedure'],
   HTTP_GET_NO_DELETE: ['procedure'],
   HTTP_ROUTE_SHADOWED: ['procedure'],
+  HTTP_FAILURE_SAME_STATUS: ['failure'],
   FAILURE_NO_DELETE: ['failure'],
   FAILURE_SAME_NAME: ['failure'],
   NAME_NO_DELETE: ['service', 'procedure', 'failure'],

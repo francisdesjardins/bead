@@ -91,7 +91,7 @@ package x.v1;
 import "bead/options.proto";
 enum LookupFailure {
   LOOKUP_FAILURE_UNSPECIFIED = 0;
-  LOOKUP_FAILURE_MISSING = 1 [(bead.http_failure_status) = ${String(status)}];
+  LOOKUP_FAILURE_MISSING = 1 [(bead.failure).http_status = ${String(status)}];
   LOOKUP_FAILURE_OTHER = 2;
 }
 `,
@@ -115,6 +115,7 @@ service LookupService {
   };
   const valid = checkRoots([project(404)], { files: [source] });
   const invalid = checkRoots([project(401)], { files: [source] });
+  const none = checkRoots([project(0)], { files: [source] });
 
   expect(valid.diagnostics).toEqual([]);
   expect(valid.blueprint?.services[0]?.failures).toMatchObject([
@@ -122,11 +123,15 @@ service LookupService {
     { code: 2 },
   ]);
   expect(valid.blueprint?.services[0]?.failures[1]).not.toHaveProperty('httpStatus');
+  expect(none.diagnostics).toEqual([]);
+  expect(none.blueprint?.services[0]?.failures[0]).not.toHaveProperty('httpStatus');
   expect(invalid.diagnostics).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         rule: 'HTTP_FAILURE_STATUS',
-        message: expect.stringContaining('choose 400, 403, 404, 409, 422, 429 or 503'),
+        message: expect.stringContaining(
+          'choose 400, 403, 404, 409, 410, 422, 429, 500, 502, 503 or 504'
+        ),
       }),
     ])
   );

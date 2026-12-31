@@ -1,0 +1,23 @@
+{
+  "earlier": [
+    {
+      "op": "add",
+      "path": "/services/0/failures/0/httpStatus",
+      "value": 404
+    }
+  ],
+  "current": [
+    {
+      "op": "add",
+      "path": "/services/0/failures/0/httpStatus",
+      "value": 409
+    }
+  ],
+  "findings": [
+    {
+      "rule": "HTTP_FAILURE_SAME_STATUS",
+      "pointer": "/services/0/failures/0",
+      "subject": "service:1/failure:7"
+    }
+  ]
+}

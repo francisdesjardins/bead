@@ -15,7 +15,6 @@ import type {
   FieldType,
   HttpMethod,
   IBlueprint,
-  IFailureEntry,
   IFieldEntry,
   IHttpRule,
   IMessageEntry,
@@ -81,7 +80,14 @@ export interface IRouteEntry {
   /** One at least, its default first. */
   readonly routes: readonly IRoute[];
   readonly noSideEffects: boolean;
-  readonly failureStatuses: readonly (IFailureEntry & { readonly httpStatus: number })[];
+  /** Its service's failures that have a status, by code. */
+  readonly failureStatuses: readonly IFailureStatus[];
+}
+
+/** The HTTP status a contract gives a failure, by its code. */
+export interface IFailureStatus {
+  readonly code: number;
+  readonly httpStatus: number;
 }
 
 /** A service of a gateway's table: its entries, none where it holds commands alone. */
@@ -596,18 +602,24 @@ export const routesOf = (
   ];
 };
 
-/** Mapped failures the procedure can answer, in service catalogue order. */
-export const failureStatusesOf = (
-  service: IServiceEntry,
-  procedure: IProcedureEntry
-): (IFailureEntry & { readonly httpStatus: number })[] => {
-  const allowed = new Set(procedure.failures);
+// ! the whole catalogue, as a route's `failures` is: a failure its procedure does not list still goes
+// as written, and a gateway answers it with its status
+const failureStatusesOf = (service: IServiceEntry): IFailureStatus[] => {
+  return service.failures.flatMap(({ code, httpStatus }) => {
+    return httpStatus === undefined ? [] : [{ code, httpStatus }];
+  });
+};
 
-  return service.failures.filter(
-    (failure): failure is IFailureEntry & { readonly httpStatus: number } => {
-      return failure.httpStatus !== undefined && allowed.has(failure.failureName);
-    }
-  );
+/**
+ * The contract with the runtime a file of `table` needs (decision 0018): 15 where a failure has a
+ * status, 5 where none has.
+ */
+export const routeContractOf = (table: readonly IRoutedService[]): number => {
+  return table.some(({ service }) => {
+    return failureStatusesOf(service).length > 0;
+  })
+    ? 15
+    : 5;
 };
 
 /**
@@ -633,7 +645,7 @@ export const routeTableOf = (blueprint: IBlueprint, prefix: string): IRoutedServ
           procedure,
           index,
           routes,
-          failureStatuses: failureStatusesOf(service, procedure),
+          failureStatuses: failureStatusesOf(service),
           noSideEffects: procedure.http?.idempotencyLevel === 'NO_SIDE_EFFECTS',
         };
 

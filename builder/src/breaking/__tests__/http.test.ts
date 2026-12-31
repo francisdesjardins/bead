@@ -26,11 +26,34 @@ const withHttp = (entries: readonly (readonly [number, IHttpEntry])[]): IBluepri
   return blueprint as unknown as IBlueprint;
 };
 
+// the interop's blueprint, its first failure given `httpStatus`, its procedures as `edit` leaves them
+const withStatus = (
+  httpStatus: number | undefined,
+  edit: (blueprint: IBlueprint) => IBlueprint = (blueprint) => {
+    return blueprint;
+  }
+): IBlueprint => {
+  const blueprint = withHttp([]);
+
+  return edit({
+    ...blueprint,
+    services: blueprint.services.map((service) => {
+      return {
+        ...service,
+        failures: service.failures.map((failure, at) => {
+          return at === 0 && httpStatus !== undefined ? { ...failure, httpStatus } : failure;
+        }),
+      };
+    }),
+  });
+};
+
 const STARS: IHttpEntry = { rules: [{ method: 'POST', template: '/api/**', body: '*' }] };
 
 test("holds the category HTTP where the earlier states an HTTP member, and buf's WIRE_JSON under WIRE with it", () => {
   expect(holdsHttp(withHttp([]))).toBe(false);
   expect(holdsHttp(withHttp([[0, { idempotencyLevel: 'IDEMPOTENT', rules: [] }]]))).toBe(true);
+  expect(holdsHttp(withStatus(404))).toBe(true);
   expect(bufConfigOf(Category.WIRE, { json: true })).toMatchObject({
     breaking: { use: ['WIRE_JSON'] },
   });
@@ -63,4 +86,42 @@ test("a rule gone or moved, a default GET gone, and a route that takes a path an
   );
   // * against itself, nothing
   expect(httpBreakingOf(earlier, { earlier, prefix: '/api' })).toEqual([]);
+});
+
+test("a failure's status moved, 400 where it states none, and nothing of a service of commands alone", () => {
+  const between = (earlier: IBlueprint, current: IBlueprint) => {
+    return httpBreakingOf(current, { earlier, prefix: '/api' }).map(
+      ({ rule, message, subject }) => {
+        return [rule, subject, message];
+      }
+    );
+  };
+  const moved = (before: number, after: number) => {
+    return [
+      [
+        'HTTP_FAILURE_SAME_STATUS',
+        'service:1/failure:7',
+        `failure 7 ON_PURPOSE of Interop was answered ${String(before)}, and is answered ${String(after)} now: an HTTP client that reads the status takes it for another`,
+      ],
+    ];
+  };
+  const commandsAlone = (blueprint: IBlueprint): IBlueprint => {
+    return {
+      ...blueprint,
+      services: blueprint.services.map((service) => {
+        return {
+          ...service,
+          procedures: service.procedures.filter(({ procedureKind }) => {
+            return procedureKind === 'command';
+          }),
+        };
+      }),
+    };
+  };
+
+  expect(between(withStatus(404), withStatus(409))).toEqual(moved(404, 409));
+  expect(between(withStatus(503), withStatus(undefined))).toEqual(moved(503, 400));
+  expect(between(withStatus(undefined), withStatus(410))).toEqual(moved(400, 410));
+  expect(between(withStatus(400), withStatus(undefined))).toEqual([]);
+  expect(between(withStatus(404, commandsAlone), withStatus(409, commandsAlone))).toEqual([]);
 });

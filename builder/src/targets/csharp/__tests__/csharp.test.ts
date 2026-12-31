@@ -119,7 +119,10 @@ const transcodingInput = (): {
       set: checked.set,
       sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
     },
-    document: documentOf(checked.blueprint, { prefix: '/api' }),
+    document: documentOf(checked.blueprint, {
+      prefix: '/api',
+      problemTypes: 'https://example.com/problems/',
+    }),
   };
 };
 
@@ -266,7 +269,7 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
 
   expect(JSON.parse(literal)).toBe(document);
   expect(table).toContain(
-    'private const bool Supported = global::Bead.GeneratedCode.SupportsVersion5;'
+    'private const bool Supported = global::Bead.GeneratedCode.SupportsVersion15;'
   );
 });
 

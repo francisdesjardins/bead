@@ -18,9 +18,10 @@ import {
 import {
   type Admission,
   type Admission_AllOf_Rule,
+  type Failure,
+  failure as failureOption,
   type File,
   file as fileOption,
-  http_failure_status as httpFailureStatusOption,
   type Procedure,
   procedure as procedureOption,
   type Service,
@@ -90,11 +91,16 @@ export const procedureOptionsOf = (desc: DescMethod): Procedure | undefined => {
   return hasOption(desc, procedureOption) ? getOption(desc, procedureOption) : undefined;
 };
 
-/** `(bead.http_failure_status)`, when the enum value states it. */
-export const httpFailureStatusOf = (desc: DescEnumValue): number | undefined => {
-  return hasOption(desc, httpFailureStatusOption)
-    ? getOption(desc, httpFailureStatusOption)
-    : undefined;
+/** `(bead.failure)`, when the enum value states it. */
+const failureOptionsOf = (desc: DescEnumValue): Failure | undefined => {
+  return hasOption(desc, failureOption) ? getOption(desc, failureOption) : undefined;
+};
+
+/** `(bead.failure).http_status`, when the enum value states one but 0. */
+export const httpStatusOf = (desc: DescEnumValue): number | undefined => {
+  const status = failureOptionsOf(desc)?.httpStatus ?? 0;
+
+  return status === 0 ? undefined : status;
 };
 
 // one rule of an `all_of`, by its `oneof`'s case; none where it states nothing

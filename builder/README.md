@@ -390,9 +390,9 @@ Windows.
 ## The options
 
 [`proto/bead/options.proto`](proto/bead/options.proto) defines Bead's options: one extension on each of
-`FileOptions`, `ServiceOptions` and `MethodOptions`, at number 58500. That number is in the range
-`descriptor.proto` leaves for use inside one organization. A number of protobuf's global registry is ahead
-([decision 0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)).
+`FileOptions`, `ServiceOptions`, `MethodOptions` and `EnumValueOptions`, at number 58500. That number is in
+the range `descriptor.proto` leaves for use inside one organization. A number of protobuf's global registry
+is ahead ([decision 0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)).
 
 | Option                                                    | What it means                                                                                                                                                                               |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -409,7 +409,27 @@ Windows.
 | `(bead.procedure).maximum_payload_bytes`                  | The bytes a payload of it holds at most, up to 2,147,483,647; 0, the router's alone                                                                                                         |
 | `(bead.procedure).deprecation_message`                    | What to use instead, beside `option deprecated = true`                                                                                                                                      |
 | `(bead.procedure).failures`                               | The values of its service's failures enum it may answer, each by its name as the enum writes it                                                                                             |
+| `(bead.failure).http_status`                              | The HTTP status a gateway answers this failure with, on a value of the failures enum; none, 400                                                                                             |
 | `bead.Raw`, `bead.Text`, `bead.Json`                      | The payload types whose bytes are the payload itself: `raw`, `text` and `json` (spec 17); any other message is `proto`                                                                      |
+
+`(bead.failure).http_status` goes on a value of the enum a service's `failures` names:
+
+```proto
+enum ShelfFailure {
+  SHELF_FAILURE_UNSPECIFIED = 0;
+  UNKNOWN_BOOK = 1 [(bead.failure).http_status = 404];
+  ALREADY_LENT = 2 [(bead.failure).http_status = 409];
+}
+```
+
+It takes 400, 403, 404, 409, 410, 422, 429, 500, 502, 503 or 504, and every route of the service answers the
+failure with it (transcoding 7.8). Bead's own answer does not move: the failure keeps its code and its name
+over a WebSocket, in the problem's body and in the generated clients. Two things decide which status fits:
+
+- 403, 404, 429 and 503 are for a failure whose call did nothing. Where a proxy replaces the problem's body,
+  a client reads these four as a call never tried, and may make it again.
+- An HTTP client that retries may send a request again on 429, or on 500 and above. A call that must not run
+  twice takes another status, 409 or 422 say.
 
 A project writes `import "bead/options.proto";` and `import "buf/validate/validate.proto";`, and keeps no
 copy of either file. beadc brings both to buf itself.
@@ -570,8 +590,9 @@ Beside the services, an output may hold up to three files more:
 | `wiring`            | `bead_wiring.ts` | `BeadWiring.cs` | `bead_wiring.rs` | [The wiring](#the-wiring)                                                               |
 
 Each file opens with beadc's version, the source and a line that says not to edit it. It also names the
-version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, or 13 in a file
-with an admission of several rules, so a library that lacks that version fails the build.
+version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, 13 in a file
+with an admission of several rules, or 15 in a route table that gives a failure an HTTP status. A library
+that lacks that version fails the build.
 
 With `messages: generate`, beadc writes the protobuf messages with each language's generator. An
 output's messages follow the procedures it names. When each side it writes, `server`, `client` or
@@ -735,6 +756,7 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 | `HTTP_REQUIRED_UNBOUND`         | a rule that leaves unset, whatever its caller sends, a field protobuf requires                                                                                                             | a gateway would refuse every call to it (transcoding 5.2)                                            |
 | `HTTP_PATCH_REQUIRED`           | warning: a `patch` with an `update_mask` of type `FieldMask`, whose `body` names a message field, when that message holds a field protobuf requires that no variable binds                 | the derived mask names that field on every call, unless the caller sends its own (transcoding 4.5)   |
 | `HTTP_ANY`                      | warning: a `google.protobuf.Any` a binding reaches                                                                                                                                         | a gateway writes one only where its definitions hold the message it names, and otherwise answers 500 |
+| `HTTP_FAILURE_STATUS_UNUSED`    | warning: a value given an `http_status` in an enum no service of the input names in its `failures`                                                                                         | no route answers that failure                                                                        |
 
 ### On a `.proto` and on a blueprint
 
@@ -749,6 +771,7 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 | `HTTP_BINDING_NATIVE`  | a variable, a `body` other than `*`, a `get` or a `delete` on a `raw`, `text` or `json` request; a `response_body` on such a result | such a payload has no field                                   |
 | `HTTP_GET_UNMARKED`    | warning: a `get` rule on a method without `option idempotency_level = NO_SIDE_EFFECTS`                                              | the gateway serves it on its author's word that it only reads |
 | `HTTP_GET_UNBINDABLE`  | warning: a procedure marked `NO_SIDE_EFFECTS` whose request the query cannot carry whole                                            | it gets no default `GET` (transcoding 3.2)                    |
+| `HTTP_FAILURE_STATUS`  | an `http_status` out of 400, 403, 404, 409, 410, 422, 429, 500, 502, 503 and 504, or one on the enum's 0 value                      | no failure of a call can mean the others (transcoding 7.8)    |
 
 ### On a blueprint
 
@@ -921,6 +944,7 @@ forms are `service:1`, `service:1/failure:7`, `service:1/procedure:4/failure:7` 
 | `HTTP_ROUTE_NO_DELETE`           | HTTP                                                                                                                                                            | a rule gone, or its method, template, body or response body changed                                                                                                            | a client of the route reaches nothing, or another field                                       |
 | `HTTP_GET_NO_DELETE`             | HTTP                                                                                                                                                            | a procedure that no longer has its default `GET`                                                                                                                               | its client is answered 405                                                                    |
 | `HTTP_ROUTE_SHADOWED`            | HTTP                                                                                                                                                            | a new route that takes a path an earlier one answered                                                                                                                          | the client is answered by another procedure                                                   |
+| `HTTP_FAILURE_SAME_STATUS`       | HTTP                                                                                                                                                            | a failure whose HTTP status changed, one with none being 400                                                                                                                   | a client that reads the status reads another failure                                          |
 | `PROTO_SKIPPED`                  | warning                                                                                                                                                         | buf's comparison not run, because one side has no `.proto` beadc can compile                                                                                                   | a check not run is said                                                                       |
 | `AGAINST_BLUEPRINT`              | warning                                                                                                                                                         | an earlier folder whose blueprint is missing, or differs from what its `.proto` gives                                                                                          | Bead's rules read the blueprint and buf's read the `.proto`                                   |
 | `WAIVER_UNUSED`                  | warning                                                                                                                                                         | an `--except` that waived nothing                                                                                                                                              | it is a typo, or a change a release already has                                               |

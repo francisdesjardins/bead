@@ -15,6 +15,7 @@ import type { DescriptorProto, FieldDescriptorProto } from '@bufbuild/protobuf/w
 import { diagnosticOf, type IDiagnostic } from '../diagnostics.ts';
 import type { Admission } from '../generated/bead/options_pb.ts';
 import { type ListedAdmissionRule, rulesOf, ruleTextOf } from '../model/admission.ts';
+import { FAILURE_STATUSES_TEXT, isFailureStatus } from '../model/failure-statuses.ts';
 import type { RuleName } from '../rules.ts';
 import { NAMESPACE } from '../targets/csharp/options.ts';
 import { C_SHARP_WIRING_PREFIX, classNamesOf, csharpNamespaceOf } from '../targets/names.ts';
@@ -26,7 +27,7 @@ import {
   admissionOf,
   FIELD,
   fileOptionsOf,
-  httpFailureStatusOf,
+  httpStatusOf,
   OPTIONS_FIELD,
   optionPathOf,
   procedureOptionsOf,
@@ -191,8 +192,7 @@ export const checkProto = (
   };
 
   const typesByNamespace = typesByNamespaceOf(input);
-  const statuses = new Set([400, 403, 404, 409, 422, 429, 503]);
-  const checkedCatalogues = new Set<string>();
+  const catalogues = new Set<string>();
 
   for (const file of input.files) {
     const desc: DescFile = file.desc;
@@ -358,29 +358,8 @@ export const checkProto = (
         });
       }
 
-      if (catalogue !== undefined && !checkedCatalogues.has(catalogue.typeName)) {
-        checkedCatalogues.add(catalogue.typeName);
-        const declaring =
-          input.files.find((each) => {
-            return each.desc === catalogue.file;
-          }) ?? file;
-
-        for (const value of catalogue.values) {
-          const status = httpFailureStatusOf(value);
-
-          if (status === undefined || (value.number !== 0 && statuses.has(status))) {
-            continue;
-          }
-
-          report('HTTP_FAILURE_STATUS', {
-            file: declaring,
-            path: pathOf(value),
-            message:
-              value.number === 0
-                ? `${value.name} has code zero: remove (bead.http_failure_status) from the unspecified value`
-                : `${value.name} has HTTP status ${String(status)}: choose 400, 403, 404, 409, 422, 429 or 503`,
-          });
-        }
+      if (catalogue !== undefined) {
+        catalogues.add(catalogue.typeName);
       }
 
       if (catalogue?.proto.options?.allowAlias === true) {
@@ -469,39 +448,47 @@ export const checkProto = (
     }
   }
 
-  const catalogueNames = new Set<string>();
-
-  for (const file of input.registry.files) {
-    for (const service of file.services) {
-      const name = serviceOptionsOf(service)?.failures;
-      const catalogue = name
-        ? enumNamed(input.registry, { name, scope: file.proto.package })
+  // * a failure's status, of any enum of the input; one no service here names may be another
+  // contract's catalogue
+  for (const declared of input.registry) {
+    const file =
+      declared.kind === 'enum'
+        ? input.files.find((candidate) => {
+            return candidate.desc === declared.file;
+          })
         : undefined;
 
-      if (catalogue !== undefined) {
-        catalogueNames.add(catalogue.typeName);
-      }
-    }
-  }
-
-  for (const declared of input.registry) {
-    if (declared.kind !== 'enum' || catalogueNames.has(declared.typeName)) {
+    if (declared.kind !== 'enum' || file === undefined) {
       continue;
     }
 
-    const file = input.files.find((candidate) => {
-      return candidate.desc === declared.file;
-    });
+    for (const value of declared.values) {
+      const status = httpStatusOf(value);
 
-    if (file !== undefined) {
-      for (const value of declared.values) {
-        if (httpFailureStatusOf(value) !== undefined) {
-          report('HTTP_FAILURE_STATUS', {
-            file,
-            path: pathOf(value),
-            message: `${value.name} is not a Bead application failure: remove (bead.http_failure_status) or name its enum in (bead.service).failures`,
-          });
-        }
+      if (status === undefined) {
+        continue;
+      }
+
+      const path = pathOf(value);
+
+      if (value.number === 0) {
+        report('HTTP_FAILURE_STATUS', {
+          file,
+          path,
+          message: `${value.name} has code zero, which no failure answers: remove its (bead.failure).http_status`,
+        });
+      } else if (!isFailureStatus(status)) {
+        report('HTTP_FAILURE_STATUS', {
+          file,
+          path,
+          message: `${value.name} has HTTP status ${String(status)}: choose ${FAILURE_STATUSES_TEXT}`,
+        });
+      } else if (!catalogues.has(declared.typeName)) {
+        report('HTTP_FAILURE_STATUS_UNUSED', {
+          file,
+          path,
+          message: `${value.name} has an HTTP status, and no service of this input names ${declared.typeName} in (bead.service).failures: no route here answers it`,
+        });
       }
     }
   }
