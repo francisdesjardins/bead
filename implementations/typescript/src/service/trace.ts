@@ -129,7 +129,7 @@ export const tracedCallOf = <Handle extends string>(
 };
 
 /** A copy for `debug`, or the value itself when it cannot be cloned: a trace never fails a call. */
-const snapshot = (value: unknown): unknown => {
+export const snapshot = (value: unknown): unknown => {
   try {
     return structuredClone(value);
   } catch {

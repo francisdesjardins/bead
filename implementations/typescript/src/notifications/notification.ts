@@ -6,9 +6,12 @@ import { ProgrammerError, toError } from '../transport/errors';
 import { noop } from '../runtime/noop';
 import { writtenOf } from '../runtime/written-of';
 import { CredentialScheme } from '../envelope/constants';
-import { isPlain, isSamePayload } from '../envelope/payloads';
-import { DisconnectError, FailureError } from '../failures/errors';
+import { isPlain, isSamePayload, isSameWritten, type IWrittenPayload } from '../envelope/payloads';
+import { DifferentRequestError, DisconnectError, FailureError } from '../failures/errors';
+import { detailBoundOf } from '../failures/violations';
+import { snapshot } from '../service/trace';
 import { markCopy } from './copies';
+import type { IGivenPayload } from '../service/requester';
 import type {
   CallId,
   INotification,
@@ -40,11 +43,16 @@ export interface INotificationContext<RequestPayload, ResponsePayload, Notificat
     subscribes: () => INotificationLike
   ) => (
     requestPayload: Request,
-    options: IRegistrationOptions
+    options: Omit<IRegistrationOptions, 'joinExisting'> & { given: IGivenPayload }
   ) => Promise<{ callId: CallId; payload: Response }>;
   router: Pick<
     IRouterLike,
-    'failures' | 'hasNotification' | 'registerNotification' | 'report' | 'unregisterNotification'
+    | 'failures'
+    | 'hasNotification'
+    | 'limits'
+    | 'registerNotification'
+    | 'report'
+    | 'unregisterNotification'
   >;
   /**
    * Tells `debug` of a notification that came in: the failure it met, or none, and its payload, or
@@ -96,6 +104,11 @@ export type CopyOf = <RequestPayload, ResponsePayload, NotificationPayload>(
 type Reading =
   | { readonly error: FailureError; readonly value?: undefined }
   | { readonly error?: undefined; readonly value: unknown };
+
+/** A request as it was written when its registration was made, or why it did not write. */
+type Written =
+  | { readonly payload: IWrittenPayload; readonly reason?: undefined }
+  | { readonly payload?: undefined; readonly reason: unknown };
 
 // constants
 
@@ -152,6 +165,22 @@ const isSameAsk = (known: Asked, asked: Asked): boolean => {
   );
 };
 
+/** `payload` as `serializer` writes it now, or what that threw. */
+const writtenBy = <Request>(
+  serializer: INotificationSerializerClient<Request, unknown, unknown>,
+  payload: Request
+): Written => {
+  try {
+    // ! a copy: a codec may give the caller's own bytes, as `raw` does, which it can write in after.
+    // Called on its serializer, which a class may hold its state in
+    const bytes = new Uint8Array(serializer.encode(payload));
+
+    return { payload: { bytes, encode: serializer.encode } };
+  } catch (reason) {
+    return { reason };
+  }
+};
+
 // definition
 
 /**
@@ -186,15 +215,17 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
    * request in flight? Callbacks registering meanwhile wait on it, so the router sees one request
    * and one registration. `ending`: is the last callback leaving, or a request in flight as the
    * notification was dropped settling? The next request waits for it. `subscriber`: which copy's
-   * request subscribed last? `unsubscribe`: what tells the other end it is left, by the call and the
-   * answer that subscribed? `generation`: how many times the notification was dropped with its
-   * connection, so a registration that began before a drop — its `own` generation — knows it was
-   * dropped.
+   * request subscribed last? `held`: what the request that subscribed was written to, or the one in
+   * flight; none, when it is not known? `unsubscribe`: what tells the other end it is left, by the
+   * call and the answer that subscribed? `generation`: how many times the notification was dropped
+   * with its connection, so a registration that began before a drop — its `own` generation — knows it
+   * was dropped.
    */
   let listening: IListening[] = [];
   let registering: Promise<void> | undefined;
   let ending: Promise<unknown> | undefined;
   let subscriber: ICopy | undefined;
+  let held: IWrittenPayload | undefined;
   let unsubscribe: (() => Promise<unknown>) | undefined;
   let generation = 0;
   // the handles but the first, each held by its callable and its callbacks alone: a function
@@ -265,6 +296,7 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
     let isAcknowledged = false;
 
     unsubscribe = undefined;
+    held = undefined;
 
     try {
       if (left !== undefined) {
@@ -311,6 +343,7 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
     // next asks anew
     generation += 1;
     unsubscribe = undefined;
+    held = undefined;
     listening = [];
 
     // ! its request asked for those dropped: a registration that joined it would find nothing held
@@ -400,24 +433,29 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
     dependencies: INotificationDependencies<Request, Response, Payload>,
     copy: ICopy
   ) => {
-    const { failFast, unsubscribe: unsubscribeOf, validate } = dependencies;
+    const { failFast, serializer, unsubscribe: unsubscribeOf, validate } = dependencies;
     const requester = requesterOf(dependencies, () => {
       return notification;
     });
 
-    const subscribe = async (requestPayload: Request, options?: IRegistrationOptions) => {
+    const subscribe = async (
+      requestPayload: Request,
+      { given, options }: { given: IGivenPayload; options: IRegistrationOptions | undefined }
+    ) => {
       const credential: { scheme: unknown } | undefined = options?.credential;
 
       if (credential !== undefined && credential.scheme !== CredentialScheme.NONE) {
         throw new ProgrammerError('a registration gives no credential, or none in writing');
       }
 
-      // a notification's own request names no connection: its subscription is the connection's
+      // a notification's own request names no connection. It presents its client's default credential,
+      // unless it gives none
       const { callId, payload } = await requester(requestPayload, {
         credential: options?.credential,
         destinationId: options?.destinationId,
         signal: options?.signal,
         timeout: options?.timeout,
+        given,
       });
 
       return unsubscribeOf === undefined
@@ -439,6 +477,55 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
             throw new ProgrammerError(`${procedure.procedureName} is registered with a callback`);
           }
 
+          // ! written once, as it is given, before anything is decided: its codec is the application's, and
+          // what is compared is what goes, whatever its caller does with it meanwhile
+          const written = writtenBy(serializer, requestPayload);
+          // ! decided as it is made, before any wait: the first to register asks for all, also while the
+          // last one leaves, when the router still holds what it is about to let go of. A registration
+          // in flight is waited on even when the router already holds it
+          const subscribes =
+            registering === undefined &&
+            (ending !== undefined || !router.hasNotification(notification));
+
+          const isSame =
+            held !== undefined &&
+            written.payload !== undefined &&
+            isSameWritten(held, written.payload);
+
+          // ! before it listens: one refused hears nothing
+          if (!subscribes && !isSame && options?.joinExisting !== true) {
+            throw written.payload === undefined
+              ? written.reason
+              : new DifferentRequestError(procedure);
+          }
+
+          // ! held no more, with nothing under way: its application let go of it by hand. Those registered on
+          // that subscription asked for it, not for what another request asks for
+          if (subscribes && !isSame && ending === undefined && listening.length > 0) {
+            generation += 1;
+            unsubscribe = undefined;
+            listening = [];
+          }
+
+          // ! in the call, as it was written: judged or copied at its turn, it could be another by then. One
+          // that joins is neither
+          const given: IGivenPayload | undefined = subscribes
+            ? {
+                judged: validate?.(requestPayload, {
+                  failFast: failFast ?? false,
+                  maximumBytes: detailBoundOf(router.limits),
+                }),
+                tx: snapshot(requestPayload),
+                write: () => {
+                  if (written.payload === undefined) {
+                    throw written.reason;
+                  }
+
+                  // ! bytes of its own: a transport may hand them to another thread
+                  return new Uint8Array(written.payload.bytes);
+                },
+              }
+            : undefined;
           const own = generation;
           // this registration's own, so taking it away takes no other of the same callback
           const listener: IListening = { callback, copy, handle };
@@ -447,27 +534,31 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
           listening.push(listener);
 
           try {
-            // ! decided as it is made, before any wait: the first to register asks for all, also while the
-            // last one leaves, when the router still holds what it is about to let go of. A registration
-            // in flight is waited on even when the router already holds it
-            if (
-              registering === undefined &&
-              (ending !== undefined || !router.hasNotification(notification))
-            ) {
+            if (given !== undefined) {
               const settling = register(own, () => {
                 subscriber = copy;
 
-                return subscribe(requestPayload, options);
-              }).finally(() => {
-                // ! its own mark alone: another drop may have the next request wait for another by now
-                if (registering === settling) {
-                  registering = undefined;
-                } else if (ending === settling) {
-                  ending = undefined;
-                }
-              });
+                return subscribe(requestPayload, { given, options });
+              })
+                .catch((reason: unknown) => {
+                  // ! one that failed holds nothing, and another's may have taken its place by now
+                  if (registering === settling) {
+                    held = undefined;
+                  }
+
+                  throw reason;
+                })
+                .finally(() => {
+                  // ! its own mark alone: another drop may have the next request wait for another by now
+                  if (registering === settling) {
+                    registering = undefined;
+                  } else if (ending === settling) {
+                    ending = undefined;
+                  }
+                });
 
               registering = settling;
+              held = written.payload;
             }
 
             await registering;

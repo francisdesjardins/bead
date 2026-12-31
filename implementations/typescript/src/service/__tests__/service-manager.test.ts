@@ -716,7 +716,7 @@ test.describe('createServiceManager', () => {
       const first = notification({ text: 'a' }, ({ text }) => {
         heard.push(`a ${text}`);
       });
-      const second = notification({ text: 'b' }, ({ text }) => {
+      const second = notification({ text: 'a' }, ({ text }) => {
         heard.push(`b ${text}`);
       });
 
@@ -1030,7 +1030,7 @@ test.describe('createServiceManager', () => {
       gate.resolve(undefined);
       await left;
 
-      const after = notification({ text: 'after' }, () => {
+      const after = notification({ text: 'joining' }, () => {
         return undefined;
       });
 
@@ -1038,7 +1038,7 @@ test.describe('createServiceManager', () => {
       deliver(echo, { text: 'news' });
 
       expect(calls.registerNotification).toEqual(['echo', 'echo']);
-      // the first to register asks for both, though the other came as soon as the last had left
+      // the first to register asks for both, the same request, though the other came as soon as the last had left
       expect(
         calls.request.map(({ payload }) => {
           return payload.text;
@@ -1207,7 +1207,7 @@ test.describe('createServiceManager', () => {
 
       const outcomes = Promise.allSettled([
         notification({ text: 's' }, unheard),
-        notification({ text: 'beside' }, unheard),
+        notification({ text: 's' }, unheard),
       ]);
 
       await requested.promise;
@@ -1420,7 +1420,7 @@ test.describe('createServiceManager', () => {
       await held.promise;
       expect(holds(echo)).toBe(true);
 
-      const second = notification({ text: 'b' }, () => {
+      const second = notification({ text: 'a' }, () => {
         return undefined;
       }).then(() => {
         settled.push('second');

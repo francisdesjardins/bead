@@ -67,6 +67,7 @@
   ConnectError	src/transport/errors.ts
   CredentialScheme	src/envelope/constants.ts
   DEVTOOLS_HOOK_KEY	src/debug/devtools-hook.ts
+  DifferentRequestError	src/failures/errors.ts
   DisconnectError	src/transport/errors.ts
   FailureError	src/failures/errors.ts
   FailureScope	src/envelope/constants.ts
@@ -115,6 +116,7 @@
   ConnectError	src/transport/errors.ts
   CredentialScheme	src/envelope/constants.ts
   DEVTOOLS_HOOK_KEY	src/debug/devtools-hook.ts
+  DifferentRequestError	src/failures/errors.ts
   DisconnectError	src/transport/errors.ts
   FailureError	src/failures/errors.ts
   FailureScope	src/envelope/constants.ts
@@ -687,6 +689,7 @@
   DebugFilterSource	src/router/types.ts
   DebugType	src/router/types.ts
   DestinationId	src/router/types.ts
+  DifferentRequestError	src/failures/errors.ts
   DisconnectError	src/transport/errors.ts
   EnvelopeHeader	src/router/types.ts
   FailureError	src/failures/errors.ts
@@ -1004,6 +1007,7 @@
   ConnectError	src/transport/errors.ts
   CredentialScheme	src/envelope/constants.ts
   DEVTOOLS_HOOK_KEY	src/debug/devtools-hook.ts
+  DifferentRequestError	src/failures/errors.ts
   DisconnectError	src/transport/errors.ts
   FailureError	src/failures/errors.ts
   FailureScope	src/envelope/constants.ts
@@ -1180,6 +1184,7 @@
   ConnectError	src/transport/errors.ts
   CredentialScheme	src/envelope/constants.ts
   DEVTOOLS_HOOK_KEY	src/debug/devtools-hook.ts
+  DifferentRequestError	src/failures/errors.ts
   DisconnectError	src/transport/errors.ts
   FailureError	src/failures/errors.ts
   FailureScope	src/envelope/constants.ts
@@ -1666,6 +1671,11 @@ src/envelope/payloads.ts payloadCodecOf
   const payloadCodecOf<Value, Given = Value>(codec: IPayloadCodec<Value, Given>): IPayloadCodec<Value, Given>
 src/failures/error-line.ts errorLineOf
   const errorLineOf(error: unknown): string
+src/failures/errors.ts DifferentRequestError
+  class DifferentRequestError extends GenericError
+    name: string
+    procedure: IProcedure
+    constructor(procedure: IProcedure)
 src/failures/errors.ts FailureError
   class FailureError extends GenericError
     name: string
@@ -2463,7 +2473,7 @@ src/router/types.ts IReceivedFailure
     code: number
     scope: FailureScope
 src/router/types.ts IRegistrationOptions
-  type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'> & {credential?: Readonly<{scheme: typeof CredentialScheme.NONE}> | undefined}
+  type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'> & {credential?: Readonly<{scheme: typeof CredentialScheme.NONE}> | undefined; joinExisting?: boolean | undefined}
 src/router/types.ts IRequest
   interface IRequest<RequestPayload, ResponsePayload> extends IProcedure
     (requestPayload: RequestPayload, options?: IRequestOptions): Promise<ResponsePayload>

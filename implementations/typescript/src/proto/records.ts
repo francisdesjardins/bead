@@ -820,6 +820,89 @@ const rewriteRecords = (
   }
 };
 
+/** The order of two records by their bytes. */
+const byBytes = (one: Uint8Array, other: Uint8Array): number => {
+  const at = one.findIndex((byte, index) => {
+    return byte !== other[index];
+  });
+
+  return at === -1 ? one.length - other.length : (one[at] ?? 0) - (other[at] ?? -1);
+};
+
+/**
+ * Puts each map's entries among the records at the reader in the order of their bytes, in place, to
+ * the end of their message, or for a group through its own end group. A writer writes the entries of
+ * one map one behind the other, and moving them changes no length.
+ */
+const sortEntries = (reader: IReader, shape: IMessageShape): void => {
+  const { bytes } = reader;
+  let entries: Uint8Array[] = [];
+  let entriesOf = 0;
+  let entriesAt = 0;
+
+  const settle = (): void => {
+    let at = entriesAt;
+
+    for (const entry of entries.toSorted(byBytes)) {
+      bytes.set(entry, at);
+      at += entry.length;
+    }
+
+    entries = [];
+  };
+
+  while (reader.at < reader.end) {
+    const start = reader.at;
+    const tag = readTag(reader);
+    const number = tag >>> FIELD_NUMBER_SHIFT;
+    const holds = shape.fields.get(number)?.holds;
+
+    if (entries.length > 0 && number !== entriesOf) {
+      settle();
+    }
+
+    switch (tag & WIRE_TYPE_MASK) {
+      case EGROUP:
+        settle();
+        return;
+      case VARINT:
+        readVarint(reader);
+        break;
+      case I64:
+        reader.at += 8;
+        break;
+      case I32:
+        reader.at += 4;
+        break;
+      case LEN: {
+        const length = readLength(reader);
+
+        if (holds === undefined) {
+          reader.at += length;
+          break;
+        }
+
+        const { end } = reader;
+
+        reader.end = reader.at + length;
+        sortEntries(reader, holds);
+        reader.end = end;
+
+        if (holds.isClosed) {
+          entriesAt = entries.length === 0 ? start : entriesAt;
+          entriesOf = number;
+          entries.push(bytes.slice(start, reader.at));
+        }
+        break;
+      }
+      default:
+        sortEntries(reader, holds ?? ANY_FIELD);
+    }
+  }
+
+  settle();
+};
+
 /** A walk of `bytes` from their start, as `checkProtoRecords` begins one. */
 const readerOf = (bytes: Uint8Array): IReader => {
   return { at: 0, bytes, depth: 0, end: bytes.length, group: NO_GROUP, isUndeclared: false };
@@ -876,6 +959,19 @@ export const filtered = (bytes: Uint8Array, message: DescMessage): Uint8Array =>
   rewriteRecords(readerOf(bytes), { output, shape: shapeOf(message) });
 
   return output.bytes.subarray(0, output.at);
+};
+
+/**
+ * `bytes`, which a writer of `message` wrote, with each map's entries in the order of their bytes:
+ * protobuf leaves that order to the writer (Protocol Buffers Encoding, "Maps"), so two writings of
+ * one message can differ by it.
+ */
+export const inMapOrder = (bytes: Uint8Array, message: DescMessage): Uint8Array => {
+  const sorted = new Uint8Array(bytes);
+
+  sortEntries(readerOf(sorted), shapeOf(message));
+
+  return sorted;
 };
 
 /**

@@ -5,8 +5,13 @@ import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../../transport/errors';
 import { createRouterClient } from '../../router/router-client';
 import { createRouterServer } from '../../router/router-server';
-import { CLIENT_FAILURES, EnvelopeKind, ProtocolCode } from '../../envelope/constants';
-import { DisconnectError, FailureError } from '../../failures/errors';
+import {
+  CLIENT_FAILURES,
+  EnvelopeKind,
+  LIMIT_DEFAULTS,
+  ProtocolCode,
+} from '../../envelope/constants';
+import { DifferentRequestError, DisconnectError, FailureError } from '../../failures/errors';
 import { createNotification, type INotificationContext } from '../notification';
 import { createServiceManager } from '../../service/service-manager';
 import type { IValidateOptions } from '../../failures/violations';
@@ -78,9 +83,8 @@ const createNotified = (
     onDropped: (failure) => {
       asked.dropped.push(failure);
     },
-    requesterOf: ({ failFast, serializer, validate }, subscribes) => {
+    requesterOf: ({ serializer }, subscribes) => {
       return (requestPayload) => {
-        validate?.(requestPayload, { failFast });
         asked.requests.push(`${String(requestPayload)} for ${subscribes().procedureName}`);
         callId += 2;
 
@@ -89,6 +93,7 @@ const createNotified = (
     },
     router: {
       failures: CLIENT_FAILURES,
+      limits: LIMIT_DEFAULTS,
       hasNotification: (notification) => {
         return held.has(notification);
       },
@@ -176,7 +181,7 @@ test.describe('createNotification', () => {
       notification('first', (payload) => {
         heard.push(`a ${payload}`);
       }),
-      notification('second', (payload) => {
+      notification('first', (payload) => {
         heard.push(`b ${payload}`);
       }),
     ]);
@@ -503,9 +508,9 @@ test.describe('createNotification', () => {
     await first.trigger(encode('1'));
     expect([one.reads, two.reads]).toEqual([1, 0]);
 
-    const also = await second('second', hearing('b'));
+    const also = await second('first', hearing('b'));
 
-    const last = await second('second', hearing('c'));
+    const last = await second('first', hearing('c'));
 
     await first.trigger(encode('2'));
     expect([one.reads, two.reads]).toEqual([2, 1]);
@@ -570,7 +575,7 @@ test.describe('createNotification', () => {
     const third = copyOf({ serializer: three.serializer, unsubscribe: unsubscribeOf('c') });
     const [subscribed, joined] = await Promise.all([
       third('third', hearing('c')),
-      first('first', hearing('a')),
+      first('third', hearing('a')),
     ]);
 
     expect([one.answers, three.answers]).toEqual([0, 1]);
@@ -586,13 +591,13 @@ test.describe('createNotification', () => {
     const { asked, first, held, heard, hearing, one, second, two } = createCopies();
     const before = await first('first', hearing('before'));
 
-    await second('second', hearing('before'));
+    await second('first', hearing('before'));
     held.clear();
     first.drop?.();
     expect(asked.dropped).toEqual([undefined]);
 
     await second('second again', hearing('b'));
-    await first('first again', hearing('a'));
+    await first('second again', hearing('a'));
     // of the connection before, it takes nothing away
     await before.unregister();
     await first.trigger(encode('1'));
@@ -662,8 +667,8 @@ test.describe('createNotification', () => {
     const three = countedWords();
     const refused = { code: ProtocolCode.PAYLOAD_UNDECODABLE, detail: 'a required field unset' };
 
-    await second('second', hearing('b'));
-    await second('second', hearing('b again'));
+    await second('first', hearing('b'));
+    await second('first', hearing('b again'));
     await first('first', hearing('a'));
     two.refuses = refused.detail;
     await first.trigger(encode('1'));
@@ -675,7 +680,7 @@ test.describe('createNotification', () => {
     // of two that refuse, each says why, in the order they registered
     three.refuses = 'nested past 100';
 
-    const third = await copyOf({ serializer: three.serializer })('third', hearing('c'));
+    const third = await copyOf({ serializer: three.serializer })('first', hearing('c'));
 
     await first.trigger(encode('2'));
     expect(heard).toEqual(['a 1', 'a 2']);
@@ -711,7 +716,7 @@ test.describe('createNotification', () => {
         decodeNotification: (payload) => {
           if (!isJoined) {
             isJoined = true;
-            joining.resolve(second('second', hearing('b')));
+            joining.resolve(second('third', hearing('b')));
           }
 
           return decode(payload);
@@ -786,14 +791,14 @@ test.describe('createNotification', () => {
     expect(copyOf({ serializer, unsubscribe, validate: rules })).toBe(judged);
     expect(copyOf({ failFast: true, serializer, unsubscribe, validate: rules })).toBe(failingFast);
 
-    const registered = await failingFast('failing fast', hearing('failing fast'));
-    const joined = await first('first', hearing('first'));
-    const alike = await judged('judged', hearing('judged'));
+    const registered = await failingFast('asked', hearing('failing fast'));
+    const joined = await first('asked', hearing('first'));
+    const alike = await judged('asked', hearing('judged'));
 
     // of the second's codecs too
-    const alongside = await second('second', hearing('second'));
+    const alongside = await second('asked', hearing('second'));
     const other = await copyOf({ serializer: two.serializer, unsubscribe })(
-      'other',
+      'asked',
       hearing('other')
     );
 
@@ -839,7 +844,7 @@ test.describe('createNotification', () => {
     const [listening, spent] = await (async () => {
       const [kept, gone] = [countedWords().serializer, countedWords().serializer];
 
-      await copyOf({ serializer: kept })('kept', hearing('b'));
+      await copyOf({ serializer: kept })('first', hearing('b'));
       copyOf({ serializer: gone });
 
       return [new WeakRef(kept), new WeakRef(gone)];
@@ -876,7 +881,7 @@ test.describe('createNotification', () => {
     expect(listening.deref()).toBeDefined();
     // the second, the one listened to and the one gone, which the ask takes off the list
     expect([looksAt(), looksAt()]).toEqual([3, 2]);
-    await second('second', hearing('c'));
+    await second('first', hearing('c'));
     await first.trigger(encode('1'));
     expect(heard).toEqual(['a 1', 'b 1', 'c 1']);
   });
@@ -937,7 +942,9 @@ test.describe('createNotification', () => {
 
     expect(byOther).not.toBe(byMark);
     await byMark('s', hearing('one'));
-    await byOther('s', hearing('other'));
+    // each writes its mark, so the second's request is another
+    await expect(byOther('s', hearing('refused'))).rejects.toThrow(DifferentRequestError);
+    await byOther('s', hearing('other'), { joinExisting: true });
     await first.trigger(encode('1'));
     expect(heard).toEqual(['one x1', 'other y1']);
   });

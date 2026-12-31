@@ -484,12 +484,17 @@ the subscription with `CAPACITY_EXCEEDED`. The server's `pacing` option moves bo
 Without a window, notifications go out as they are made. With one, a callback that never settles stops its
 subscription. To space notifications in time instead, do it around `notify`.
 
-A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
-sends no request, so its payload goes nowhere. A callback of another client side built on the same client,
-of the same revision of the contract, joins it too, so two client sides that ask for different things take a
-client each. A notification asked for again at another revision is refused, so a side of another revision
-takes a client of its own. If the first registration fails or is cancelled before it is answered, the ones
-that joined it meanwhile fail with it. Register them again.
+A client subscribes to a procedure once. While that subscription stands, a second callback that gives the
+same request joins it, and sends nothing. One that gives a different request is refused with a
+`DifferentRequestError`, and the subscription goes on. To ask for something else, unregister the first
+callbacks, or use a second client to hear both. To hear what is already subscribed, whatever it asked for, pass
+`joinExisting: true`. A callback of another client side built on the same client, of the same revision
+of the contract, goes by the same rule. A notification asked for again at another revision is refused, so a
+side of another revision takes a client of its own.
+
+If the first registration fails or is cancelled before it is answered, the ones that joined it meanwhile fail
+with it. Register them again. Once you abort the first, wait for it to settle before you ask for
+something else: until then, a different request is refused.
 
 ### Large payloads and limits
 

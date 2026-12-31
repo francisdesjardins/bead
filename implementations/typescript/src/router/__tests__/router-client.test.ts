@@ -14,7 +14,7 @@ import type { ITransportMessage } from '../../transport/types';
 import { bytesOf, readEnvelope } from '../../envelope/envelope';
 import { toSessionToken } from '../../envelope/identifiers';
 import { fromHexadecimal, VECTORS } from '../../envelope/__tests__/vectors';
-import { createServiceManager } from '../../service/service-manager';
+import { createServiceManager, DifferentRequestError } from '../../service/service-manager';
 import { PAYLOAD_CODECS } from '../../envelope/payloads';
 import type {
   Announcement,
@@ -1918,9 +1918,15 @@ test.describe('createRouterClient', () => {
         await requestSent(sent, 3);
         deliver(resultOf(3));
         await asking;
-        await notification('', (payload) => {
-          heard.push(payload);
-        });
+        // what was asked for by hand is not known to the notification
+        await expect(notification('', noop)).rejects.toThrow(DifferentRequestError);
+        await notification(
+          '',
+          (payload) => {
+            heard.push(payload);
+          },
+          { joinExisting: true }
+        );
         deliver(notificationEnvelopeOf(3, new Uint8Array(encode('a'))));
 
         expect(heard, way).toEqual(['a']);
@@ -2073,13 +2079,16 @@ test.describe('createRouterClient', () => {
         serializer: {
           decode,
           decodeNotification: decode,
-          encode: (request: string) => {
-            emitter.emit('reconnect');
-
-            return encode(request);
-          },
+          encode,
         },
-      })('', noop);
+      })('', noop, {
+        // read as the call is made, past the last look at whether its notification was dropped
+        get timeout() {
+          emitter.emit('reconnect');
+
+          return undefined;
+        },
+      });
 
       await expect(registering).rejects.toBeInstanceOf(DisconnectError);
       expect(sent).toEqual([]);

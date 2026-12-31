@@ -11,6 +11,7 @@ import type {
   FailureOrigin,
   IFailure,
   IFailureHeader,
+  IProcedure,
   IProcedureAddress,
   IReceivedFailure,
   IRouterFailures,
@@ -154,6 +155,26 @@ export const redactHeader = (header: EnvelopeHeader): RedactedHeader => {
  */
 export class CapacityError extends GenericError {
   public override readonly name: string = 'CapacityError';
+}
+
+/**
+ * A registration of a notification that is subscribed, or being subscribed, and not by its request:
+ * refused here, before anything is sent. The subscription goes on for those registered on it. Take
+ * their callbacks away first, or register with `joinExisting` to hear what that subscription hears.
+ */
+export class DifferentRequestError extends GenericError {
+  public override readonly name: string = 'DifferentRequestError';
+
+  /** The notification's procedure. */
+  public readonly procedure: IProcedure;
+
+  public constructor(procedure: IProcedure) {
+    super(
+      `${procedure.procedureName} is subscribed, or being subscribed, and not by this request: leave that subscription first, or join it as it is`
+    );
+
+    this.procedure = procedure;
+  }
 }
 
 /**

@@ -16,7 +16,7 @@ import {
 } from '@bufbuild/protobuf';
 import { type IPayloadCodec, markPayload, payloadCodecOf } from '../envelope/payloads';
 import { assertProtoDepth } from './depth';
-import { checkProtoRecords, filtered, PROTO_REASONS } from './records';
+import { checkProtoRecords, filtered, inMapOrder, PROTO_REASONS } from './records';
 import { type RequiredPath, unsetNameOf, unsetPathOf } from './required';
 
 // constants
@@ -128,5 +128,10 @@ export const protoCodecOf = <Desc extends DescMessage>(
 
   // ! named by its message's full name: a module loaded twice, or generated in two packages, holds two
   // schemas of one message, one payload of two copies. Two codecs of one schema are one copy
-  return markPayload(codec, `proto ${schema.typeName}`, { schema });
+  return markPayload(codec, `proto ${schema.typeName}`, {
+    inOrder: (bytes) => {
+      return inMapOrder(bytes, schema);
+    },
+    schema,
+  });
 };

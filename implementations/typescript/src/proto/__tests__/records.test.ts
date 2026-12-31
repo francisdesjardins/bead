@@ -9,7 +9,7 @@
 import { type DescMessage, ScalarType } from '@bufbuild/protobuf';
 import { expect, test } from '@playwright/test';
 import { ProbeSchema } from '../../envelope/__tests__/codecs_pb';
-import { checkProtoRecords } from '../records';
+import { checkProtoRecords, inMapOrder } from '../records';
 
 // helpers
 
@@ -289,6 +289,34 @@ test.describe("the check of a proto payload's records", () => {
     // its child walked by the same shape: field 3 at the varint wire type, two deep
     expect(thrownBy(bytesOf('1A 04 1A 02 18 01'), looped)).toBeInstanceOf(SyntaxError);
     expect(reads).toBe(1);
+  });
+
+  test("puts a map's entries in the order of their bytes, in a group of the map's own number too", () => {
+    // descriptors of the fields the walk reads alone: a group of field 1 holds a map of field 1
+    const held = {
+      fields: [
+        {
+          fieldKind: 'map',
+          mapKey: ScalarType.STRING,
+          mapKind: 'scalar',
+          number: 1,
+          scalar: ScalarType.UINT32,
+        },
+      ],
+    };
+    const holder = {
+      fields: [{ delimitedEncoding: true, fieldKind: 'message', message: held, number: 1 }],
+    } as unknown as DescMessage;
+
+    for (const [written, ordered] of [
+      [
+        '0B 0A 05 0A 01 62 10 02 0A 05 0A 01 61 10 01 0C',
+        '0B 0A 05 0A 01 61 10 01 0A 05 0A 01 62 10 02 0C',
+      ],
+      ['0B 0C', '0B 0C'],
+    ] as const) {
+      expect(inMapOrder(bytesOf(written), holder), written).toEqual(bytesOf(ordered));
+    }
   });
 
   test("refuses a field at a wire type its type does not take, in a map's entry too", () => {

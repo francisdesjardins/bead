@@ -18,7 +18,7 @@ import type {
   IRouterLike,
   IRouterResult,
 } from '../router/types';
-import { detailBoundOf, isRefused, violationsDetailOf } from '../failures/violations';
+import { detailBoundOf, type IJudged, isRefused, violationsDetailOf } from '../failures/violations';
 
 // interfaces
 
@@ -59,7 +59,7 @@ export interface IServiceRequester<Handle extends string> {
     }
   ) => (
     requestPayload: RequestPayload,
-    options?: IRequestOptions | DirectedCommandOptions<Handle>
+    options?: IRequestOptions | ISubscribingOptions | DirectedCommandOptions<Handle>
   ) => Promise<{ callId: CallId; payload: ResponsePayload }>;
   /** The request `procedure` makes, named after it and carrying it. */
   requestOf: <RequestPayload, ResponsePayload>(
@@ -75,10 +75,28 @@ export interface IServiceRequester<Handle extends string> {
     IProcedure;
 }
 
+/** A payload as its registration was given it, whatever its caller does with it before its call goes. */
+export interface IGivenPayload {
+  /** What its rules said of it. */
+  readonly judged: IJudged | undefined;
+  /** What a trace tells of it. */
+  readonly tx: unknown;
+  /** Its bytes, or a throw of what its codec threw. */
+  readonly write: () => Uint8Array;
+}
+
+/** A subscribing call's options, and its payload as its registration was given it. */
+export interface ISubscribingOptions extends IRequestOptions {
+  readonly given: IGivenPayload;
+}
+
 // types
 
 /** A command's options and the connection its `to` named, which tell it from a request's. */
-type DirectedCommandOptions<Handle extends string> = ICommandOptions & { connectionHandle: Handle };
+type DirectedCommandOptions<Handle extends string> = ICommandOptions & {
+  connectionHandle: Handle;
+  given?: undefined;
+};
 
 export type REQUEST_DEFAULTS = typeof REQUEST_DEFAULTS;
 
@@ -168,19 +186,14 @@ export const createServiceRequester = <Handle extends string>(
     // * judged before it is written: PAYLOAD_INVALID, its detail under this side's bound, as a call
     // refused before it goes is, counted and traced by its router (spec 18.2)
     const refusalOf = (
-      requestPayload: RequestPayload,
+      judged: IJudged | undefined,
       destinationId: IResolvedRequestOptions['destinationId']
     ): FailureError | undefined => {
-      if (validate === undefined) {
+      if (judged === undefined || !isRefused(judged)) {
         return undefined;
       }
 
       const maximumBytes = detailBoundOf(router.limits);
-      const judged = validate(requestPayload, { failFast, maximumBytes });
-
-      if (!isRefused(judged)) {
-        return undefined;
-      }
 
       const { procedureId, serviceId } = procedure;
 
@@ -195,24 +208,30 @@ export const createServiceRequester = <Handle extends string>(
 
     return async (
       requestPayload: RequestPayload,
-      options?: IRequestOptions | DirectedCommandOptions<Handle>
+      { given, ...options }: Partial<ISubscribingOptions> | DirectedCommandOptions<Handle> = {}
     ): Promise<{ callId: CallId; payload: ResponsePayload }> => {
       const resolvedOptions = resolveRequestOptions(defaults, options);
       const { closeOnTimeout, destinationId } = resolvedOptions;
       // a command's alone: a request names no connection
-      const connectionHandle =
-        options !== undefined && 'connectionHandle' in options
-          ? options.connectionHandle
-          : undefined;
-      const refusal = refusalOf(requestPayload, destinationId);
-      const encoded = refusal === undefined ? serializer.encode(requestPayload) : NOTHING;
+      const connectionHandle = 'connectionHandle' in options ? options.connectionHandle : undefined;
+      const judged =
+        given === undefined
+          ? validate?.(requestPayload, { failFast, maximumBytes: detailBoundOf(router.limits) })
+          : given.judged;
+      const refusal = refusalOf(judged, destinationId);
+      let encoded: Uint8Array = NOTHING;
+
+      if (refusal === undefined) {
+        encoded = given === undefined ? serializer.encode(requestPayload) : given.write();
+      }
+
       // * the one check a call makes while nobody listens: no clock is read, no step is built
       const traced = isDebugging()
         ? tracedCallOf<Handle>({
             connectionHandle,
             options: resolvedOptions,
             started: startedNow(),
-            tx: requestPayload,
+            tx: given === undefined ? requestPayload : given.tx,
             type,
           })
         : undefined;

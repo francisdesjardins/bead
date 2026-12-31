@@ -22,6 +22,7 @@ export {
   ProtocolCode,
   SERVER_FAILURES,
 } from './router/router-client';
+export { DifferentRequestError } from './failures/errors';
 export { reporterOf } from './failures/reports';
 export type { IPartReport } from './failures/reports';
 export { LONGEST_TIMER, PLATFORM_CLOCK } from './runtime/clock';

@@ -1381,12 +1381,24 @@ export type Recipients<Handle extends string = ConnectionHandle> =
   | { readonly except?: undefined; readonly only: ReadonlySet<Handle> };
 
 /**
- * What a subscribing call takes: a timeout, a destination and a signal, and no credential, which it
- * never presents: its subscription is the connection's.
+ * What a registration takes: whether it joins what another request subscribed, and its subscribing
+ * call's timeout, destination and signal. It gives no credential of its own: its call presents the
+ * client's default, or none in writing.
  */
 export type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'> & {
-  /** None in writing: its call waits for no authentication of its connection (spec 13.14). */
+  /**
+   * None in writing: its call presents no default of the client's, runs in its connection's session,
+   * in none when the connection has none (spec 13.1), and waits for no authentication of its
+   * connection (spec 13.14).
+   */
   credential?: Readonly<{ scheme: typeof CredentialScheme.NONE }> | undefined;
+  /**
+   * Joins the subscription there is, or the one under way, whatever request asked for it, and hears
+   * what that one asked for, in the form its codec had the server write. Without it, a registration
+   * whose request differs is refused with a `DifferentRequestError`, also while a first one that its
+   * `signal` cancelled settles. With no subscription, it asks for one by its own request.
+   */
+  joinExisting?: boolean | undefined;
 };
 
 /**
@@ -1449,7 +1461,11 @@ export interface IDebugEvent {
 
 /**
  * A procedure whose answer is a subscription: each call registers a callback for its
- * notifications, and resolves to what takes it away.
+ * notifications, and resolves to what takes it away. The first registration subscribes, by its
+ * request, and those of the same request join it, whatever their other options. Two requests are the
+ * same when they are written to the same bytes, protobuf's maps in any order. One whose request
+ * differs is refused with a `DifferentRequestError`, unless it gives `joinExisting`: take the
+ * callbacks of the first away before you ask for something else.
  */
 export interface INotification<RequestPayload, NotificationPayload> extends INotificationLike {
   (
@@ -1767,8 +1783,9 @@ export interface IServiceManagerClient<Handle extends string = ConnectionHandle>
    *
    * Asked for again with the same serializer, `validate`, `failFast` and `unsubscribe`, it is the
    * same notification. With another, as the client side of another version asks, it is another one
-   * over the same subscription, which the first to register asks for. Each callback is given what the
-   * serializer of its own ask reads. A function written in place is another at each ask: keep it
+   * over the same subscription, which the first to register asks for, and which the others join by the
+   * same request, whichever serializer writes it. Each callback is given what the serializer of its own
+   * ask reads. A function written in place is another at each ask: keep it
    * outside of what asks more than once. Two plain serializers are compared as they stand at the ask,
    * so change none once it is given.
    *

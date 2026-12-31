@@ -36,6 +36,15 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [name: string]: JsonValue };
 
+/** A payload as a codec wrote it: its bytes, and the function that wrote them. */
+export interface IWrittenPayload {
+  readonly bytes: Uint8Array;
+  readonly encode: object;
+}
+
+/** The bytes of a payload with what its encoding leaves in any order put in one. */
+type InOrder = (bytes: Uint8Array) => Uint8Array;
+
 // constants
 
 /**
@@ -124,19 +133,23 @@ const LETTER_T = 0x74;
 // helpers
 
 // ! kept by the function, not by the codec: a serializer is given a codec's functions, never the codec
-const payloads = new WeakMap<object, { name: string; schema: object | undefined }>();
+const payloads = new WeakMap<
+  object,
+  { inOrder: InOrder | undefined; name: string; schema: object | undefined }
+>();
 
 /**
  * Marks the two functions of a codec Bead makes with what they read and write: an encoding's name,
- * or `proto` and a protobuf message's full name, and the schema that tells its codecs alike. An
- * application's own codec is marked with nothing.
+ * or `proto` and a protobuf message's full name, the schema that tells its codecs alike, and what
+ * puts in one order what the encoding leaves in any. An application's own codec is marked with
+ * nothing.
  */
 export const markPayload = <Codec extends IPayloadCodec<unknown, never>>(
   codec: Codec,
   name: string,
-  options?: { schema?: object }
+  options?: { inOrder?: InOrder; schema?: object }
 ): Codec => {
-  const mark = { name, schema: options?.schema };
+  const mark = { inOrder: options?.inOrder, name, schema: options?.schema };
 
   payloads.set(codec.decode, mark);
   payloads.set(codec.encode, mark);
@@ -561,6 +574,33 @@ const readJson = (bytes: Uint8Array): JsonValue => {
 
   // * what JSON.parse gives, every leaf checked: a JSON value
   return value as JsonValue;
+};
+
+/** Whether two arrays hold the same bytes. */
+const areSameBytes = (one: Uint8Array, other: Uint8Array): boolean => {
+  return (
+    one.length === other.length &&
+    one.every((byte, at) => {
+      return byte === other[at];
+    })
+  );
+};
+
+/** A payload's bytes in the one order of its encoding: themselves, where it leaves none open. */
+const inOrderOf = ({ bytes, encode }: IWrittenPayload): Uint8Array => {
+  return payloads.get(encode)?.inOrder?.(bytes) ?? bytes;
+};
+
+/**
+ * Whether two payloads say the same to who reads them: the same bytes, or the same once each
+ * protobuf map's entries, which a writer puts in any order, are in one.
+ */
+export const isSameWritten = (one: IWrittenPayload, other: IWrittenPayload): boolean => {
+  return (
+    areSameBytes(one.bytes, other.bytes) ||
+    // putting entries in order changes no length
+    (one.bytes.length === other.bytes.length && areSameBytes(inOrderOf(one), inOrderOf(other)))
+  );
 };
 
 /** What a value JSON has no value for is, for a refusal's cause: its type, or its object's class. */

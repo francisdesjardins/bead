@@ -583,7 +583,7 @@ export type {
   IProcedureSeries,
 } from '../debug/metrics-registry';
 export { errorLineOf } from '../failures/error-line';
-export { DisconnectError, FailureError } from '../failures/errors';
+export { DifferentRequestError, DisconnectError, FailureError } from '../failures/errors';
 export { escapedOf } from '../failures/escaped';
 export { ProgrammerError } from '../transport/errors';
 export type { IEventIteratorOptions } from '../transport/types';

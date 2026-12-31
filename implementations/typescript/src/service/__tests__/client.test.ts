@@ -8,6 +8,9 @@ import {
   TimestampSchema,
   UninterpretedOption_NamePartSchema,
   file_google_protobuf_timestamp,
+  type Struct,
+  StructSchema,
+  ValueSchema,
 } from '@bufbuild/protobuf/wkt';
 import {
   create,
@@ -25,7 +28,7 @@ import { judgeRules } from '../../proto/validate';
 import { protoCodecOf } from '../../proto/codec';
 import { notificationsOf } from '../../router/__tests__/server-fixtures';
 import { FailureScope, ProtocolCode } from '../../envelope/constants';
-import { FailureError } from '../../failures/errors';
+import { DifferentRequestError, FailureError } from '../../failures/errors';
 import { createMetricsRegistry } from '../../debug/metrics-registry';
 import { type IPayloadCodec, PAYLOAD_CODECS } from '../../envelope/payloads';
 import type { IDebugEvent, IProcedure } from '../../router/types';
@@ -569,18 +572,54 @@ test.describe('createServiceClient', () => {
       messageOf(TimestampSchema, { seconds: 1n }),
       hearing('first', TimestampSchema)
     );
-    await second.notifications.news(messageOf(again, { seconds: 2n }), hearing('second', again));
+    await expect(
+      second.notifications.news(messageOf(again, { seconds: 2n }), hearing('refused', again))
+    ).rejects.toThrow(DifferentRequestError);
+    await second.notifications.news(messageOf(again, { seconds: 1n }), hearing('second', again));
     await news.notify.news(create(TimestampSchema, { seconds: 7n }));
     await expect
       .poll(() => {
         return heard;
       })
       .toEqual(['first 7 true', 'second 7 true']);
-    // the first to register asks for both: what the second gives goes nowhere
     expect(asked).toEqual([1n]);
     expect(() => {
       createServiceClient(notifyingOf(DurationSchema), connected.client);
     }).toThrow(new ProgrammerError('8/2 is already a notification of other payloads'));
+  });
+
+  test('two client sides of a request with a map join when it is filled in two orders', async () => {
+    await using connected = await connectWorker();
+    const news = createServiceServer(notifyingOf(StructSchema));
+    const asked: string[][] = [];
+
+    news.on('news', (request, response) => {
+      asked.push(Object.keys((request.payload as object as Struct).fields));
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const structOf = (names: string[]) => {
+      return create(StructSchema, {
+        fields: Object.fromEntries(
+          names.map((name) => {
+            return [name, create(ValueSchema, { kind: { case: 'stringValue', value: name } })];
+          })
+        ),
+      }) as object as Timestamp;
+    };
+    const sides = [1, 2].map(() => {
+      return createServiceClient(notifyingOf(StructSchema), connected.client);
+    });
+
+    await sides[0]?.notifications.news(structOf(['a', 'b', 'c']), () => {});
+    await sides[1]?.notifications.news(structOf(['c', 'b', 'a']), () => {});
+    await expect(sides[1]?.notifications.news(structOf(['a']), () => {})).rejects.toThrow(
+      DifferentRequestError
+    );
+    expect(asked).toHaveLength(1);
   });
 
   test('callbacks of two copies are called in the order they registered', async () => {
@@ -690,7 +729,7 @@ test.describe('createServiceClient', () => {
       first.notifications.news(messageOf(TimestampSchema, { seconds: 1n }), ignores, {
         signal: givingUp.signal,
       }),
-      second.notifications.news(messageOf(again, { seconds: 2n }), ignores),
+      second.notifications.news(messageOf(again, { seconds: 1n }), ignores),
     ]);
 
     await expect
@@ -756,7 +795,11 @@ test.describe('createServiceClient', () => {
       messageOf(later, { seconds: 1n, zone: 'utc' }),
       hears('second')
     );
-    await first.notifications.news(create(TimestampSchema), hears('first'));
+    // the older cannot write that field, so its request is another
+    await expect(
+      first.notifications.news(create(TimestampSchema, { seconds: 1n }), hears('refused'))
+    ).rejects.toThrow(DifferentRequestError);
+    await first.notifications.news(create(TimestampSchema), hears('first'), { joinExisting: true });
     await news.notify.news(messageOf(later, { seconds: 7n, zone: 'utc' }));
     await expect
       .poll(() => {
@@ -821,7 +864,9 @@ test.describe('createServiceClient', () => {
     const [first, second] = [asking('v1 '), asking('v2 ')];
 
     await second('news', hears('second'));
-    await first('news', hears('first'));
+    // written in another form, its request is another
+    await expect(first('news', hears('refused'))).rejects.toThrow(DifferentRequestError);
+    await first('news', hears('first'), { joinExisting: true });
     await notify('v2 flash');
     await expect
       .poll(() => {
@@ -836,7 +881,7 @@ test.describe('createServiceClient', () => {
     const { asking, hears, notify, told } = formedNewsOf(connected);
     const second = asking('v2 ');
     const asked = await asking('v1 ')('news', hears('first'));
-    const joined = await second('news', hears('second'));
+    const joined = await second('news', hears('second'), { joinExisting: true });
 
     await notify('v1 one');
     await expect
@@ -941,7 +986,7 @@ test.describe('createServiceClient', () => {
 
     // joining a subscription sends no request, so nothing is judged
     await first.notifications.news('flash', ignores);
-    await second.notifications.news('', ignores);
+    await second.notifications.news('', ignores, { joinExisting: true });
   });
 
   // spec 17.2.3
