@@ -58,10 +58,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - On the TypeScript side, as on the C# side, an AMQP 1.0 unsubscription under way when you stop its adapter still
   succeeds on its broker's answer, also for a name whose subscription was still under way. It failed as stopped
-  while the stop still waited for other names. With no answer it fails as the link ends.
-- On the C# side, an AMQP 1.0 stop settles after the unsubscriptions its broker left unanswered. It could settle
-  just before them. Code that blocks its thread as one of them fails holds the stop one `ConnectTimeout` more at
-  most. Code that blocked there on the stop itself could hold it for good.
+  while the stop still waited for other names. With no answer it fails as the link ends, unless that subscription
+  passes its own `connectTimeout` first: the name is let go then.
+- On the C# side, an AMQP 1.0 stop settles after the start, the publications and the unsubscriptions it fails. It
+  could settle just before them. Code that blocks its thread as an unsubscription fails can hold the stop 100 ms past
+  its `ConnectTimeout` at most.
+- On the C# side, code that blocks its thread on an AMQP 1.0 stop, as a call that stop fails settles, no longer holds
+  the stop until it gives up.
+- On the TypeScript and C# sides, an AMQP 1.0 stop asked as the link is lost settles after the unsubscriptions that the
+  loss fails.
+- On the C# side, an AMQP 1.0 subscription waits for the channel another name gives back, also while the inbox is let
+  go. It could fail with `amqp:not-allowed`.
+- On the C# side, an AMQP 1.0 inbox let go while another deletion of it still ends waits for its turn. It failed at once
+  where the names held took every other channel of the connection.
 - On the C# side, a message under way as its AMQP 1.0 link is lost reaches each of its listeners before that link's
   `Down`. The loss waits for them, `ConnectTimeout` at most, 30 s by default, and the calls it fails wait with it.
   Past that, the listeners left do not hear the message.
@@ -4878,7 +4887,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - beadc makes its temporary folders, `breaking`'s and protoc's, under the project's `.beadc/` where a
   `beadc.yaml` is read, which `init`'s `.gitignore` and the repository's ignore.
 - An earlier's root that holds no `.proto` is refused, named as its `beadc.yaml` names it, `git
-archive` writing a submodule as an empty folder.
+  archive` writing a submodule as an empty folder.
 - An archive's pax `size` overrides its ustar size, as GNU tar and bsdtar read it; an empty or NUL
   path, and an entry over an earlier one, are refused.
 - buf's finding on a deleted file is placed at the earlier's path, and a `buf:` waiver is held to the
