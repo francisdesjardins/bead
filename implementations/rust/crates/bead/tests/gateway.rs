@@ -3327,7 +3327,7 @@ async fn answers_an_application_failure_the_status_its_definitions_give_it_on_a_
 async fn refuses_as_it_is_built_a_failure_status_its_response_cannot_keep_or_of_a_code_its_catalogue_lacks()
  {
     let routes = gateway_options().expect("the gateway's options").routes;
-    let refused = [200, 399, 401, 405, 407, 408, 421, 425, 426, 600, 999]
+    let refused = [200, 399, 401, 405, 407, 408, 417, 421, 425, 426, 600, 999]
         .map(|status| BTreeMap::from([(1, status)]))
         .into_iter()
         .chain([BTreeMap::from([(99, 409)])]);

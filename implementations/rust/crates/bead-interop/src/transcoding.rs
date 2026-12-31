@@ -633,9 +633,15 @@ impl Offering<'_> {
             response.answer(request.payload).await
         })?;
         self.on(&procedures.fail, |request, response| async move {
-            response
-                .fail(&TranscodingFailures::REFUSED.of(&request.payload.detail))
-                .await
+            let detail = &request.payload.detail;
+            // * a detail of `unlisted` asks a failure of the catalogue that `fail` does not list
+            let failure = if detail == "unlisted" {
+                TranscodingFailures::COUNTED
+            } else {
+                TranscodingFailures::REFUSED
+            };
+
+            response.fail(&failure.of(detail)).await
         })?;
         self.on(&procedures.who_am_i, |request, response| async move {
             let session = match request

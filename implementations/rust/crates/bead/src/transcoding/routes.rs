@@ -89,6 +89,10 @@ pub struct HttpRouteTemplate {
 }
 
 /// A procedure a client calls, as its route table holds it, written as a struct literal.
+///
+/// It holds no failure's status: a route made again from another's parts takes that one's
+/// [`failure_statuses`](HttpRoute::failure_statuses) by
+/// [`with_failure_statuses`](HttpRoute::with_failure_statuses), or answers each failure 400.
 #[derive(Debug, Clone)]
 pub struct HttpRouteInit {
     /// Its descriptor, its service's `<Service>Procedures` member.
@@ -121,22 +125,22 @@ impl HttpRoute {
     /// # Errors
     ///
     /// A [`ProgrammerError`] for a code its catalogue does not hold, or a status out of 400 to 599
-    /// or that 7.8 refuses: 401, 405, 407, 408, 421, 425 and 426.
+    /// or that 7.8 refuses: 401, 405, 407, 408, 417, 421, 425 and 426.
     pub fn with_failure_statuses(
         mut self,
         statuses: BTreeMap<u16, u16>,
     ) -> Result<Self, ProgrammerError> {
         // 401, 405, 407 and 426 need a field the gateway does not write, and a client may resend of
-        // itself on 408, 421 and 425
+        // itself on 408, 417, 421 and 425
         let refused = statuses.iter().find(|&(&code, &status)| {
             !(400..=599).contains(&status)
-                || matches!(status, 401 | 405 | 407 | 408 | 421 | 425 | 426)
+                || matches!(status, 401 | 405 | 407 | 408 | 417 | 421 | 425 | 426)
                 || !self.failures().iter().any(|failure| failure.code() == code)
         });
 
         if let Some((code, status)) = refused {
             return Err(ProgrammerError::new(format!(
-                "{}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 421, 425 and 426: {code} is given {status}",
+                "{}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 417, 421, 425 and 426: {code} is given {status}",
                 self.procedure().procedure().procedure_name
             )));
         }
