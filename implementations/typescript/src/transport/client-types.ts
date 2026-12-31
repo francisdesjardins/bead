@@ -756,6 +756,8 @@ export type BrokerTransportClient = ITransportClient<object, IBrokerTransportCli
  * server's router is to see it. A reconnection connects to the same server.
  */
 export interface IMemoryTransportClientConnectOptions extends ITransportClientConnectOptions {
+  /** Not a member: `clientAddress` tells the client's address, as on `ITransportMessage`. */
+  address?: never;
   /**
    * The client's address its server hands with each envelope and names its connection by (spec
    * 15.13): that of the client a gateway connects for, say. When not given, none is handed, and the

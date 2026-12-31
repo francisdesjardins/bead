@@ -830,6 +830,21 @@ export const inTurn = ({ request, response }: IExchangeIn, serve: () => void): v
   return undefined;
 };
 
+/**
+ * Whether a request's client reset its socket, which then no longer reports its peer's address. A
+ * Unix socket reports none either, and is told apart: open, it reports neither end.
+ */
+// ! three signs, since none is there from first to last: its own end alone, until Node destroys it;
+// then `closed`, while its HTTP/2 stream still lives; then the stream destroyed
+export const isReset = ({ socket }: Pick<IHTTPRequestLike, 'socket'>): boolean => {
+  return (
+    socket.remoteAddress === undefined &&
+    (socket.localAddress !== undefined ||
+      socket.readyState === 'closed' ||
+      socket.destroyed === true)
+  );
+};
+
 // a request's head, a 200 of Bead's type, which says the router has it: once, before its answer
 export const sendHead = (response: IHTTPResponseLike): void => {
   if (!response.headersSent) {

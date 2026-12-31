@@ -5653,20 +5653,61 @@ test.describe('createHTTPTransportServer, its edges', () => {
   // spec 15.12
   test('hands on no request whose socket was reset, which no longer reports its address: lost with its connection', async () => {
     const { connectScripted, events, fake, server } = await startScripted();
-    const { connectionToken } = connectScripted();
+
+    // over HTTP/2: its own end alone, then closed, then its stream destroyed
+    for (const socket of [
+      { localAddress: '127.0.0.1' },
+      { readyState: 'closed' },
+      { destroyed: true },
+    ]) {
+      const { connectionToken } = connectScripted();
+      const { request } = fake.exchange({
+        headers: {
+          'content-type': BEAD_MEDIA_TYPE,
+          host: 'bead.localhost',
+          [CONNECTION_TOKEN_HEADER]: connectionToken,
+        },
+        httpVersionMajor: 2,
+        socket,
+      });
+
+      fake.feed(request, [envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 })]);
+
+      expect(
+        events.filter(([name]) => {
+          return name === 'message';
+        })
+      ).toEqual([]);
+      expect(server.clients).toEqual([]);
+    }
+
+    await server.stop();
+  });
+
+  // spec 15.1
+  test('hands on with no address a call that comes over a Unix socket, its connection kept', async () => {
+    const { connectScripted, fake, server } = await startScripted();
+    const { connectionHandle, connectionToken } = connectScripted();
+    const handed: unknown[] = [];
+
+    server.on('message', ({ clientAddress }, handle) => {
+      handed.push([clientAddress, handle]);
+    });
+
     const { request } = fake.exchange({
       headers: { 'content-type': BEAD_MEDIA_TYPE, [CONNECTION_TOKEN_HEADER]: connectionToken },
-      socket: {},
+      // what Node gives of one, open
+      socket: { readyState: 'open' },
     });
 
     fake.feed(request, [envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 })]);
 
+    expect(handed).toEqual([[undefined, connectionHandle]]);
     expect(
-      events.filter(([name]) => {
-        return name === 'message';
+      server.clients.map((client) => {
+        return client.connectionHandle;
       })
-    ).toEqual([]);
-    expect(server.clients).toEqual([]);
+    ).toEqual([connectionHandle]);
     await server.stop();
   });
 

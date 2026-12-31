@@ -73,6 +73,7 @@ import {
   inTurn,
   isContentLengthCounted,
   isExpectationFailed,
+  isReset,
   isTeTaken,
   isTransferEncodingTaken,
   isUnencoded,
@@ -1893,15 +1894,12 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     { request, response }: IExchangeIn,
     { isDocument, matching, methods, path, target }: IRouted
   ): void => {
-    const { localAddress, remoteAddress } = request.socket;
-
-    // ! a socket its client reset reports its own end alone: nobody is left to answer, and its call
-    // would pass an admission that refuses its address. A Unix socket reports neither end, and is
-    // served
-    if (remoteAddress === undefined && localAddress !== undefined) {
+    // ! nobody is left to answer, and its call would pass an admission that refuses its address
+    if (isReset(request)) {
       return (cut(response), undefined);
     }
 
+    const { remoteAddress } = request.socket;
     const forwarded = linesOf(request, 'x-forwarded-for');
     const clientIp =
       remoteAddress === undefined

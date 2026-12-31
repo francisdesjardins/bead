@@ -576,6 +576,8 @@ export interface IHTTPRequestLike {
     /** Whether it is gone; Node's has it. */
     readonly destroyed?: boolean | undefined;
     readonly localAddress?: string | undefined;
+    /** `closed` once it is gone, over HTTP/2 too; Node's has it. */
+    readonly readyState?: string | undefined;
     readonly remoteAddress?: string | undefined;
     readonly remotePort?: number | undefined;
     /** Whether its write side ended, its connection closing; Node's has it. */

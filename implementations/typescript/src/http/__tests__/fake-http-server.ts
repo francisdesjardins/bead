@@ -190,7 +190,13 @@ export const createFakeHTTPServer = (options?: {
       httpVersion?: string;
       httpVersionMajor?: number;
       method?: string;
-      socket?: { remoteAddress?: string; remotePort?: number };
+      socket?: {
+        destroyed?: boolean;
+        localAddress?: string;
+        readyState?: string;
+        remoteAddress?: string;
+        remotePort?: number;
+      };
       url?: string | undefined;
     } = {}
   ) => {

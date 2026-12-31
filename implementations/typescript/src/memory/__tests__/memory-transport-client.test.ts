@@ -19,6 +19,7 @@ import {
 import type { IClock } from '../../runtime/clock';
 import { getReadyStateName, ReadyState } from '../../transport/ready-state';
 import type {
+  ClientAddress,
   IMemoryAcceptOptions,
   IMemoryEndLike,
   IMemoryPeerLike,
@@ -1216,6 +1217,13 @@ test("refuses what a connect is given in 15.15's order, the first that fails", a
       { clientAddress: unnameable, port: 65_536, server: other, signal },
       "an in-memory connect's client address is visible ASCII but ';', at least one character",
     ],
+    // one that JavaScript may give: no object, or one of no form
+    ...[null, '192.0.2.7', { address: '192.0.2.7' }, { kind: 'ip' }].map((given) => {
+      return [
+        { clientAddress: given as unknown as ClientAddress, server: other, signal },
+        "an in-memory connect's client address is visible ASCII but ';', at least one character",
+      ] as const;
+    }),
     // its port before its state
     [
       { port: 65_536, server: other, signal },

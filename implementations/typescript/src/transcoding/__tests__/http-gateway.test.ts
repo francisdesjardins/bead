@@ -621,26 +621,34 @@ test('serves a mounted route without a remote endpoint', async () => {
 
 // spec 15.12
 test('serves nothing to a client whose socket was reset, which no longer reports its address', async () => {
-  await using fixture = await startTranscoding({
-    createServer: (listener) => {
-      return createNodeServer((request, response) => {
-        const handed = Object.create(request, {
-          // what Node gives on Linux of a socket its client reset behind its request
-          socket: { value: { localAddress: '127.0.0.1', localPort: 80 } },
-        }) as IHTTPRequestLike;
+  // what Node gives on Linux of a socket its client reset behind its request: its own end alone,
+  // then, over HTTP/2 and handed on late, neither end, its stream alive and then destroyed
+  for (const socket of [
+    { localAddress: '127.0.0.1', localPort: 80 },
+    { destroyed: false, readyState: 'closed' },
+    { destroyed: true },
+  ]) {
+    await using fixture = await startTranscoding({
+      createServer: (listener) => {
+        return createNodeServer((request, response) => {
+          const handed = Object.create(request, {
+            httpVersionMajor: { value: 2 },
+            socket: { value: socket },
+          }) as IHTTPRequestLike;
 
-        listener(handed, response);
-      });
-    },
-  });
-  const opened: string[] = [];
+          listener(handed, response);
+        });
+      },
+    });
+    const opened: string[] = [];
 
-  fixture.memory.on('connection', (_connection, connectionHandle) => {
-    opened.push(connectionHandle);
-  });
+    fixture.memory.on('connection', (_connection, connectionHandle) => {
+      opened.push(connectionHandle);
+    });
 
-  await expect(send(fixture.port, { method: 'GET', path: '/v1/books/2' })).rejects.toThrow();
-  expect(opened).toEqual([]);
+    await expect(send(fixture.port, { method: 'GET', path: '/v1/books/2' })).rejects.toThrow();
+    expect(opened).toEqual([]);
+  }
 });
 
 test("hands each exchange's client address and socket port to its transport after its proxy policy", async () => {

@@ -13,6 +13,7 @@ import {
   headerOf,
   type IEnd,
   type IExchangeIn,
+  isReset,
   linesOf,
   HTTP_REFUSALS,
   UNKNOWN_CONNECTION,
@@ -403,16 +404,16 @@ export const createHTTPRequestExchange = <Connection>(
       // a request is handed on with the credential its exchange carried; no other envelope is
       const handRequest = (): void => {
         const credential = credentialOf(authorizations);
-        const origin = port.originOf(request);
 
         // ! a socket its client reset reports no address: its request is lost with it, never handed
-        // on from nowhere, past an admission that refuses its address
-        if (origin.clientAddress === undefined) {
+        // on from nowhere, past an admission that refuses its address. One over a Unix socket is
+        // handed on with none (spec 15.1)
+        if (isReset(request)) {
           return (port.lose(connection, state), undefined);
         }
 
         port.beginHandOff(state);
-        port.message(connection, { ...origin, credential, data: envelope });
+        port.message(connection, { ...port.originOf(request), credential, data: envelope });
 
         // still waiting — not answered as it came — its head waits 40 ms for its answer, then
         // goes alone, so its client knows the router has it; and it waits for its answer no

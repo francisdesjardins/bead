@@ -143,6 +143,11 @@ export interface ITlsOptions {
  */
 export interface ITransportMessage {
   /**
+   * Not a member: `clientAddress` tells the client's address. An excess property is refused in a
+   * literal alone, and this refuses one in a variable or a spread too.
+   */
+  readonly address?: never;
+  /**
    * The client's address of what brought it, as a server's transport reads it, frozen: over HTTP its
    * exchange's, over a WebSocket or a broker its connection's, in memory the one its client gave as
    * it connected; none over a Web Worker, nor toward a client. A transport that gives none leaves an
@@ -169,10 +174,13 @@ export interface ITransportMessage {
 
 /**
  * A client's address, as a server's transport observed it. `ip` is that of spec 15.12, which every
- * client behind it shares. `broker` is the id of the participant that opened the connection, its own
- * only where its broker keeps each inbox to its participant (spec 15.31, 15.38), and its adapter's
- * type. Absent, nothing is known of the client: what screens by address refuses it. A later version
- * may add a `kind`. Either can be personal data, in a log above all.
+ * client behind it shares, in its one form: an IPv4-mapped address, as Node tells an IPv4 client of
+ * a socket that takes both families, is written as its IPv4 address, or an admission that compares
+ * it misses it. Neither a router nor an in-memory connect judges it. `broker` is the id of the
+ * participant that opened the connection, its own only where its broker keeps each inbox to its
+ * participant (spec 15.31, 15.38), and its adapter's type. Absent, nothing is known of the client:
+ * what screens by address refuses it. A later version may add a `kind`. Either can be personal
+ * data, in a log above all.
  */
 export type ClientAddress =
   | Readonly<{ kind: 'ip'; address: string }>

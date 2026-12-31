@@ -124,9 +124,11 @@ export const createMemoryTransportClient = ({
             );
           }
 
+          const named = clientAddress && clientAddressTextOf(clientAddress);
+
           if (
             clientAddress !== undefined &&
-            !HANDLE_PART.test(clientAddressTextOf(clientAddress))
+            (typeof named !== 'string' || !HANDLE_PART.test(named))
           ) {
             throw new ProgrammerError(
               "an in-memory connect's client address is visible ASCII but ';', at least one character"
