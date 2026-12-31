@@ -57,13 +57,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - On the TypeScript side, as on the C# side, an AMQP 1.0 unsubscription under way when you stop its adapter still
-  succeeds on its broker's answer. It failed as stopped while the stop still waited for other names. With no
-  answer it fails as the link ends.
+  succeeds on its broker's answer, also for a name whose subscription was still under way. It failed as stopped
+  while the stop still waited for other names. With no answer it fails as the link ends.
 - On the C# side, an AMQP 1.0 stop settles after the unsubscriptions its broker left unanswered. It could settle
-  just before them.
-- The C# AMQP adapter drains delivery callbacks within its connect timeout before telling Down.
-  A callback that runs past the bound cannot hand the delivery to later listeners.
-  A server stop reports the name release timeout that caused its link to end once.
+  just before them. Code that blocks its thread as one of them fails holds the stop one `ConnectTimeout` more at
+  most. Code that blocked there on the stop itself could hold it for good.
+- On the C# side, a message under way as its AMQP 1.0 link is lost reaches each of its listeners before that link's
+  `Down`. The loss waits for them, `ConnectTimeout` at most, 30 s by default, and the calls it fails wait with it.
+  Past that, the listeners left do not hear the message.
+- On the C# side, a server's stop reports once a name that its AMQP 1.0 broker did not let go in time. It could
+  report nothing.
+- On the TypeScript and C# sides, an AMQP 1.0 stop still sends what it was handed, within its own bound, when an
+  unsubscription asked before it passes its `connectTimeout` meanwhile. The link ended there, and the publications
+  that waited for credit failed.
+- On the TypeScript and C# sides, a subscription to a name fails with the AMQP 1.0 stop that is under way when its
+  broker answers it. It could succeed instead and be given credit, so that its broker could hand a stopping link a
+  message.
+- On the C# side, the unsubscription of an AMQP 1.0 inbox fails within one `ConnectTimeout` when its broker stops
+  answering, and with its `TimeoutException` during a stop too. It could take two, and fail as stopped.
+- On the TypeScript side, an AMQP 1.0 link writes no END or DETACH of its own behind its CLOSE.
 - On the Rust side, an `unsubscribe` that panics fails the leave with what it said, and the next registration asks
   anew. The leave said that the router was disposed, and every later registration of that notification waited for ever.
 - On the TypeScript and C# sides, where two callbacks of a notification register around the leave of the last
