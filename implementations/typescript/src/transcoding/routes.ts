@@ -77,8 +77,8 @@ export const GENERATED_CODE_SUPPORTS_VERSION_5 = true;
 export const GENERATED_CODE_SUPPORTS_VERSION_15 = true;
 
 // the statuses an application failure never takes (transcoding 7.8): 401, 405, 407 and 426 need a
-// field the gateway does not write, and a client may resend of itself on 408, 421 and 425
-const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 405, 407, 408, 421, 425, 426]);
+// field the gateway does not write, and a client may resend of itself on 408, 417, 421 and 425
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 405, 407, 408, 417, 421, 425, 426]);
 
 const METHODS: ReadonlySet<string> = new Set(['DELETE', 'GET', 'PATCH', 'POST', 'PUT']);
 
@@ -156,7 +156,7 @@ export const routeOf = <const Init extends IHttpRouteInit>(init: Init): Init => 
       !isFailureStatus(status)
     ) {
       throw new ProgrammerError(
-        `${name}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 421, 425 and 426: ${code} is given ${String(status)}`
+        `${name}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 417, 421, 425 and 426: ${code} is given ${String(status)}`
       );
     }
   }

@@ -7473,9 +7473,29 @@ test('answers an application failure the status its definitions give it, on a ca
 });
 
 // transcoding 7.8
+test('keeps the failure statuses it judged as it was built, whatever its caller changes after', async () => {
+  const failureStatuses: Record<number, number> = { 1: 409 };
+  await using fixture = await startTranscoding({
+    routes: HTTP_ROUTES.map((init) => {
+      return { ...init, failureStatuses };
+    }),
+  });
+
+  // ! 401 with no WWW-Authenticate breaks RFC 9110 15.5.2: the gateway refuses it as it is built
+  failureStatuses[1] = 401;
+
+  const failed = await send(fixture.port, {
+    body: '{"detail":"no"}',
+    path: '/api/Transcoding/fail',
+  });
+
+  expect(failed.status).toBe(409);
+});
+
+// transcoding 7.8
 test('refuses as it is built a failure status its response cannot keep, or of a code its catalogue lacks', () => {
   const tables: Record<string, number>[] = [
-    ...[200, 399, 401, 405, 407, 408, 421, 425, 426, 600, 999, 400.5].map((status) => {
+    ...[200, 399, 401, 405, 407, 408, 417, 421, 425, 426, 600, 999, 400.5].map((status) => {
       return { 1: status };
     }),
     { 99: 409 },

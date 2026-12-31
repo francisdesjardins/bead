@@ -1130,7 +1130,7 @@ export const TranscodingService: GenService<{
     output: typeof JsonSchema;
   },
   /**
-   * Fails with REFUSED, its detail its request's.
+   * Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's.
    *
    * @generated from rpc bead.transcoding.v1.TranscodingService.Fail
    */

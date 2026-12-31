@@ -212,7 +212,13 @@ export const startTranscoding = async (
     return response(request.payload);
   });
   service.on('fail', (request, response) => {
-    return response(null, TranscodingFailures.of('REFUSED', request.payload.detail));
+    const { detail } = request.payload;
+
+    // * a detail of `unlisted` asks a failure of the catalogue that `fail` does not list, which a cast
+    // alone reaches
+    const name = (detail === 'unlisted' ? 'COUNTED' : 'REFUSED') as 'REFUSED';
+
+    return response(null, TranscodingFailures.of(name, detail));
   });
   service.on('whoAmI', (request, response) => {
     const identifier = request.session?.identifier;
