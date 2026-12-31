@@ -10014,6 +10014,57 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>
+    /// Settles its stop though the caller of a start that stop fails, as it asks its password or awaits its CONNACK, blocks
+    /// its thread on that stop.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Settles_its_MQTT_stop_though_the_caller_of_a_start_it_fails_waits_for_it_spec_15_26(bool isAskingPassword)
+    {
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopping = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var adapter = AdapterOf((options) =>
+        {
+            return options with
+            {
+                Password = isAskingPassword ? null : Password,
+                PasswordProvider = isAskingPassword
+                    ? (_) =>
+                    {
+                        asked.TrySetResult();
+
+                        return new ValueTask<string>(new TaskCompletionSource<string>().Task);
+                    }
+                : null,
+            };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+
+        // ! asked off the test's context, whose turns would keep that start off the stop's own thread
+        var waited = await Task.Run(() =>
+        {
+            return Task.FromResult(adapter.Start().ContinueWith(
+                (started) =>
+                {
+                    LateFailures.Observe(started);
+
+                    return Task.WaitAny([stopping.Task.Unwrap()], Patience) == 0;
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default));
+        }, Cancelled);
+
+        await (isAskingPassword ? asked.Task.WaitAsync(Patience, Cancelled) : _script.Link());
+        await Task.Run(() =>
+        {
+            stopping.SetResult(adapter.Stop());
+        }, Cancelled);
+        Assert.True(await waited.WaitAsync(Patience * 2, Cancelled), "its stop never settled while its start's caller waited for it");
+    }
+
+    /// <summary>
     /// Settles its stop behind a subscription and an unsubscription its broker never answered, which fail as stopped as its
     /// broker ends its side on the DISCONNECT, no down told.
     /// </summary>

@@ -529,6 +529,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         {
             End((link, null), reason);
 
+            // ! what follows it in its caller runs where it settles: never on the thread that ends its link, a stop's own
+            // among them, which a caller that waits there for that stop would hold for good
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
             throw;
         }
         finally
