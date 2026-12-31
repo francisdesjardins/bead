@@ -288,6 +288,8 @@ interface IIncarnation {
   over: (() => void) | undefined;
   /** The packets MQTT.js began to handle. */
   received: number;
+  /** The PUBLISHes among them. */
+  heard: number;
   /** Its end on a message or an answer its client refuses, by what is told of it. */
   refuse: { failed: (what: string) => void; lost: (what: string) => void } | undefined;
   /** Told, while its stop awaits the settles of what it handed on, each time one comes or it ends. */
@@ -1773,6 +1775,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       publishing: new Map(),
       reasons: new Map(),
       received: 0,
+      heard: 0,
       refusals: new Map(),
       refuse: undefined,
       receiveMaximum: RECEIVE_MAXIMUM,
@@ -1840,8 +1843,12 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     };
     // ! told as MQTT.js begins to handle a packet, which it does within that turn: once the last one
     // before its end is handled
-    client.on('packetreceive', () => {
+    client.on('packetreceive', (packet: Packet) => {
       held.received += 1;
+
+      if (packet.cmd === 'publish') {
+        held.heard += 1;
+      }
 
       if (held.over !== undefined && held.received === held.guard?.handed) {
         queueMicrotask(() => {
@@ -2183,9 +2190,14 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
               held.unsubscribing.delete(identifier);
 
-              // ! where each packet before it was handled, so that a message its broker sent first is
-              // heard first (spec 15.21); MQTT.js judges any other as it reads it
-              if (!held.isRetired && held.received >= (held.guard?.handed ?? 0)) {
+              // ! only while a message holds MQTT.js, which otherwise judges what it can read within
+              // this push (spec 15.29), and once each message before it was heard (spec 15.21): messages
+              // counted, not packets
+              if (
+                !held.isRetired &&
+                held.held.size > 0 &&
+                held.heard >= (held.guard?.messages ?? 0)
+              ) {
                 judge?.(code);
               }
             }

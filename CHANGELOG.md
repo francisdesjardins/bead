@@ -56,46 +56,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- On the TypeScript side, as on the C# side, an AMQP 1.0 unsubscription under way when you stop its adapter still
-  succeeds on its broker's answer, also for a name whose subscription was still under way. It failed as stopped
-  while the stop still waited for other names. With no answer it fails as the link ends, unless that subscription
-  passes its own `connectTimeout` first: the name is let go then.
-- On the C# side, an AMQP 1.0 stop settles after the start, the subscriptions, the publications and the
-  unsubscriptions it fails. It could settle just before them. Code that blocks its thread as the stop fails its
-  unsubscription can hold that stop 100 ms at most.
-- On the C# side, code that blocks its thread on an AMQP 1.0 stop, as a call that stop fails settles, no longer holds
-  the stop until it gives up, nor does code that blocks the one thread of its synchronization context, such as a
-  window's.
-- On the C# side, code that blocks its thread on an MQTT 5 stop, as that stop fails a start that waits for its
-  password, no longer holds the stop for good.
-- On the C# side, the unsubscription of an AMQP 1.0 inbox that its broker never answered fails, also when its link ends
-  meanwhile. It could succeed.
-- On the C# side, an AMQP 1.0 subscription given up once its receiver was given its credit succeeds and is held, as on
-  the TypeScript side. It failed with its receiver left attached, which could take a message nobody heard.
-- On the TypeScript and C# sides, an AMQP 1.0 link stays up when its broker refuses one of two unsubscriptions of its
-  inbox and grants the other. It could go down as lost.
-- On the C# side, an AMQP 1.0 stop whose broker never answers the deletion of its inbox writes nothing behind its CLOSE.
-  It could write the END of its management's session there.
-- On the TypeScript and C# sides, an AMQP 1.0 stop asked as the link is lost settles after the unsubscriptions that the
-  loss fails.
-- On the C# side, an AMQP 1.0 subscription waits for the channel another name gives back, also while the inbox is let
-  go. It could fail with `amqp:not-allowed`.
-- On the C# side, an AMQP 1.0 inbox let go while another deletion of it still ends waits for its turn. It failed at once
-  where the names held took every other channel of the connection.
-- On the C# side, a message under way as its AMQP 1.0 link is lost reaches each of its listeners before that link's
-  `Down`. The loss waits for them, `ConnectTimeout` at most, 30 s by default, and the calls it fails wait with it.
-  Past that, the listeners left do not hear the message.
-- On the C# side, a server's stop reports once a name that its AMQP 1.0 broker did not let go in time. It could
-  report nothing.
-- On the TypeScript and C# sides, an AMQP 1.0 stop still sends what it was handed, within its own bound, when an
-  unsubscription asked before it passes its `connectTimeout` meanwhile. The link ended there, and the publications
-  that waited for credit failed.
-- On the TypeScript and C# sides, a subscription to a name fails with the AMQP 1.0 stop that is under way when its
-  broker answers it. It could succeed instead and be given credit, so that its broker could hand a stopping link a
-  message.
-- On the C# side, the unsubscription of an AMQP 1.0 inbox fails within one `ConnectTimeout` when its broker stops
-  answering, and with its `TimeoutException` during a stop too. It could take two, and fail as stopped.
-- On the TypeScript side, an AMQP 1.0 link writes no END or DETACH of its own behind its CLOSE.
+- The TypeScript MQTT 5 adapter checks SUBACK and UNSUBACK properties before accepting their
+  reason codes. A malformed acknowledgement fails its pending request with the link's loss,
+  even while the application holds a message unsettled.
 - On the Rust side, an `unsubscribe` that panics fails the leave with what it said, and the next registration asks
   anew. The leave said that the router was disposed, and every later registration of that notification waited for ever.
 - On the TypeScript and C# sides, where two callbacks of a notification register around the leave of the last
@@ -159,6 +122,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A second `beadc init` refuses a `--procedure` that names no procedure, including on a side that takes
   every procedure. When C# wiring moves to another namespace, init removes the unchanged wiring files
   at the former path and names any files it leaves because they differ.
+- On the TypeScript side, as on the C# side, an AMQP 1.0 unsubscription under way when you stop its adapter still
+  succeeds on its broker's answer, also for a name whose subscription was still under way. It failed as stopped
+  while the stop still waited for other names. With no answer it fails as the link ends, unless that subscription
+  passes its own `connectTimeout` first: the name is let go then.
+- On the C# side, an AMQP 1.0 stop settles after the start, the subscriptions, the publications and the
+  unsubscriptions it fails. It could settle just before them. Code that blocks its thread as the stop fails its
+  unsubscription can hold that stop 100 ms at most.
+- On the C# side, code that blocks its thread on an AMQP 1.0 stop, as a call that stop fails settles, no longer holds
+  the stop until it gives up, nor does code that blocks the one thread of its synchronization context, such as a
+  window's.
+- On the C# side, code that blocks its thread on an MQTT 5 stop, as that stop fails a start that waits for its
+  password, no longer holds the stop for good.
+- On the C# side, the unsubscription of an AMQP 1.0 inbox that its broker never answered fails, also when its link ends
+  meanwhile. It could succeed.
+- On the C# side, an AMQP 1.0 subscription given up once its receiver was given its credit succeeds and is held, as on
+  the TypeScript side. It failed with its receiver left attached, which could take a message nobody heard.
+- On the TypeScript and C# sides, an AMQP 1.0 link stays up when its broker refuses one of two unsubscriptions of its
+  inbox and grants the other. It could go down as lost.
+- On the C# side, an AMQP 1.0 stop whose broker never answers the deletion of its inbox writes nothing behind its CLOSE.
+  It could write the END of its management's session there.
+- On the TypeScript and C# sides, an AMQP 1.0 stop asked as the link is lost settles after the unsubscriptions that the
+  loss fails.
+- On the C# side, an AMQP 1.0 subscription waits for the channel another name gives back, also while the inbox is let
+  go. It could fail with `amqp:not-allowed`.
+- On the C# side, an AMQP 1.0 inbox let go while another deletion of it still ends waits for its turn. It failed at once
+  where the names held took every other channel of the connection.
+- On the C# side, a message under way as its AMQP 1.0 link is lost reaches each of its listeners before that link's
+  `Down`. The loss waits for them, `ConnectTimeout` at most, 30 s by default, and the calls it fails wait with it.
+  Past that, the listeners left do not hear the message.
+- On the C# side, a server's stop reports once a name that its AMQP 1.0 broker did not let go in time. It could
+  report nothing.
+- On the TypeScript and C# sides, an AMQP 1.0 stop still sends what it was handed, within its own bound, when an
+  unsubscription asked before it passes its `connectTimeout` meanwhile. The link ended there, and the publications
+  that waited for credit failed.
+- On the TypeScript and C# sides, a subscription to a name fails with the AMQP 1.0 stop that is under way when its
+  broker answers it. It could succeed instead and be given credit, so that its broker could hand a stopping link a
+  message.
+- On the C# side, the unsubscription of an AMQP 1.0 inbox fails within one `ConnectTimeout` when its broker stops
+  answering, and with its `TimeoutException` during a stop too. It could take two, and fail as stopped.
+- On the TypeScript side, an AMQP 1.0 link writes no END or DETACH of its own behind its CLOSE.
 
 ## [0.22.1] - 2026-12-29
 

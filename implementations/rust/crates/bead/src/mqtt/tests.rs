@@ -4476,6 +4476,32 @@ async fn loses_its_link_no_disconnect_on_a_packet_its_client_cannot_read() {
     assert_eq!(heard.downs(), vec![down(false); 3], "lost once");
     assert!(!adapter.is_linked(), "down");
     assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
+
+    // * a success code with an undefined property in the UNSUBACK cannot let the subscription go
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let leaving = adapter.unsubscribe(&name());
+    let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+    let [high, low] = unsubscribe.identifier().to_be_bytes();
+
+    link.send(vec![0xB0, 0x06, high, low, 0x02, 0x7F, 0x00, 0x00]);
+    let failure = crate::testing::patience(PATIENCE, leaving)
+        .await
+        .unwrap()
+        .expect_err("never let go");
+
+    assert!(
+        message_of(&failure).contains(LOST),
+        "failed with its loss: {failure:?}"
+    );
+    assert!(link.closed(PATIENCE).await, "its network connection closed");
+    until(|| heard.downs().len() > 3).await;
+    assert_eq!(heard.downs(), vec![down(false); 4], "lost once");
+    assert!(!adapter.is_linked(), "down");
+    assert_eq!(
+        link.kinds(),
+        vec![Kind::Connect, Kind::Unsubscribe],
+        "no DISCONNECT"
+    );
     assert!(heard.messages().is_empty(), "nothing handed on");
     adapter.stop().await;
     script.dispose();
