@@ -155,6 +155,9 @@ The eight packages are:
 - `FrancisDesjardins.Bead.Transport.Mqtt`
 - `FrancisDesjardins.Bead.Transport.Amqp`
 
+Give every Bead package in your project the same version, and raise them together. NuGet lets you raise one
+alone, and the project can still build with a gateway older than its generated code.
+
 When a restore goes wrong, the code says why:
 
 | Code   | What happened                                                                                                          |

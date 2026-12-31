@@ -346,10 +346,10 @@ Then check and generate. Both print nothing when all is well.
 
 `generate` writes the blueprint, `generated/station.blueprint.json`, and each output:
 
-| Output                              | Files                                                                                                                          |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| C#, `dotnet/generated/`             | `Station/V1/StationBead.cs` (Bead's server code), `Station/V1/Station.cs` (protoc's messages), `Bead/Protobuf/Options.cs`      |
-| TypeScript, `typescript/generated/` | `station/v1/station_bead.ts` (Bead's client code), `station/v1/station_pb.ts` (protoc-gen-es's messages), `bead/options_pb.ts` |
+| Output                              | Files                                                                                                                             |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| C#, `dotnet/generated/`             | `Station/V1/StationBead.cs` (Bead's server code), `Station/V1/Station.cs` (protoc's messages), `Bead/Protobuf/Options/Options.cs` |
+| TypeScript, `typescript/generated/` | `station/v1/station_bead.ts` (Bead's client code), `station/v1/station_pb.ts` (protoc-gen-es's messages), `bead/options_pb.ts`    |
 
 Bead's own files, `StationBead.cs` and `station_bead.ts`, say at the top which release wrote them.
 `StationBead.cs` opens with:

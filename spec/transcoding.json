@@ -59,7 +59,7 @@
       "raw": "Answers its request.",
       "text": "Answers its request.",
       "json": "Answers its request.",
-      "fail": "Fails with REFUSED, its detail its request's.",
+      "fail": "Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is \"unlisted\"; its detail its request's.",
       "whoAmI": "Answers its call's session's identifier.",
       "ask": "Commands its caller, by answer, and answers the code the command failed with, or 0.",
       "answer": "A command its caller answers.",
@@ -7934,6 +7934,37 @@
               "bead-refusal": null
             },
             "body": "{\"code\":1,\"detail\":\"no\",\"scope\":\"application\",\"status\":409,\"title\":\"REFUSED\",\"type\":\"https://example.com/problems/REFUSED\"}"
+          },
+          "on": "a"
+        }
+      ]
+    },
+    {
+      "name": "an application failure its procedure does not list, the status its definitions give it",
+      "clauses": [
+        "7.6.21",
+        "7.8",
+        "7.8.5"
+      ],
+      "steps": [
+        {
+          "send": {
+            "head": "POST /api/Transcoding/fail HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\ncontent-length: 21\r\nconnection: close\r\n\r\n",
+            "body": "7B 22 64 65 74 61 69 6C 22 3A 22 75 6E 6C 69 73 74 65 64 22 7D"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 410,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/problem+json",
+              "bead-refusal": null
+            },
+            "body": "{\"code\":2,\"detail\":\"unlisted\",\"scope\":\"application\",\"status\":410,\"title\":\"COUNTED\",\"type\":\"https://example.com/problems/COUNTED\"}"
           },
           "on": "a"
         }

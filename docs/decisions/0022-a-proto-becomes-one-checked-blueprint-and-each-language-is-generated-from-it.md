@@ -152,9 +152,11 @@ reference, C0's controls but tab, LF and CR, and U+FFFE and U+FFFF, no C# docume
 writes: a description holding one is refused, never escaped (`DESCRIPTION_TARGET`), so the two
 sides' documentation never differs.
 
-**`bead/options.proto` is the builder's contract.** Package `bead`, C# namespace `Bead.Protobuf`,
-one extension on each of `FileOptions`, `ServiceOptions` and `MethodOptions`, at one number a test
-holds the three to, 58500, and protobuf's global registry's ahead
+**`bead/options.proto` is the builder's contract.** Package `bead`, C# namespace
+`Bead.Protobuf.Options`, since two of its messages, `Procedure` and `Failure`, have the name of a type
+an application writes from `Bead`, and a file that imports `Bead.Protobuf` for its codecs would no
+longer compile (CS0104). One extension on each of `FileOptions`, `ServiceOptions`, `MethodOptions` and
+`EnumValueOptions`, at one number a test holds the four to, 58500, and protobuf's global registry's ahead
 ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md), [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)). `(bead.file)` holds a
 file's default admission and its package's retired services; `(bead.service)` a service's id, its
 revision, its default admission, its failures' enum, its deprecation's message and its

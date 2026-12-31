@@ -165,7 +165,7 @@ service TranscodingService {
     };
   }
 
-  // Fails with REFUSED, its detail its request's.
+  // Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's.
   rpc Fail(FailRequest) returns (google.protobuf.Empty) {
     option (bead.procedure) = {
       id: 15

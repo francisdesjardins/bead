@@ -13,13 +13,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   404];`, on a value of the enum its service's `failures` names. A gateway answers the failure with it on every
   route of the service, on every side, where it answered 400, and writes it in a stream's last event. The
   status is 400, 403, 404, 409, 410, 422, 429, 500, 502, 503 or 504; a failure given none keeps 400. The
+  builder's README says what each tells a client that retries, a proxy and a circuit breaker. The
   OpenAPI document states each status a procedure's failures answer, with an example of each problem.
-  `beadc breaking` finds a status that changed, by `HTTP_FAILURE_SAME_STATUS`. A route table that gives a
-  status needs this version of the library: it names the contract 15 of the generated code, and a library
-  without it fails the build. The spec's companion, `spec/transcoding.md`, is at 0.15.0.
+  `beadc breaking` finds a status that moved, appeared or went, by `HTTP_FAILURE_SAME_STATUS`. A route table
+  that gives a status needs this version of the library: it names the contract 15 of the generated code, which
+  an earlier library lacks, and the build fails. On the C# side, raise Bead's packages together: a project that
+  raises `Bead.Transcoding` and leaves `Bead.Transcoding.Http` builds, and its gateway still answers 400. The
+  spec's companion, `spec/transcoding.md`, is at 0.15.0.
 
 ### Changed
 
+- **Breaking:** on the C# side, beadc writes the classes of `bead/options.proto` in the namespace
+  `Bead.Protobuf.Options`, and the file to `Bead/Protobuf/Options/Options.cs`. In `Bead.Protobuf`, their
+  `Procedure` met `Bead.Procedure` in a file that imports both namespaces, which did not compile (CS0104), and the
+  new `Failure` would have met `Bead.Failure`. `beadc generate` takes the old `Bead/Protobuf/Options.cs` out where
+  `beadc.yaml` has `clean: true`. Otherwise the old file stays, still compiles, and is yours to delete. Code that
+  names one of these classes imports the new namespace.
 - On the TypeScript side, two client sides generated from two versions of one contract, at one revision, each
   write and read by their own codec over one client, as on the C# and Rust sides. The second's request was
   written, and its answer and notifications read, by the first's codec, so a field its version adds was lost

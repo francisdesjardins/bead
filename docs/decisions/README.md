@@ -304,6 +304,7 @@ that meets the Tenth Man:
   - A Rust `ServiceRouter` over a trait so an application can supply its own router.
   - A C# service manager that releases the types of copies it no longer holds, and their assemblies.
   - Two client sides of one Rust descriptor that read a notification once, whatever codec it holds.
+  - C# packages that depend on one another by their exact version.
 - [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md#ahead)
   - An Authentication Method for MQTT 5 enhanced authentication (§4.12).
   - EMQX played beside Mosquitto in a weekly job.

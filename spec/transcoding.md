@@ -470,7 +470,8 @@ failure's, the `problemTypes` its definitions give followed by its name in its s
 or by its number where the catalogue names none; and `about:blank` for an application failure whose
 definitions give no `problemTypes`, and for a failure of the gateway's own. Its `title` is the name
 or the number its `type` ends with, and the phrase RFC 9110 gives its status where its `type` is
-`about:blank` ([RFC 9457 §4.2.1](https://www.rfc-editor.org/rfc/rfc9457#section-4.2.1)).
+`about:blank` ([RFC 9457 §4.2.1](https://www.rfc-editor.org/rfc/rfc9457#section-4.2.1)). Section 7.8
+gives the `title` of a status that no item of section 7 names.
 
 7.4. `PAYLOAD_INVALID`'s problem holds, in `errors`, each violation its detail's reader reads
 (section 18.7 of `spec.md`), in their order, each an object of `detail`, its `message`, or the words
@@ -612,17 +613,21 @@ intermediary may write a body of its own over an error's, and section 12.4, item
 four as a call never tried, every other status of this table as a call that may have run. This is this
 document's rule, none of RFC 9110's. An HTTP client that retries may send a call again on 429 or a
 status of 500 or above before anything reads its problem, a `POST` among them, though
-[RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2) says it SHOULD NOT; a
-failure of a call that must not run twice SHOULD take a status below 500 other than 429.
+[RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2) says it SHOULD NOT, and some
+clients do on 409 too; a failure of a call that must not run twice SHOULD take a status below 500
+other than 409 and 429. A client or an intermediary that stops calling a server that fails may count
+429 and a status of 500 or above against it, whichever procedure answered so, and hold back the calls
+of every other; a failure an application meets often SHOULD take a status below 500 other than 429.
 
 A gateway MUST refuse, as it is built, a route table that gives a status to a code its catalogue does
 not hold, or a status outside 400 to 599; one whose response needs a field it does not write, 401,
 405, 407 or 426 ([RFC 9110 §15.5](https://www.rfc-editor.org/rfc/rfc9110#section-15.5)); or one a
-client may answer by sending its request again of itself, 408, 421 or 425
-([RFC 9110 §15.5.9](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.9) and
+client may answer by sending its request again of itself, 408, 417, 421 or 425
+([RFC 9110 §15.5.9](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.9),
+[§10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1) and
 [§15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20),
 [RFC 8470 §5.2](https://www.rfc-editor.org/rfc/rfc8470#section-5.2)). It takes any other, and the
-`title` of a status this section names none of is its number where its `type` is `about:blank`.
+`title` of a status no item of section 7 names is its number where its `type` is `about:blank`.
 
 ## 8. Notifications
 

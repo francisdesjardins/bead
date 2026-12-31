@@ -218,7 +218,7 @@ A protobuf message. Four ways:
   `json` alone carries a library it never calls, and the constrained C side has none to carry.
 - An optional module of its own, a `./protobuf` entry with a peer dependency and a C# project
   referencing Google.Protobuf: one more package on each side to version with the stock library's
-  releases, and the C# name `Bead.Protobuf` is the builder's options' namespace already.
+  releases.
 - A codec per message written whole in the generated file: the template repeats what each language
   does with a codec.
 - **The runtime takes two functions and makes the codec; generated code passes its stock library's.
@@ -1950,12 +1950,16 @@ one number a contract, every side's, moved together, as gRPC-Go's is its package
 route table, `GENERATED_CODE_SUPPORTS_VERSION_5` in `./transcoding` (`src/transcoding/routes.ts`)
 and `GeneratedCode.SupportsVersion5` beside it, and `bead::GENERATED_CODE_SUPPORTS_VERSION_5` under
 the Rust core's feature `gateway`, and 15 at the same three places where the table gives a failure an
-HTTP status, so a runtime that would answer that failure 400 fails the build
+HTTP status, so the build fails where the runtime's route table holds none
 ([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
 A generated file names the highest it needs: in TypeScript `void GENERATED_CODE_SUPPORTS_VERSION_11;`,
 in C# a private constant of its runtime's, `SupportsVersion11` say, and in Rust
 `const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;`, which fails with E0425 where the
-runtime lacks it. The
+runtime lacks it. On the C# side the constant is `Bead.Core`'s, and it says nothing of
+`Bead.Transcoding.Http`, a package of its own: one left at an earlier release beside a newer
+`Bead.Transcoding` builds, and its gateway answers each failure 400. So a project gives every package
+of Bead's one version. Packages that depend on one another by their exact version, so that NuGet names
+such a mix, are ahead. The
 counter moves only when generated code needs something the runtime did not have: 2 for the layer's
 options typed by the service, `IServiceClientOptions` and the client side's Bead client apart on the
 TypeScript side, `IServiceAdmissions<TService>`, `IServiceWindows<TService>`,
@@ -2087,6 +2091,7 @@ says; **each language after it** plays them alike.
 - A Rust `ServiceRouter` over a trait so an application can supply its own router.
 - A C# service manager that releases the types of copies it no longer holds, and their assemblies.
 - Two client sides of one Rust descriptor that read a notification once, whatever codec it holds.
+- C# packages that depend on one another by their exact version.
 
 ## The Tenth Man
 

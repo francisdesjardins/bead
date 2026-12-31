@@ -10,4 +10,4 @@ data: {}
 
 event: failure
 id: 4
-data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"https://example.com/problems/COUNTED"}
+data: {"code":2,"scope":"application","status":410,"title":"COUNTED","type":"https://example.com/problems/COUNTED"}
