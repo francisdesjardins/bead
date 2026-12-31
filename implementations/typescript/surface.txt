@@ -188,6 +188,7 @@
   HTTPTransportServer	src/transport/server-types.ts
   HealthStatus	src/health.ts
   IAccessRefusal	src/router/types.ts
+  IAccessTokenVerificationRequest	src/router/types.ts
   IAdmissionRequest	src/router/types.ts
   IBeforeRequest	src/router/types.ts
   ICallSession	src/router/types.ts
@@ -197,6 +198,7 @@
   IDestination	src/router/server-types.ts
   IDestinationOptions	src/router/server-types.ts
   IDestinationRegistration	src/router/server-types.ts
+  IElsewhereVerificationRequest	src/router/types.ts
   IGauges	src/transport/types.ts
   IHTTPServerLike	src/transport/server-types.ts
   IHTTPServerOptions	src/http/http-server.ts
@@ -433,6 +435,7 @@
   GenericError	src/transport/errors.ts
   HandedCredential	src/router/types.ts
   IAccessTokenAsk	src/credentials/authenticating.ts
+  IAccessTokenVerificationRequest	src/router/types.ts
   ICallSession	src/router/types.ts
   ICancelHeader	src/router/types.ts
   IChunkHeader	src/router/types.ts
@@ -441,6 +444,7 @@
   ICreditHeader	src/router/types.ts
   IDebugFilter	src/router/types.ts
   IElsewhereSession	src/router/types.ts
+  IElsewhereVerificationRequest	src/router/types.ts
   IFailure	src/router/types.ts
   IFailureHeader	src/router/types.ts
   IHandedRequestHeader	src/router/types.ts
@@ -514,6 +518,7 @@
   GenericError	src/transport/errors.ts
   HandedCredential	src/router/types.ts
   IAccessRefusal	src/router/types.ts
+  IAccessTokenVerificationRequest	src/router/types.ts
   IAdmissionRequest	src/router/types.ts
   IBeforeRequest	src/router/types.ts
   ICallSession	src/router/types.ts
@@ -529,6 +534,7 @@
   IDestinationOptions	src/router/server-types.ts
   IDestinationRegistration	src/router/server-types.ts
   IElsewhereSession	src/router/types.ts
+  IElsewhereVerificationRequest	src/router/types.ts
   IFailure	src/router/types.ts
   IFailureHeader	src/router/types.ts
   IGauges	src/transport/types.ts
@@ -829,6 +835,7 @@
   GenericError	src/transport/errors.ts
   HealthStatus	src/health.ts
   IAccessRefusal	src/router/types.ts
+  IAccessTokenVerificationRequest	src/router/types.ts
   IAdmissionRequest	src/router/types.ts
   IBeforeRequest	src/router/types.ts
   ICallSession	src/router/types.ts
@@ -838,6 +845,7 @@
   IDestination	src/router/server-types.ts
   IDestinationOptions	src/router/server-types.ts
   IDestinationRegistration	src/router/server-types.ts
+  IElsewhereVerificationRequest	src/router/types.ts
   IGauges	src/transport/types.ts
   IHealth	src/health.ts
   IHealthCheck	src/health.ts
@@ -1066,6 +1074,7 @@
   GenericError	src/transport/errors.ts
   HealthStatus	src/health.ts
   IAccessRefusal	src/router/types.ts
+  IAccessTokenVerificationRequest	src/router/types.ts
   IAdmissionRequest	src/router/types.ts
   IBeforeRequest	src/router/types.ts
   ICallSession	src/router/types.ts
@@ -1075,6 +1084,7 @@
   IDestination	src/router/server-types.ts
   IDestinationOptions	src/router/server-types.ts
   IDestinationRegistration	src/router/server-types.ts
+  IElsewhereVerificationRequest	src/router/types.ts
   IGauges	src/transport/types.ts
   IHealth	src/health.ts
   IHealthCheck	src/health.ts
@@ -1242,6 +1252,7 @@
   GenericError	src/transport/errors.ts
   HealthStatus	src/health.ts
   IAccessRefusal	src/router/types.ts
+  IAccessTokenVerificationRequest	src/router/types.ts
   IAdmissionRequest	src/router/types.ts
   IBeforeRequest	src/router/types.ts
   ICallSession	src/router/types.ts
@@ -1251,6 +1262,7 @@
   IDestination	src/router/server-types.ts
   IDestinationOptions	src/router/server-types.ts
   IDestinationRegistration	src/router/server-types.ts
+  IElsewhereVerificationRequest	src/router/types.ts
   IGauges	src/transport/types.ts
   IHealth	src/health.ts
   IHealthCheck	src/health.ts
@@ -2232,6 +2244,10 @@ src/router/types.ts IAccessRefusal
     readonly reason?: string | undefined
     readonly serviceId: ServiceId
     readonly stage: AccessRefusalStage
+src/router/types.ts IAccessTokenVerificationRequest
+  interface IAccessTokenVerificationRequest
+    readonly clientAddress?: ClientAddress | undefined
+    readonly token: string
 src/router/types.ts IAdmissionRequest
   interface IAdmissionRequest<Handle extends string = ConnectionHandle>
     readonly clientAddress?: ClientAddress | undefined
@@ -2289,8 +2305,8 @@ src/router/types.ts ICredentials
     readonly audiences?: readonly string[] | undefined
     readonly keys?: readonly IJwtKey[] | undefined
     readonly keySet?: IJwtKeySet | undefined
-    readonly verify?: | ((carried: string, signal: AbortSignal) => IElsewhereSession | undefined | PromiseLike<IElsewhereSession | undefined>) | undefined
-    readonly verifyAccessToken?: | ((token: string, signal: AbortSignal) => object | null | undefined | PromiseLike<object | null | undefined>) | undefined
+    readonly verify?: | ((request: IElsewhereVerificationRequest, signal: AbortSignal) => IElsewhereSession | undefined | PromiseLike<IElsewhereSession | undefined>) | undefined
+    readonly verifyAccessToken?: | ((request: IAccessTokenVerificationRequest, signal: AbortSignal) => object | null | undefined | PromiseLike<object | null | undefined>) | undefined
 src/router/types.ts ICreditHeader
   interface ICreditHeader
     callId: CallId
@@ -2324,6 +2340,10 @@ src/router/types.ts IElsewhereSession
     readonly data?: unknown
     readonly end?: number | undefined
     readonly id: string
+src/router/types.ts IElsewhereVerificationRequest
+  interface IElsewhereVerificationRequest
+    readonly clientAddress?: ClientAddress | undefined
+    readonly carried: string
 src/router/types.ts IFailure
   interface IFailure
     code: number
@@ -2669,6 +2689,7 @@ src/router/types.ts IServiceManagerServer
     once<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
 src/router/types.ts ISessionRequest
   interface ISessionRequest<Handle extends string = ConnectionHandle>
+    clientAddress?: ClientAddress | undefined
     connectionHandle: Handle
     header: Readonly<IRequestHeader>
 src/router/types.ts ISubscriber

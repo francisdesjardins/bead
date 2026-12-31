@@ -11,7 +11,9 @@ import { LIMIT_DEFAULTS } from '../src/envelope/constants';
 import { JWT_LIMIT_BYTES } from '../src/credentials/credentials';
 import type { IJwtKey } from '../src/credentials/jwt-verifier';
 import type {
+  IAccessTokenVerificationRequest,
   ICredentials,
+  IElsewhereVerificationRequest,
   IElsewhereSession,
   IJwtSetKey,
   RouterLimitsOptions,
@@ -104,8 +106,8 @@ const afterOn = <Value>(
  */
 export const interopVerifierOf = (
   clock: IClock
-): ((carried: string) => Promise<IElsewhereSession | undefined>) => {
-  return (carried) => {
+): ((request: IElsewhereVerificationRequest) => Promise<IElsewhereSession | undefined>) => {
+  return ({ carried }) => {
     const words =
       carried.slice(0, ELSEWHERE_SCHEME.length).toLowerCase() === ELSEWHERE_SCHEME
         ? carried.slice(ELSEWHERE_SCHEME.length)
@@ -153,8 +155,8 @@ const ACCESS_TOKEN_FAILING = /^FAIL(?:\.after-(?<after>[1-9][0-9]{0,9}))?$/u;
 /** The interop service's verifier of access tokens, on `clock`, as `credentials.accessToken` words it. */
 export const interopAccessTokenVerifierOf = (
   clock: IClock
-): ((token: string) => Promise<object | undefined>) => {
-  return (token) => {
+): ((request: IAccessTokenVerificationRequest) => Promise<object | undefined>) => {
+  return ({ token }) => {
     const holding = ACCESS_TOKEN_HOLDING.exec(token)?.groups;
     const failing = ACCESS_TOKEN_FAILING.exec(token)?.groups;
     const after = Number(holding?.['after'] ?? failing?.['after'] ?? 0) || undefined;

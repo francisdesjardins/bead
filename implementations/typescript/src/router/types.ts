@@ -1158,6 +1158,8 @@ export interface ICallAddress<Handle extends string = ConnectionHandle> {
  * credential it presents among it.
  */
 export interface ISessionRequest<Handle extends string = ConnectionHandle> {
+  /** The client's address read for this request, when its transport knows it (spec 15.1). */
+  clientAddress?: ClientAddress | undefined;
   connectionHandle: Handle;
   header: Readonly<IRequestHeader>;
 }
@@ -1261,6 +1263,22 @@ export interface IElsewhereSession {
   readonly id: string;
 }
 
+/** A carried credential as the application's verifier reads it (spec 13.11). */
+export interface IElsewhereVerificationRequest {
+  /** The client's address read for this request, when its transport knows it (spec 15.1). */
+  readonly clientAddress?: ClientAddress | undefined;
+  /** The credential its transport carried, whole. */
+  readonly carried: string;
+}
+
+/** An access token as the application's verifier reads it (spec 13.11). */
+export interface IAccessTokenVerificationRequest {
+  /** The client's address read for this request, when its transport knows it (spec 15.1). */
+  readonly clientAddress?: ClientAddress | undefined;
+  /** The token of a Bearer credential. */
+  readonly token: string;
+}
+
 /**
  * What a side resolves a request's `JWT` and `ELSEWHERE` with (spec 9.2, step 6): a `JWT`'s keys,
  * each with its issuer and its one algorithm, its audience, and the key set the side asks for the
@@ -1288,14 +1306,14 @@ export interface ICredentials {
    */
   readonly verify?:
     | ((
-        carried: string,
+        request: IElsewhereVerificationRequest,
         signal: AbortSignal
       ) => IElsewhereSession | undefined | PromiseLike<IElsewhereSession | undefined>)
     | undefined;
   /** The access token verifier: given the token of a `Bearer` credential, as `verify` is given any other. */
   readonly verifyAccessToken?:
     | ((
-        token: string,
+        request: IAccessTokenVerificationRequest,
         signal: AbortSignal
       ) => object | null | undefined | PromiseLike<object | null | undefined>)
     | undefined;

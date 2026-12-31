@@ -1904,7 +1904,7 @@ test.describe('createServiceServer', () => {
       { transport },
       {
         credentials: {
-          verify: (carried) => {
+          verify: ({ carried }) => {
             return Promise.resolve({ data: carried, id: carried });
           },
         },

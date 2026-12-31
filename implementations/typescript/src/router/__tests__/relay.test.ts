@@ -898,7 +898,7 @@ test("lends its connection's session to a call it forwards after a call of its o
     {
       credentials: {
         audiences: ['api'],
-        verifyAccessToken: (token) => {
+        verifyAccessToken: ({ token }) => {
           expect(token).toBe('relay');
 
           return { aud: 'api', exp: clock.Date.now() / 1000 + 600, iss: issuer, sub: token };

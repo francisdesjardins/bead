@@ -4,11 +4,12 @@ import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { createHTTPClient, type HTTPClient } from '../http-client';
 import { createWebSocketClient } from '../../websocket/websocket-client';
 import { envelopeOf } from '../../router/__tests__/fixtures';
-import { EnvelopeKind } from '../../envelope/constants';
+import { CredentialScheme, EnvelopeKind } from '../../envelope/constants';
+import { AUTHENTICATE } from '../../envelope/authenticate';
 import type { IProcedure } from '../../router/types';
 import type {
   HTTPTransportServer,
@@ -32,6 +33,14 @@ import {
   type IAccessRefusal,
 } from '../http-server';
 import { createWebSocketServer } from '../../websocket/websocket-server';
+import { createHTTPTransportServer } from '../http-transport-server';
+import { createWebSocketTransportServer } from '../../websocket/websocket-transport-server';
+import { createClient } from '../../client';
+import { createMemoryTransportClient } from '../../memory/memory-transport-client';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
+import { createRouterServer } from '../../router/router-server';
+import { createServiceManager } from '../../service/service-manager';
+import type { ClientAddress } from '../../transport/types';
 import { expectAtRest } from '../../__tests__/fixtures';
 
 // helpers
@@ -809,4 +818,132 @@ test('gives the HTTP client address to its admission and resolver', async () => 
   const actual = await client.services.getRequest(echo, { serializer: text })('');
 
   expect(JSON.parse(actual)).toEqual(address);
+});
+
+const checkCredentialAddress = async (
+  hook: 'session' | 'elsewhere' | 'bearer' | 'authenticate'
+) => {
+  const carried = hook === 'bearer' ? 'Bearer outside' : 'Interop outside';
+  const forwarded = '203.0.113.9';
+  await using http = createHTTPTransportServer({ trustedProxies: [host] });
+  await using websocket = createWebSocketTransportServer({ WebSocketServer });
+  await using memory = createMemoryTransportServer();
+  await using httpClient = createHTTPClient({
+    transport: {
+      fetch: (url, init) => {
+        return fetch(url, {
+          body: init.body ?? null,
+          headers: {
+            ...init.headers,
+            ...(init.body?.byteLength ? { 'x-forwarded-for': forwarded } : {}),
+          },
+          keepalive: init.keepalive ?? false,
+          method: init.method,
+          redirect: init.redirect,
+          signal: init.signal ?? null,
+        });
+      },
+    },
+  });
+  await using websocketClient = createWebSocketClient({ transport: { WebSocket } });
+  await using memoryClient = createClient({ transport: createMemoryTransportClient() });
+  const httpPort = (await http.start({ address: host, findOpenPort: true })).port;
+  const webSocketPort = (await websocket.start({ address: host, findOpenPort: true })).port;
+
+  await memory.start();
+
+  for (const { address, client, connect, transport } of [
+    {
+      address: { address: forwarded, kind: 'ip' },
+      client: httpClient,
+      connect: () => {
+        return httpClient.connect({ host, port: httpPort });
+      },
+      transport: http,
+    },
+    {
+      address: { address: host, kind: 'ip' },
+      client: websocketClient,
+      connect: () => {
+        return websocketClient.connect({
+          host,
+          port: webSocketPort,
+          ...(hook === 'elsewhere' || hook === 'bearer' ? { credential: carried } : {}),
+        });
+      },
+      transport: websocket,
+    },
+    {
+      address: undefined,
+      client: memoryClient,
+      connect: () => {
+        return memoryClient.connect({ server: memory });
+      },
+      transport: memory,
+    },
+  ]) {
+    const seen: (ClientAddress | undefined)[] = [];
+    using router = createRouterServer(transport, {
+      credentials: {
+        verify: (request) => {
+          expect(request.carried).toBe(carried);
+          seen.push(request.clientAddress);
+
+          return undefined;
+        },
+        verifyAccessToken: (request) => {
+          expect(request.token).toBe('outside');
+          seen.push(request.clientAddress);
+
+          return undefined;
+        },
+      },
+      sessionOf: (request) => {
+        seen.push(request.clientAddress);
+
+        return undefined;
+      },
+    });
+    createServiceManager(router).getRequestResolver(echo, { serializer: text })(
+      (request, response) => {
+        return response(request.payload);
+      }
+    );
+
+    await connect();
+    const request = client.services.getRequest(echo, { serializer: text });
+
+    if (hook === 'session') {
+      expect(await request('echo')).toBe('echo');
+    } else if (hook === 'authenticate') {
+      await expect(
+        client.router.request(encoder.encode('Bearer outside'), {
+          options: { timeout: 5_000 },
+          procedure: AUTHENTICATE,
+        })
+      ).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
+    } else {
+      await expect(
+        request('echo', { credential: { carried, scheme: CredentialScheme.ELSEWHERE } })
+      ).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
+    }
+
+    expect(seen).toEqual([address]);
+  }
+};
+
+test('gives the session provider the client address read for the call', async () => {
+  await checkCredentialAddress('session');
+});
+
+test('gives the elsewhere verifier the client address read for the call', async () => {
+  await checkCredentialAddress('elsewhere');
+});
+
+test('gives the access token verifier the client address read for the call', async () => {
+  await checkCredentialAddress('bearer');
+});
+
+test('gives the authentication verifier the client address read for the call', async () => {
+  await checkCredentialAddress('authenticate');
 });

@@ -132,7 +132,9 @@ export type {
   ICallSession,
   ICancelHeader,
   ICredentialRefused,
+  IAccessTokenVerificationRequest,
   ICredentials,
+  IElsewhereVerificationRequest,
   IElsewhereSession,
   IJwtKeySet,
   IJwtSetKey,
@@ -408,7 +410,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     request: ISessionRequest<TransportServerConnectionHandle> & ITransportCarried,
     signal: AbortSignal
   ): ReturnType<SessionOf<TransportServerConnectionHandle>> => {
-    const { connectionHandle, header, sessionCameIn, transportCredential } = request;
+    const { clientAddress, connectionHandle, header, sessionCameIn, transportCredential } = request;
     const { credential, destinationId } = header;
 
     if (
@@ -425,7 +427,14 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       const session = authentications.has(connectionHandle)
         ? authenticatedOf(connectionHandle, credential)
         : sessionCameIn === undefined
-          ? options?.sessionOf?.({ connectionHandle, header }, signal)
+          ? options?.sessionOf?.(
+              {
+                ...(clientAddress === undefined ? {} : { clientAddress }),
+                connectionHandle,
+                header,
+              },
+              signal
+            )
           : sessionCameIn(credential);
 
       // an OPAQUE no session holds on its connection is refused for its session (spec 13.12)
@@ -445,6 +454,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       .resolve(
         {
           ...(destinationId === undefined ? {} : { audience: relay.audiences() }),
+          clientAddress,
           credential,
           onRefused: (reason) => {
             refused = reason;
@@ -625,6 +635,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     core.registerProtocolResolver(
       Object.assign(
         async ({
+          clientAddress,
           connectionHandle,
           header,
           payload,
@@ -642,12 +653,15 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
             );
           }
 
-          const session = await credentials.resolveAccessToken(token, {
-            onRefused: (reason) => {
-              refused = reason;
-            },
-            signal,
-          });
+          const session = await credentials.resolveAccessToken(
+            { token, ...(clientAddress === undefined ? {} : { clientAddress }) },
+            {
+              onRefused: (reason) => {
+                refused = reason;
+              },
+              signal,
+            }
+          );
 
           if (signal.aborted) {
             return undefined;

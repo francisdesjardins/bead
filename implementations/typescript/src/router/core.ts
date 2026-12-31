@@ -1525,6 +1525,7 @@ export const createRouterCore = <Handle extends string>(
     const carried =
       header.credential?.scheme === CredentialScheme.ELSEWHERE ? transportCredential : undefined;
     const came = {
+      ...(clientAddress === undefined ? {} : { clientAddress }),
       connectionHandle,
       header,
       ...(sessionCameIn === undefined ? {} : { sessionCameIn }),

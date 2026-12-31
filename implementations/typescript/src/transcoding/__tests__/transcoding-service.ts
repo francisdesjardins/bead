@@ -65,7 +65,7 @@ export const startTranscoding = async (
     { transport: joinTransports([memory]) },
     {
       credentials: {
-        verify: (carried) => {
+        verify: ({ carried }) => {
           if (carried === 'Bearer reader') {
             return { id: 'reader' };
           }

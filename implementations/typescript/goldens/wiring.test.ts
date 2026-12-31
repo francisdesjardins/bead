@@ -224,7 +224,7 @@ test('a wired server given a verifier answers an ELSEWHERE call and counts it in
   const registry = createMetricsRegistry();
   const server = {
     credentials: {
-      verify: (carried: string) => {
+      verify: ({ carried }: { carried: string }) => {
         return carried === CARRIED ? { id: 'ada' } : undefined;
       },
     },

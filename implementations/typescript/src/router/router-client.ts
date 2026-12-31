@@ -98,7 +98,9 @@ export type {
   ICancelHeader,
   IChunkHeader,
   ICreditHeader,
+  IAccessTokenVerificationRequest,
   ICredentials,
+  IElsewhereVerificationRequest,
   IDebugFilter,
   IElsewhereSession,
   IFailure,
@@ -461,12 +463,12 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       },
       // a command runs in the session this client learned, as a request runs in its connection's;
       // one presenting a JWT or an ELSEWHERE, in the credential's session it resolves to
-      sessionOf: ({ header, transportCredential }, signal) => {
+      sessionOf: ({ clientAddress, header, transportCredential }, signal) => {
         const { credential } = header;
 
         return credential?.scheme === CredentialScheme.JWT ||
           credential?.scheme === CredentialScheme.ELSEWHERE
-          ? credentials.resolve({ credential, transportCredential }, signal)
+          ? credentials.resolve({ clientAddress, credential, transportCredential }, signal)
           : connectionSessionOf(credential, { token: sessionToken });
       },
       isTracing: () => {

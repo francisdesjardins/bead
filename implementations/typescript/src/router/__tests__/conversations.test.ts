@@ -182,7 +182,7 @@ test("the interop service's ELSEWHERE verifier holds, refuses and fails each val
 
     let outcome: unknown = 'pending';
 
-    void Promise.resolve(verify!(carried, signal)).then(
+    void Promise.resolve(verify!({ carried }, signal)).then(
       (session) => {
         outcome =
           session === undefined

@@ -99,7 +99,7 @@ const fed = async (
         verifyAccessToken:
           options?.withoutVerifier === true
             ? undefined
-            : async (token) => {
+            : async ({ token }) => {
                 options?.onVerify?.(token);
 
                 if (isFirst) {

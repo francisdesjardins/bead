@@ -4363,7 +4363,7 @@ test.describe('broker participant', () => {
           limits,
           credentials: {
             audiences: ['api'],
-            verifyAccessToken: (token) => {
+            verifyAccessToken: ({ token }) => {
               verified = token.length;
 
               return {

@@ -274,7 +274,7 @@ test.describe('createMemoryTransportClient', () => {
     await using caller = createMemoryTransportClient();
     using router = createRouterServer(transport, {
       credentials: {
-        verify: (given) => {
+        verify: ({ carried: given }) => {
           return given === carried ? { data: 'ada', id: 'ada' } : undefined;
         },
       },

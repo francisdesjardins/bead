@@ -1735,7 +1735,7 @@ test.describe('createCredentialResolver', () => {
     const controller = new AbortController();
     const resolver = createCredentialResolver(
       {
-        verify: (carried, signal) => {
+        verify: ({ carried }, signal) => {
           asked.push([carried, signal]);
 
           return Promise.resolve({ data: { sub: 'ada' }, id: 'ada' });
@@ -1764,7 +1764,7 @@ test.describe('createCredentialResolver', () => {
     const thrown = new Error('this verifier fails, on purpose');
     const resolver = createCredentialResolver(
       {
-        verify: (carried) => {
+        verify: ({ carried }) => {
           if (carried === 'throws') {
             throw thrown;
           }
@@ -1800,7 +1800,7 @@ test.describe('createCredentialResolver', () => {
     ];
     const resolver = createCredentialResolver(
       {
-        verify: (carried) => {
+        verify: ({ carried }) => {
           return Promise.resolve(sessions[Number(carried)] as { id: string });
         },
       },
@@ -1826,7 +1826,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const resolver = createCredentialResolver(
       {
-        verify: (carried) => {
+        verify: ({ carried }) => {
           return Promise.resolve({ data: carried, end: NOW + Number(carried), id: 'ada' });
         },
       },

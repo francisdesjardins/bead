@@ -3279,7 +3279,7 @@ test.describe('createRouterServer, credentials', () => {
     const now = clock.Date.now();
     const settling = new Map<string, PromiseWithResolvers<IElsewhereSession | undefined>>();
     const { carry, deliver, errors, router, sent } = createVerifying(
-      (carried) => {
+      ({ carried }) => {
         const resolution = Promise.withResolvers<IElsewhereSession | undefined>();
 
         settling.set(carried, resolution);
@@ -3384,7 +3384,7 @@ test.describe('createRouterServer, credentials', () => {
       clock,
       credentials: {
         audiences: [AUDIENCE],
-        verifyAccessToken: (token) => {
+        verifyAccessToken: ({ token }) => {
           return Promise.resolve({
             aud: AUDIENCE,
             exp: NOW / 1_000 + (token === 'initial' ? 600 : sooner / 1_000),
@@ -3435,10 +3435,10 @@ test.describe('createRouterServer, credentials', () => {
       clock,
       credentials: {
         audiences: [AUDIENCE],
-        verify: (carried) => {
+        verify: ({ carried }) => {
           return Promise.resolve({ data: { sub: carried }, end: NOW + 300_000, id: carried });
         },
-        verifyAccessToken: (token) => {
+        verifyAccessToken: ({ token }) => {
           return Promise.resolve({
             aud: AUDIENCE,
             exp: NOW / 1_000 + 600,
@@ -3555,13 +3555,13 @@ test.describe('createRouterServer, credentials', () => {
         clock,
         credentials: {
           audiences: [AUDIENCE],
-          verify: (carried) => {
+          verify: ({ carried }) => {
             checked.push('elsewhere ' + carried);
 
             return Promise.resolve({ id: 'ada' });
           },
           verifyAccessToken: hasAccessVerifier
-            ? (token) => {
+            ? ({ token }) => {
                 checked.push('access ' + token);
 
                 return Promise.resolve({
@@ -3715,7 +3715,7 @@ test.describe('createRouterServer, credentials', () => {
 
   test('asks verify once per request with exactly what its transport carried and a live signal, never for none, OPAQUE or an ELSEWHERE that carried nothing', async () => {
     const asked: unknown[] = [];
-    const { carry, deliver, router, sent } = createVerifying((carried, signal) => {
+    const { carry, deliver, router, sent } = createVerifying(({ carried }, signal) => {
       asked.push([carried, signal.aborted]);
 
       return Promise.resolve({ data: carried, id: carried });
@@ -3772,7 +3772,7 @@ test.describe('createRouterServer, credentials', () => {
   });
 
   test('resolves an ELSEWHERE whose verifier settles at once in a later turn, answering a request presenting none delivered behind it first', async () => {
-    const { carry, deliver, router, sent } = createVerifying((carried) => {
+    const { carry, deliver, router, sent } = createVerifying(({ carried }) => {
       return { data: carried, id: carried };
     });
 
@@ -3831,7 +3831,7 @@ test.describe('createRouterServer, credentials', () => {
   });
 
   test('answers a verifier that throws at once PROCEDURE_FAILED, and reports it as one that rejects, never SESSION_REQUIRED', async () => {
-    const { carry, errors, router, sent } = createVerifying((carried) => {
+    const { carry, errors, router, sent } = createVerifying(({ carried }) => {
       if (carried === 'throws') {
         throw new Error('this verifier throws');
       }
@@ -4131,7 +4131,7 @@ test.describe('createRouterServer, credentials', () => {
     const end = Date.now() + 3_600_000;
     using router = createRouterServer(transport, {
       credentials: {
-        verify: (carried) => {
+        verify: ({ carried }) => {
           return Promise.resolve({ data: { name: carried }, end, id: carried });
         },
       },
@@ -4180,7 +4180,7 @@ test.describe('createRouterServer, credentials', () => {
     const { carry, deliver, sent, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
       credentials: {
-        verify: (carried) => {
+        verify: ({ carried }) => {
           return Promise.resolve({ data: carried, id: carried });
         },
       },
@@ -4633,7 +4633,7 @@ test.describe('createRouterServer, credentials', () => {
       credentials: {
         audiences: [AUDIENCE],
         keys: [KEY, { ...KEY, issuer: otherIssuer }],
-        verify: (carried) => {
+        verify: ({ carried }) => {
           return Promise.resolve({ data: carried, id: carried });
         },
       },
@@ -4836,7 +4836,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
         audiences: [AUDIENCE],
         keys: [KEY],
         keySet,
-        verify: (carried) => {
+        verify: ({ carried }) => {
           const resolution = Promise.withResolvers<IElsewhereSession | undefined>();
 
           settling.set(carried, resolution);
@@ -8384,7 +8384,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
           clock,
           credentials: {
             audiences: ['api'],
-            verifyAccessToken: (token) => {
+            verifyAccessToken: ({ token }) => {
               if (situation === 'authentication-makes-none') {
                 return Promise.resolve(undefined);
               }
@@ -8845,7 +8845,7 @@ test.describe('createRouterServer, within a telling', () => {
     const { carry, open, sent, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
       credentials: {
-        verify: (carried) => {
+        verify: ({ carried }) => {
           return Promise.resolve({ id: carried });
         },
       },
@@ -8988,7 +8988,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       credentials: {
         audiences: [AUDIENCE],
         keys: [KEY],
-        verify: (carried) => {
+        verify: ({ carried }) => {
           const [id = '', end] = carried.split(':');
 
           return Promise.resolve({ data: carried, end: started + Number(end), id });

@@ -3334,7 +3334,7 @@ test.describe('createRouterClient', () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport, {
         credentials: {
-          verify: (carried) => {
+          verify: ({ carried }) => {
             return Promise.resolve({ data: { sub: carried }, id: carried });
           },
         },
@@ -3388,7 +3388,7 @@ test.describe('createRouterClient', () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport, {
         credentials: {
-          verify: (carried) => {
+          verify: ({ carried }) => {
             return Promise.resolve({ data: { sub: carried }, id: carried });
           },
         },

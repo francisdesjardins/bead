@@ -4,6 +4,7 @@
 
 import type { IClock, TimeoutId } from '../runtime/clock';
 import { ProgrammerError, TimeoutError, toCancelError } from '../transport/errors';
+import type { ClientAddress } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
 import { CredentialScheme } from '../envelope/constants';
 import { CapacityError } from '../failures/errors';
@@ -20,7 +21,9 @@ import {
 import type {
   Credential,
   DefaultCredential,
+  IAccessTokenVerificationRequest,
   ICredentialSession,
+  IElsewhereVerificationRequest,
   ICredentials,
   IJwtKeySet,
   IRouterLimits,
@@ -35,6 +38,7 @@ export interface ICredentialRequest {
    * holds, those of its destinations, when given.
    */
   audience?: string | readonly string[] | undefined;
+  clientAddress?: ClientAddress | undefined;
   credential: Credential;
   /**
    * Hears why a credential that does not hold was refused, in the one word an access refused tells
@@ -48,7 +52,7 @@ export interface ICredentialRequest {
 /** What a side resolves a `JWT` and an `ELSEWHERE` with, built from its credentials. */
 export interface ICredentialResolver {
   resolveAccessToken(
-    token: string,
+    request: IAccessTokenVerificationRequest,
     options: { onRefused?: ((reason: string) => void) | undefined; signal: AbortSignal }
   ): Promise<ICredentialSession | undefined>;
   /** The credential schemes it takes besides `OPAQUE`: a `JWT`, an `ELSEWHERE`, as it was given. */
@@ -728,19 +732,23 @@ export const createCredentialResolver = (
 
   // ! a verifier that throws as it is asked fails as one that rejects: this function is async
   const resolveElsewhere = async (
-    carried: string,
+    request: IElsewhereVerificationRequest,
     {
       onRefused,
       signal,
     }: { onRefused: ((reason: string) => void) | undefined; signal: AbortSignal }
   ): Promise<ICredentialSession | undefined> => {
+    const { carried, clientAddress } = request;
     const token = verifyAccessToken === undefined ? undefined : bearerTokenOf(carried);
 
     if (token !== undefined) {
-      return resolveAccessToken(token, { onRefused, signal });
+      return resolveAccessToken(
+        { token, ...(clientAddress === undefined ? {} : { clientAddress }) },
+        { onRefused, signal }
+      );
     }
 
-    const session: unknown = await verify?.(carried, signal);
+    const session: unknown = await verify?.(request, signal);
 
     if (session === undefined) {
       return (onRefused?.('verifier'), undefined);
@@ -779,10 +787,10 @@ export const createCredentialResolver = (
 
   // * an access token's session, read of its claims as its verifier gives them (spec 13.11)
   const resolveAccessToken: ICredentialResolver['resolveAccessToken'] = async (
-    token,
+    request,
     { onRefused, signal }
   ) => {
-    const claims = (await verifyAccessToken?.(token, signal)) as
+    const claims = (await verifyAccessToken?.(request, signal)) as
       | Record<string, unknown>
       | null
       | undefined;
@@ -821,7 +829,10 @@ export const createCredentialResolver = (
     takesJwt,
 
     resolveAccessToken,
-    resolve: ({ audience: relayed, credential, onRefused, transportCredential }, signal) => {
+    resolve: (
+      { audience: relayed, clientAddress, credential, onRefused, transportCredential },
+      signal
+    ) => {
       if (credential.scheme === CredentialScheme.JWT && 'token' in credential) {
         return resolveJwt(credential.token, {
           audiences: relayed ?? audiences ?? [],
@@ -831,7 +842,13 @@ export const createCredentialResolver = (
       }
 
       if (credential.scheme === CredentialScheme.ELSEWHERE && transportCredential !== undefined) {
-        return resolveElsewhere(transportCredential, { onRefused, signal });
+        return resolveElsewhere(
+          {
+            carried: transportCredential,
+            ...(clientAddress === undefined ? {} : { clientAddress }),
+          },
+          { onRefused, signal }
+        );
       }
 
       return Promise.resolve(undefined);
