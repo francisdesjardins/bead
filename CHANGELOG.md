@@ -20,6 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** Carried credential and access token verifiers receive a request with the credential and the
+  client's address. Update callbacks to read the credential from that request. Session lookup and both
+  verifiers read the same optional address as an admission.
+
 - On the TypeScript side, two client sides generated from two versions of one contract, at one revision, each
   write and read by their own codec over one client, as on the C# and Rust sides. The second's request was
   written, and its answer and notifications read, by the first's codec, so a field its version adds was lost

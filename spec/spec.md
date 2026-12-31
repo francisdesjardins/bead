@@ -1705,9 +1705,10 @@ broker's participant, its id and its adapter's type. Over HTTP it is its exchang
 over an in-memory transport the one its client gave as it connected, if any (section 15.13); over a
 broker its peer participant, its id proven as it opened, with no port (section 15.18). Over a Web
 Worker there is none. A transport that does not know its client's address MUST hand none, never a
-name in its place. The router gives the address as it came to the request's admission and to its
-resolver, and an access refused names it (section 13.12). A transport may carry a credential beside
-an envelope, both ways: it hands the router what it carried with an envelope it took, and carries
+name in its place. The router gives the address as it came to the application's credential
+verifier, including when it verifies an authentication, and to the application's session lookup.
+The admission and the resolver receive that same address. An access refused names it (section
+13.12). A transport may carry a credential beside an envelope, both ways: it hands the router what it carried with an envelope it took, and carries
 what the router gives it with one it sends. An empty credential is none, and no field is written for
 it. That credential is what a request presenting `ELSEWHERE` stands for
 (section 9.2, step 6), and nothing else: a request that presents none, `OPAQUE` or a `JWT` resolves

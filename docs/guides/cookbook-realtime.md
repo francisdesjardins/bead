@@ -29,7 +29,7 @@ const server = createServer(
   {
     credentials: {
       audiences: [audience],
-      verifyAccessToken: async (token) => {
+      verifyAccessToken: async ({ token }) => {
         try {
           return (await jwtVerify(token, keys, { audience, issuer })).payload;
         } catch (reason) {
@@ -68,10 +68,10 @@ var server = new Server<string>(serverTransport, new ServerOptions
     Credentials = new Credentials
     {
         Audiences = [audience],
-        VerifyAccessToken = async (token, cancellationToken) =>
+        VerifyAccessToken = async (request, cancellationToken) =>
         {
             await parameters.ConfigurationManager.GetBaseConfigurationAsync(cancellationToken);
-            var verified = await handler.ValidateTokenAsync(token, parameters);
+            var verified = await handler.ValidateTokenAsync(request.Token, parameters);
 
             return verified.IsValid ? ClaimsOf((JsonWebToken)verified.SecurityToken) : null;
         },
@@ -100,10 +100,10 @@ returns the checked claims or none and reports an issuer lookup failure as an er
 ```rust
 let mut credentials = Credentials::default();
 credentials.audiences = vec![audience.to_owned()];
-credentials.verify_access_token = Some(AccessTokenVerifier::new(move |token, _signal| {
+credentials.verify_access_token = Some(AccessTokenVerifier::new(move |request, _signal| {
     let keys = Arc::clone(&keys);
 
-    async move { Ok(keys.verify(&token).await?) }
+    async move { Ok(keys.verify(&request.token).await?) }
 }));
 
 let mut options = ClientOptions::default();
@@ -905,7 +905,7 @@ For an `ELSEWHERE`, in three:
 // src/tickets.ts: the server's `credentials`
 export const ticketCredentials = (tickets: ITickets): ICredentials => {
   return {
-    verify: async (carried, signal) => {
+    verify: async ({ carried }, signal) => {
       const ticket = await tickets.find(carried, signal);
 
       // * a ticket withdrawn is refused from then on

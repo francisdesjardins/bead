@@ -5,6 +5,7 @@ AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [reco
 AccessRefusalStage	AccessRefusalStage [choice]	AccessRefusalStage [choice]	AccessRefusalStage [choice]	same
 AccessTokenAsk	IAccessTokenAsk [record]	AccessTokenAsk [record]	AccessTokenAsk [record]	same
 AccessTokenProvider	AccessTokenProvider [function type]	-	AccessTokenProvider [record]	rendered: callable (0044)
+AccessTokenVerificationRequest	IAccessTokenVerificationRequest [record]	AccessTokenVerificationRequest [record]	AccessTokenVerificationRequest [record]	same
 AccessTokenVerifier	-	-	AccessTokenVerifier [record]	own: the function's type the Rust side's credentials take, which the other sides write in place (0044)
 ActivityListener	-	-	ActivityListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 AdmissionFailure	AdmissionFailure [record]	AdmissionFailure [record]	-	same
@@ -99,6 +100,7 @@ DisconnectError	DisconnectError [record]	DisconnectException [record]	CallError:
 DroppedListener	-	-	DroppedListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 DurationRefusal	-	-	DurationRefusal [choice]	own: a Result's error, where the other sides throw (0044)
 ElsewhereSession	IElsewhereSession [record]	ElsewhereSession [record]	ElsewhereSession [record]	same
+ElsewhereVerificationRequest	IElsewhereVerificationRequest [record]	ElsewhereVerificationRequest [record]	ElsewhereVerificationRequest [record]	same
 EnvelopeFlag	-	EnvelopeFlags [choice]	EnvelopeFlag [choice]	rendered: flags (0007, 0044)
 EnvelopeHeader	EnvelopeHeader [choice]	IEnvelopeHeader [record]	EnvelopeHeader [choice]	same
 EnvelopeKind	EnvelopeKind [choice]	EnvelopeKind [choice]	EnvelopeKind [choice]	same
