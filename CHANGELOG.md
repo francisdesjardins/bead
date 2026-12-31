@@ -18,11 +18,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `beadc breaking` finds a status that moved, appeared or went, by `HTTP_FAILURE_SAME_STATUS`. A route table
   that gives a status needs this version of the library: it names the contract 15 of the generated code, which
   an earlier library lacks, and the build fails. On the C# side, raise Bead's packages together: a project that
-  raises `Bead.Transcoding` and leaves `Bead.Transcoding.Http` builds, and its gateway still answers 400. The
+  raises `Bead.Transcoding` and leaves `Bead.Transcoding.Http` restores with the warning NU1608, and its gateway
+  still answers 400. The
   spec's companion, `spec/transcoding.md`, is at 0.15.0.
 
 ### Changed
 
+- **Breaking:** each of Bead's C# packages takes the others at its own version alone, `[X.Y.Z]`, where it took
+  that version or a later one. A project that mixes two releases built with no word of it. NuGet names the mix as
+  it restores: NU1605 or NU1107, an error, or NU1608, a warning, where the package you raised is one that another
+  needs.
 - **Breaking:** on the C# side, beadc writes the classes of `bead/options.proto` in the namespace
   `Bead.Protobuf.Options`, and the file to `Bead/Protobuf/Options/Options.cs`. In `Bead.Protobuf`, their
   `Procedure` met `Bead.Procedure` in a file that imports both namespaces, which did not compile (CS0104), and the

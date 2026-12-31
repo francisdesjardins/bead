@@ -74,30 +74,7 @@ jobs:
       - name: Each archive's version, then the SHA-256 sums
         run: |
           test "$(tar -xOf "$RUNNER_TEMP/packages/francisdesjardins-bead-${TAG#v}.tgz" package/package.json | jq -r .version)" = "${TAG#v}"
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          from xml.etree import ElementTree as ET
-          from zipfile import ZipFile
-
-          packages = sorted((Path(os.environ['RUNNER_TEMP']) / 'packages').glob('*.nupkg'))
-          if not packages:
-              raise SystemExit('no C# packages')
-          for package in packages:
-              with ZipFile(package) as archive:
-                  names = [name for name in archive.namelist() if name.endswith('.nuspec')]
-                  if len(names) != 1:
-                      raise SystemExit(f'{package.name}: one nuspec is due')
-                  metadata = ET.fromstring(archive.read(names[0]))
-                  identifier = metadata.find('.//{*}metadata/{*}id').text
-                  # ! the ID is qualified by its owner (0008): NuGet has no scopes
-                  if not identifier.startswith('FrancisDesjardins.Bead.'):
-                      raise SystemExit(f'{package.name}: ID {identifier} is not FrancisDesjardins.Bead.*')
-                  version = metadata.find('.//{*}metadata/{*}version').text
-                  if version != os.environ['TAG'][1:]:
-                      raise SystemExit(f'{package.name}: version {version} differs from the tag')
-                  print(f'{package.name}: {version}')
-          PY
+          node tools/check-packages.mjs "$RUNNER_TEMP/packages" "${TAG#v}"
           cd "$RUNNER_TEMP/packages"
           sha256sum -- *.tgz *.nupkg > SHA256SUMS
           sha256sum --check SHA256SUMS

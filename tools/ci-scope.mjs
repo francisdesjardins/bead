@@ -351,6 +351,16 @@ export const RULES = Object.freeze([
     areas: ['commits', ...BUILDER_SOURCE, 'rust'],
   },
   {
+    why: "a zip's files, which protoc's download and the check of the C# packages read",
+    patterns: tool('zip'),
+    areas: ['commits', ...BUILDER_SOURCE, 'rust'],
+  },
+  {
+    why: 'the C# packages held to their release, which check-init packs too',
+    patterns: tool('check-packages'),
+    areas: ['commits', 'init'],
+  },
+  {
     why: 'the spec and its conformance files, which every side reads',
     patterns: ['spec/**'],
     areas: AREAS,

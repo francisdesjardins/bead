@@ -1,0 +1,15 @@
+<Project>
+  <!-- Bead's packages are of one release: each depends on its siblings by their exact version, so that
+       NuGet names a mix of two releases, NU1608, where a minimum version lets it build in silence.
+       ! the item is one of the pack's own, which no option of NuGet's sets: a pack is read back, its
+       .nuspec's dependencies `[X.Y.Z]`, as the SDK moves -->
+  <Target Name="PinSiblings" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_SiblingVersion Include="@(_ProjectReferencesWithVersions)">
+        <ProjectVersion>[%(_ProjectReferencesWithVersions.ProjectVersion)]</ProjectVersion>
+      </_SiblingVersion>
+      <_ProjectReferencesWithVersions Remove="@(_ProjectReferencesWithVersions)" />
+      <_ProjectReferencesWithVersions Include="@(_SiblingVersion)" />
+    </ItemGroup>
+  </Target>
+</Project>

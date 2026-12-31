@@ -1958,8 +1958,9 @@ in C# a private constant of its runtime's, `SupportsVersion11` say, and in Rust
 runtime lacks it. On the C# side the constant is `Bead.Core`'s, and it says nothing of
 `Bead.Transcoding.Http`, a package of its own: one left at an earlier release beside a newer
 `Bead.Transcoding` builds, and its gateway answers each failure 400. So a project gives every package
-of Bead's one version. Packages that depend on one another by their exact version, so that NuGet names
-such a mix, are ahead. The
+of Bead's one version. Each package takes the others at its exact version, `[X.Y.Z]`, so NuGet names such
+a mix as it restores: a warning, NU1608, where the gateway is the earlier one, and an error, NU1605 or
+NU1107, for the other mixes. The
 counter moves only when generated code needs something the runtime did not have: 2 for the layer's
 options typed by the service, `IServiceClientOptions` and the client side's Bead client apart on the
 TypeScript side, `IServiceAdmissions<TService>`, `IServiceWindows<TService>`,

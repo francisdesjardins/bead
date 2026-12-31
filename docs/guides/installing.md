@@ -155,8 +155,9 @@ The eight packages are:
 - `FrancisDesjardins.Bead.Transport.Mqtt`
 - `FrancisDesjardins.Bead.Transport.Amqp`
 
-Give every Bead package in your project the same version, and raise them together. NuGet lets you raise one
-alone, and the project can still build with a gateway older than its generated code.
+Give every Bead package in your project the same version, and raise them together. Each package takes
+the others at its own version alone, so a restore tells you of a mix. Treat NU1608 as an error: the project
+can still build with a gateway older than its generated code.
 
 When a restore goes wrong, the code says why:
 
@@ -166,6 +167,9 @@ When a restore goes wrong, the code says why:
 | NU1102 | You asked for a version above the folder's.                                                                            |
 | NU1403 | A package is not the one your `packages.lock.json` holds.                                                              |
 | NU1603 | You asked for a version below the folder's and got the folder's. A warning, or an error under `TreatWarningsAsErrors`. |
+| NU1107 | Two of Bead's packages are at different versions.                                                                      |
+| NU1605 | One of Bead's packages is at an earlier version than another needs.                                                    |
+| NU1608 | One of Bead's packages is at a later version than another takes. A warning, or an error under `TreatWarningsAsErrors`. |
 
 A package already in your machine's global packages folder is used from there, without a lookup.
 
