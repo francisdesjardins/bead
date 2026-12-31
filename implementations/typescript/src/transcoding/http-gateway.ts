@@ -1257,12 +1257,13 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         }
       );
 
-      // * every failure it answers 500 or above is reported but PROCEDURE_FAILED, its server's
-      // report of its application's (7.6)
+      // * every failure it answers 500 or above is reported but its application's: PROCEDURE_FAILED,
+      // its server's report of it, and one of its catalogue, whose definitions chose the status (7.6)
       if (
         problem.status >= 500 &&
         !isScheme &&
-        !(reason.code === ProtocolCode.PROCEDURE_FAILED && reason.scope === FailureScope.PROTOCOL)
+        reason.scope === FailureScope.PROTOCOL &&
+        reason.code !== ProtocolCode.PROCEDURE_FAILED
       ) {
         report(reason);
       }

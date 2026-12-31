@@ -1899,7 +1899,7 @@ test('reports each failure it answers a call with 500 or above, and none below',
               procedure: { ...init.procedure.procedure, procedureId: 99 },
             },
           }
-        : init;
+        : { ...init, failureStatuses: { 1: 503 } };
     }),
     timeout: 50,
   });
@@ -1926,15 +1926,22 @@ test('reports each failure it answers a call with 500 or above, and none below',
   expect(hung.status).toBe(504);
   expect(reported).toHaveLength(2);
 
-  // an application failure is the caller's, 400, and no session one, 401: reported none
+  // an application failure, 503 as its definitions have it, and no session one, 401: reported none
   const failed = await send(fixture.port, {
     body: '{"detail":"no"}',
     path: '/api/Transcoding/fail',
   });
   const unknownSession = await send(fixture.port, { body: '{}', path: '/api/Transcoding/whoAmI' });
 
-  expect([failed.status, unknownSession.status]).toEqual([400, 401]);
-  expect(reported).toHaveLength(2);
+  expect([failed.status, unknownSession.status]).toEqual([503, 401]);
+
+  // * reports come in order: the next failure reported is the third, none of the two before it
+  await send(fixture.port, {
+    body: 'x',
+    headers: { 'content-type': 'application/octet-stream' },
+    path: '/api/Transcoding/raw',
+  });
+  expect(reported).toHaveLength(3);
 });
 
 test('answers 502 a text result that is no UTF-8, reported, none of its words in the problem', async () => {
@@ -7430,17 +7437,13 @@ test('sends 100 as an application route first reads its body and none after a fi
   }
 });
 
-test('answers a mapped application failure with its HTTP status and Bead code', async () => {
-  for (const status of [403, 422]) {
+// transcoding 7.8
+test('answers an application failure the status its definitions give it, on a call and in a stream', async () => {
+  // * a status the builder's list lacks, 451: the gateway takes any 7.8 does not refuse
+  for (const status of [403, 451, 503]) {
     await using fixture = await startTranscoding({
       routes: HTTP_ROUTES.map((init) => {
-        if (init.procedure === TranscodingProcedures.ticks) {
-          return { ...init, failureStatuses: { 2: status } };
-        }
-
-        return init.procedure === TranscodingProcedures.fail
-          ? { ...init, failureStatuses: { 1: status } }
-          : init;
+        return { ...init, failureStatuses: { 1: status, 2: status } };
       }),
     });
     const failed = await send(fixture.port, {
@@ -7466,5 +7469,27 @@ test('answers a mapped application failure with its HTTP status and Bead code', 
 
     expect(stream.status).toBe(200);
     expect(JSON.parse(terminal ?? 'null')).toMatchObject({ code: 2, scope: 'application', status });
+  }
+});
+
+// transcoding 7.8
+test('refuses as it is built a failure status its response cannot keep, or of a code its catalogue lacks', () => {
+  const tables: Record<string, number>[] = [
+    ...[200, 399, 401, 405, 407, 408, 421, 425, 426, 600, 999, 400.5].map((status) => {
+      return { 1: status };
+    }),
+    { 99: 409 },
+    { '01': 409 },
+  ];
+
+  for (const failureStatuses of tables) {
+    expect(() => {
+      return createHTTPGateway({
+        routes: HTTP_ROUTES.map((init) => {
+          return { ...init, failureStatuses };
+        }),
+        transport: createMemoryTransportServer(),
+      });
+    }, JSON.stringify(failureStatuses)).toThrow(/failure statuses take a code of its catalogue/u);
   }
 });

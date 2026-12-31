@@ -35,7 +35,7 @@ export interface IHttpRouteTemplate {
 export interface IHttpRouteInit {
   /** Its service's catalogue, each failure's name and code. */
   readonly failures: Readonly<Record<string, number>>;
-  /** HTTP statuses for the application failure codes the procedure can answer. */
+  /** The HTTP status of each failure its service's definitions give one, by code (transcoding 7.8). */
   readonly failureStatuses?: Readonly<Record<number, number>> | undefined;
   /** Whether its method is marked `NO_SIDE_EFFECTS`. */
   readonly noSideEffects?: true | undefined;
@@ -64,10 +64,21 @@ export interface IHttpRouteInit {
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_5 = true;
 
-/** The generated route table can give application failures explicit HTTP statuses. */
-export const GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS = true;
+/**
+ * The contract 15 (decision 0018): the contract 5, and the status a route gives a failure,
+ * `failureStatuses`. A route table that gives none keeps to 5.
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_15 } from '@francisdesjardins/bead/transcoding';
+ *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
+ * void GENERATED_CODE_SUPPORTS_VERSION_15;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_15 = true;
 
-const FAILURE_STATUSES: ReadonlySet<number> = new Set([400, 403, 404, 409, 422, 429, 503]);
+// the statuses an application failure never takes (transcoding 7.8): 401, 405, 407 and 426 need a
+// field the gateway does not write, and a client may resend of itself on 408, 421 and 425
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 405, 407, 408, 421, 425, 426]);
 
 const METHODS: ReadonlySet<string> = new Set(['DELETE', 'GET', 'PATCH', 'POST', 'PUT']);
 
@@ -85,12 +96,20 @@ const isPayload = (payload: unknown): boolean => {
   );
 };
 
+// whether a failure may take a status: any of 400 to 599 but those refused
+const isFailureStatus = (status: number): boolean => {
+  return (
+    Number.isInteger(status) && status >= 400 && status <= 599 && !REFUSED_STATUSES.has(status)
+  );
+};
+
 // definition
 
 /**
  * A route of the table, frozen, as beadc writes it: a payload that is neither a message's schema
- * nor `json`, `text` or `raw`, a procedure that notifies without its notification's, or a route of
- * no method or no template, is a {@link ProgrammerError}. What a template means is the gateway's to
+ * nor `json`, `text` or `raw`, a procedure that notifies without its notification's, a route of no
+ * method or no template, or a failure's status transcoding 7.8 refuses, is a
+ * {@link ProgrammerError}. What a template means is the gateway's to
  * judge, as it reads the table.
  *
  * @example
@@ -134,10 +153,10 @@ export const routeOf = <const Init extends IHttpRouteInit>(init: Init): Init => 
     if (
       String(number) !== code ||
       !Object.values(init.failures).includes(number) ||
-      !FAILURE_STATUSES.has(status)
+      !isFailureStatus(status)
     ) {
       throw new ProgrammerError(
-        `${name}'s failure status requires a catalogue code and 400, 403, 404, 409, 422, 429 or 503`
+        `${name}'s failure statuses take a code of its catalogue and a status of 400 to 599 but 401, 405, 407, 408, 421, 425 and 426: ${code} is given ${String(status)}`
       );
     }
   }

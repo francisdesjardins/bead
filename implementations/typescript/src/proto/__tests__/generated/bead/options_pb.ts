@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bead/options.proto.
  */
 export const file_bead_options: GenFile = /*@__PURE__*/
-  fileDesc("ChJiZWFkL29wdGlvbnMucHJvdG8SBGJlYWQidAoERmlsZRIiCglhZG1pc3Npb24YASABKAsyDy5iZWFkLkFkbWlzc2lvbhIoChFyZXNlcnZlZF9zZXJ2aWNlcxgCIAMoCzINLmJlYWQuSWRSYW5nZRIeChZyZXNlcnZlZF9zZXJ2aWNlX25hbWVzGAMgAygJIrcBCgdTZXJ2aWNlEgoKAmlkGAEgASgNEhAKCHJldmlzaW9uGAIgASgNEiIKCWFkbWlzc2lvbhgDIAEoCzIPLmJlYWQuQWRtaXNzaW9uEhAKCGZhaWx1cmVzGAQgASgJEhsKE2RlcHJlY2F0aW9uX21lc3NhZ2UYBSABKAkSIwoMcmVzZXJ2ZWRfaWRzGAYgAygLMg0uYmVhZC5JZFJhbmdlEhYKDnJlc2VydmVkX25hbWVzGAcgAygJIuEBCglQcm9jZWR1cmUSCgoCaWQYASABKA0SIgoIbm90aWZpZXMYAiABKAsyDi5iZWFkLk5vdGlmaWVzSAASIAoHY29tbWFuZBgDIAEoCzINLmJlYWQuQ29tbWFuZEgAEiIKCWFkbWlzc2lvbhgEIAEoCzIPLmJlYWQuQWRtaXNzaW9uEh0KFW1heGltdW1fcGF5bG9hZF9ieXRlcxgFIAEoDRIbChNkZXByZWNhdGlvbl9tZXNzYWdlGAYgASgJEhAKCGZhaWx1cmVzGAcgAygJQhAKDnByb2NlZHVyZV9raW5kIhsKCE5vdGlmaWVzEg8KB21lc3NhZ2UYASABKAkiCQoHQ29tbWFuZCKxAgoJQWRtaXNzaW9uEiQKBG5vbmUYASABKAsyFC5iZWFkLkFkbWlzc2lvbi5Ob25lSAASKgoHc2Vzc2lvbhgCIAEoCzIXLmJlYWQuQWRtaXNzaW9uLlNlc3Npb25IABIOCgRob29rGAMgASgJSAASJwoGYWxsX29mGAQgASgLMhUuYmVhZC5BZG1pc3Npb24uQWxsT2ZIABoGCgROb25lGgkKB1Nlc3Npb24afgoFQWxsT2YSKQoFcnVsZXMYASADKAsyGi5iZWFkLkFkbWlzc2lvbi5BbGxPZi5SdWxlGkoKBFJ1bGUSKgoHc2Vzc2lvbhgBIAEoCzIXLmJlYWQuQWRtaXNzaW9uLlNlc3Npb25IABIOCgRob29rGAIgASgJSABCBgoEcnVsZUIGCgRydWxlIiYKB0lkUmFuZ2USDQoFZmlyc3QYASABKA0SDAoEbGFzdBgCIAEoDSITCgNSYXcSDAoEZGF0YRgBIAEoDCIUCgRUZXh0EgwKBHRleHQYASABKAkiFAoESnNvbhIMCgRqc29uGAEgASgJOj4KBGZpbGUSHC5nb29nbGUucHJvdG9idWYuRmlsZU9wdGlvbnMYhMkDIAEoCzIKLmJlYWQuRmlsZVIEZmlsZTpKCgdzZXJ2aWNlEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGITJAyABKAsyDS5iZWFkLlNlcnZpY2VSB3NlcnZpY2U6TwoJcHJvY2VkdXJlEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYhMkDIAEoCzIPLmJlYWQuUHJvY2VkdXJlUglwcm9jZWR1cmU6UwoTaHR0cF9mYWlsdXJlX3N0YXR1cxIhLmdvb2dsZS5wcm90b2J1Zi5FbnVtVmFsdWVPcHRpb25zGITJAyABKA1SEWh0dHBGYWlsdXJlU3RhdHVzQhCqAg1CZWFkLlByb3RvYnVmYgZwcm90bzM", [file_google_protobuf_descriptor]);
+  fileDesc("ChJiZWFkL29wdGlvbnMucHJvdG8SBGJlYWQidAoERmlsZRIiCglhZG1pc3Npb24YASABKAsyDy5iZWFkLkFkbWlzc2lvbhIoChFyZXNlcnZlZF9zZXJ2aWNlcxgCIAMoCzINLmJlYWQuSWRSYW5nZRIeChZyZXNlcnZlZF9zZXJ2aWNlX25hbWVzGAMgAygJIrcBCgdTZXJ2aWNlEgoKAmlkGAEgASgNEhAKCHJldmlzaW9uGAIgASgNEiIKCWFkbWlzc2lvbhgDIAEoCzIPLmJlYWQuQWRtaXNzaW9uEhAKCGZhaWx1cmVzGAQgASgJEhsKE2RlcHJlY2F0aW9uX21lc3NhZ2UYBSABKAkSIwoMcmVzZXJ2ZWRfaWRzGAYgAygLMg0uYmVhZC5JZFJhbmdlEhYKDnJlc2VydmVkX25hbWVzGAcgAygJIuEBCglQcm9jZWR1cmUSCgoCaWQYASABKA0SIgoIbm90aWZpZXMYAiABKAsyDi5iZWFkLk5vdGlmaWVzSAASIAoHY29tbWFuZBgDIAEoCzINLmJlYWQuQ29tbWFuZEgAEiIKCWFkbWlzc2lvbhgEIAEoCzIPLmJlYWQuQWRtaXNzaW9uEh0KFW1heGltdW1fcGF5bG9hZF9ieXRlcxgFIAEoDRIbChNkZXByZWNhdGlvbl9tZXNzYWdlGAYgASgJEhAKCGZhaWx1cmVzGAcgAygJQhAKDnByb2NlZHVyZV9raW5kIh4KB0ZhaWx1cmUSEwoLaHR0cF9zdGF0dXMYASABKA0iGwoITm90aWZpZXMSDwoHbWVzc2FnZRgBIAEoCSIJCgdDb21tYW5kIrECCglBZG1pc3Npb24SJAoEbm9uZRgBIAEoCzIULmJlYWQuQWRtaXNzaW9uLk5vbmVIABIqCgdzZXNzaW9uGAIgASgLMhcuYmVhZC5BZG1pc3Npb24uU2Vzc2lvbkgAEg4KBGhvb2sYAyABKAlIABInCgZhbGxfb2YYBCABKAsyFS5iZWFkLkFkbWlzc2lvbi5BbGxPZkgAGgYKBE5vbmUaCQoHU2Vzc2lvbhp+CgVBbGxPZhIpCgVydWxlcxgBIAMoCzIaLmJlYWQuQWRtaXNzaW9uLkFsbE9mLlJ1bGUaSgoEUnVsZRIqCgdzZXNzaW9uGAEgASgLMhcuYmVhZC5BZG1pc3Npb24uU2Vzc2lvbkgAEg4KBGhvb2sYAiABKAlIAEIGCgRydWxlQgYKBHJ1bGUiJgoHSWRSYW5nZRINCgVmaXJzdBgBIAEoDRIMCgRsYXN0GAIgASgNIhMKA1JhdxIMCgRkYXRhGAEgASgMIhQKBFRleHQSDAoEdGV4dBgBIAEoCSIUCgRKc29uEgwKBGpzb24YASABKAk6PgoEZmlsZRIcLmdvb2dsZS5wcm90b2J1Zi5GaWxlT3B0aW9ucxiEyQMgASgLMgouYmVhZC5GaWxlUgRmaWxlOkoKB3NlcnZpY2USHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYhMkDIAEoCzINLmJlYWQuU2VydmljZVIHc2VydmljZTpPCglwcm9jZWR1cmUSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiEyQMgASgLMg8uYmVhZC5Qcm9jZWR1cmVSCXByb2NlZHVyZTpMCgdmYWlsdXJlEiEuZ29vZ2xlLnByb3RvYnVmLkVudW1WYWx1ZU9wdGlvbnMYhMkDIAEoCzINLmJlYWQuRmFpbHVyZVIHZmFpbHVyZUIQqgINQmVhZC5Qcm90b2J1ZmIGcHJvdG8z", [file_google_protobuf_descriptor]);
 
 /**
  * What a file's services admit when they say nothing, and the service ids and names its package
@@ -178,6 +178,30 @@ export const ProcedureSchema: GenMessage<Procedure> = /*@__PURE__*/
   messageDesc(file_bead_options, 2);
 
 /**
+ * A failure of a service, one value of the enum its `failures` names.
+ *
+ * @generated from message bead.Failure
+ */
+export type Failure = Message<"bead.Failure"> & {
+  /**
+   * The HTTP status a gateway answers it with (transcoding 7.8): 400, 403, 404, 409, 410, 422, 429, 500,
+   * 502, 503 or 504; 400 when 0.
+   * ! 403, 404, 429 and 503 tell a caller that the call did nothing. A failure met once something may
+   * have been done takes another.
+   *
+   * @generated from field: uint32 http_status = 1;
+   */
+  httpStatus: number;
+};
+
+/**
+ * Describes the message bead.Failure.
+ * Use `create(FailureSchema)` to create a new message.
+ */
+export const FailureSchema: GenMessage<Failure> = /*@__PURE__*/
+  messageDesc(file_bead_options, 3);
+
+/**
  * A procedure that notifies (spec 11.2): a request to it that opens a subscription subscribes its
  * requester to notifications of this message; one that opens none is answered as any request is.
  *
@@ -197,7 +221,7 @@ export type Notifies = Message<"bead.Notifies"> & {
  * Use `create(NotifiesSchema)` to create a new message.
  */
 export const NotifiesSchema: GenMessage<Notifies> = /*@__PURE__*/
-  messageDesc(file_bead_options, 3);
+  messageDesc(file_bead_options, 4);
 
 /**
  * A procedure the client offers and the server calls, on one connection (spec 9.1).
@@ -212,7 +236,7 @@ export type Command = Message<"bead.Command"> & {
  * Use `create(CommandSchema)` to create a new message.
  */
 export const CommandSchema: GenMessage<Command> = /*@__PURE__*/
-  messageDesc(file_bead_options, 4);
+  messageDesc(file_bead_options, 5);
 
 /**
  * Who may call a procedure, decided on the call's session before its payload is read (spec 9.2,
@@ -261,7 +285,7 @@ export type Admission = Message<"bead.Admission"> & {
  * Use `create(AdmissionSchema)` to create a new message.
  */
 export const AdmissionSchema: GenMessage<Admission> = /*@__PURE__*/
-  messageDesc(file_bead_options, 5);
+  messageDesc(file_bead_options, 6);
 
 /**
  * Every call: overrides one inherited.
@@ -276,7 +300,7 @@ export type Admission_None = Message<"bead.Admission.None"> & {
  * Use `create(Admission_NoneSchema)` to create a new message.
  */
 export const Admission_NoneSchema: GenMessage<Admission_None> = /*@__PURE__*/
-  messageDesc(file_bead_options, 5, 0);
+  messageDesc(file_bead_options, 6, 0);
 
 /**
  * A call with a session, its call's: the side's requireSession.
@@ -291,7 +315,7 @@ export type Admission_Session = Message<"bead.Admission.Session"> & {
  * Use `create(Admission_SessionSchema)` to create a new message.
  */
 export const Admission_SessionSchema: GenMessage<Admission_Session> = /*@__PURE__*/
-  messageDesc(file_bead_options, 5, 1);
+  messageDesc(file_bead_options, 6, 1);
 
 /**
  * Several rules, each of which must admit the call: asked in the order written, the first that
@@ -311,7 +335,7 @@ export type Admission_AllOf = Message<"bead.Admission.AllOf"> & {
  * Use `create(Admission_AllOfSchema)` to create a new message.
  */
 export const Admission_AllOfSchema: GenMessage<Admission_AllOf> = /*@__PURE__*/
-  messageDesc(file_bead_options, 5, 2);
+  messageDesc(file_bead_options, 6, 2);
 
 /**
  * One rule of several: never `none`, nor several again.
@@ -342,7 +366,7 @@ export type Admission_AllOf_Rule = Message<"bead.Admission.AllOf.Rule"> & {
  * Use `create(Admission_AllOf_RuleSchema)` to create a new message.
  */
 export const Admission_AllOf_RuleSchema: GenMessage<Admission_AllOf_Rule> = /*@__PURE__*/
-  messageDesc(file_bead_options, 5, 2, 0);
+  messageDesc(file_bead_options, 6, 2, 0);
 
 /**
  * Ids from first to last, both included; last is first when 0.
@@ -366,7 +390,7 @@ export type IdRange = Message<"bead.IdRange"> & {
  * Use `create(IdRangeSchema)` to create a new message.
  */
 export const IdRangeSchema: GenMessage<IdRange> = /*@__PURE__*/
-  messageDesc(file_bead_options, 6);
+  messageDesc(file_bead_options, 7);
 
 /**
  * A payload that is its bytes, as they are: raw (spec 17.3). Its protobuf form is never written.
@@ -385,7 +409,7 @@ export type Raw = Message<"bead.Raw"> & {
  * Use `create(RawSchema)` to create a new message.
  */
 export const RawSchema: GenMessage<Raw> = /*@__PURE__*/
-  messageDesc(file_bead_options, 7);
+  messageDesc(file_bead_options, 8);
 
 /**
  * A payload that is its text, in UTF-8: text (spec 17.4). Its protobuf form is never written.
@@ -404,7 +428,7 @@ export type Text = Message<"bead.Text"> & {
  * Use `create(TextSchema)` to create a new message.
  */
 export const TextSchema: GenMessage<Text> = /*@__PURE__*/
-  messageDesc(file_bead_options, 8);
+  messageDesc(file_bead_options, 9);
 
 /**
  * A payload that is one JSON value, in UTF-8, in its canonical form: json (spec 17.5 to 17.8). Its
@@ -424,7 +448,7 @@ export type Json = Message<"bead.Json"> & {
  * Use `create(JsonSchema)` to create a new message.
  */
 export const JsonSchema: GenMessage<Json> = /*@__PURE__*/
-  messageDesc(file_bead_options, 9);
+  messageDesc(file_bead_options, 10);
 
 /**
  * @generated from extension: bead.File file = 58500;
@@ -445,10 +469,8 @@ export const procedure: GenExtension<MethodOptions, Procedure> = /*@__PURE__*/
   extDesc(file_bead_options, 2);
 
 /**
- * The HTTP response status of this application failure on a route that allows it.
- *
- * @generated from extension: uint32 http_failure_status = 58500;
+ * @generated from extension: bead.Failure failure = 58500;
  */
-export const http_failure_status: GenExtension<EnumValueOptions, number> = /*@__PURE__*/
+export const failure: GenExtension<EnumValueOptions, Failure> = /*@__PURE__*/
   extDesc(file_bead_options, 3);
 

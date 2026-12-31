@@ -284,7 +284,7 @@ export const TranscodingProcedures = Object.freeze({
 /**
  * The failures of `bead.transcoding.v1.TranscodingService`, by name: service 1's catalogue.
  */
-export const TranscodingFailures = failuresOf(1, { REFUSED: 1, COUNTED: 2 });
+export const TranscodingFailures = failuresOf(1, { REFUSED: 1, COUNTED: 2, UNSTATED: 3 });
 
 /**
  * Each procedure's resolver, by its name: for resolvers written in a module of their own.

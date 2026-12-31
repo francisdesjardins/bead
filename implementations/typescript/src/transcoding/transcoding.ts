@@ -4,7 +4,7 @@
 // routes, a problem's types, events and HTTP caller. The gateway's listener is in `./http-gateway`.
 
 export {
-  GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS,
+  GENERATED_CODE_SUPPORTS_VERSION_15,
   GENERATED_CODE_SUPPORTS_VERSION_5,
   routeOf,
 } from './routes';

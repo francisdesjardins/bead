@@ -890,7 +890,7 @@
 ./transcoding
   DEFAULT_CHALLENGE	src/transcoding/problems.ts
   Encoding	src/transcoding/problems.ts
-  GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS	src/transcoding/routes.ts
+  GENERATED_CODE_SUPPORTS_VERSION_15	src/transcoding/routes.ts
   GENERATED_CODE_SUPPORTS_VERSION_5	src/transcoding/routes.ts
   HTTPEvent	src/transcoding/http-caller.ts
   HttpMethod	src/transcoding/routes.ts
@@ -3121,8 +3121,8 @@ src/transcoding/problems.ts Encoding
   type Encoding = 'json' | 'proto' | 'raw' | 'text'
 src/transcoding/problems.ts PROTOCOL_TYPES
   const PROTOCOL_TYPES: "tag:francisdesjardins.ca,2026:bead/"
-src/transcoding/routes.ts GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS
-  const GENERATED_CODE_SUPPORTS_HTTP_FAILURE_STATUS: true
+src/transcoding/routes.ts GENERATED_CODE_SUPPORTS_VERSION_15
+  const GENERATED_CODE_SUPPORTS_VERSION_15: true
 src/transcoding/routes.ts GENERATED_CODE_SUPPORTS_VERSION_5
   const GENERATED_CODE_SUPPORTS_VERSION_5: true
 src/transcoding/routes.ts HttpMethod

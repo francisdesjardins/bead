@@ -98,6 +98,7 @@ interface IFailureEntry extends IEntry {
     pointer?: string;
     scope?: 'application' | 'protocol';
   };
+  failureStatuses?: Record<string, number>;
   fields: Record<string, string>;
   problem: string;
   problemTypes?: string | null;
@@ -195,7 +196,7 @@ const FORM = createJsonForm(SCHEMAS);
 const ENCODER = new TextEncoder();
 
 // the Transcoding service's catalogue, as its route table holds it
-const CATALOGUE = HTTP_ROUTES[0].failures;
+const { failures: CATALOGUE, failureStatuses: FAILURE_STATUSES } = HTTP_ROUTES[0];
 
 // helpers
 
@@ -772,6 +773,7 @@ test.describe('plays transcoding.json', () => {
               {
                 catalogue: CATALOGUE,
                 challenge: failure.challenge ?? FILE.defaults.challenge,
+                failureStatuses: entry.failureStatuses ?? FAILURE_STATUSES,
                 problemTypes: problemTypes ?? undefined,
                 route,
               }
