@@ -12,6 +12,13 @@ fn tells_a_client_s_address_in_one_text_its_ip_or_its_participant_s_id() {
     };
 
     assert_eq!(of_ip("2001:db8::5"), "2001:db8::5", "an IPv6 address");
+    assert_eq!(of_ip("2001:0DB8:0:0:4:0:0:5"), "2001:db8::4:0:0:5");
+    assert_eq!(of_ip("::192.0.2.7"), "::c000:207");
+    assert_eq!(of_ip("0:0:0:0:0:FFFF:C000:0207"), "192.0.2.7");
+    for text in ["example.test", "127.1", "[::1]", "fe80::1%3", "::1\n"] {
+        text.parse::<std::net::IpAddr>()
+            .expect_err("a malformed IP address");
+    }
     assert_eq!(
         of_ip("::ffff:192.0.2.7"),
         "192.0.2.7",

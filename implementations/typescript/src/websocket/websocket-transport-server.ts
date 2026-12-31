@@ -81,6 +81,7 @@ import { type ITransportServerBound, listenOn } from '../net/listening';
 import { LOCALHOST } from '../transport/transport-server';
 import { takingOf } from '../transport/procedures-taken';
 import { clientAddressOf, trustedProxiesOf } from '../screening/trusted-proxies';
+import { ipClientAddressOf } from '../transport/client-address';
 import type {
   IDrawingRequest,
   IIncomingMessageLike,
@@ -874,7 +875,7 @@ export const createWebSocketTransportServer = (
         }
 
         // its connection's, one for every envelope it brings
-        const clientAddress = Object.freeze({ address, kind: 'ip' } as const);
+        const clientAddress = ipClientAddressOf(address);
 
         // * the listener `ws` reads its raw socket by, which the frame meter takes the place of
         const raw = request.socket;

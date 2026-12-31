@@ -175,18 +175,18 @@ public sealed class MemoryTransportServerTests
             heard.Add((message.ClientAddress, message.Port, connectionHandle));
         };
         Assert.Equal(new TransportServerAddress("local", 0), await server.Start());
-        await given.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("203.0.113.7"), Port = 50_123, CancellationToken = Cancelled });
+        await given.Connect(new MemoryTransportClientConnectOptions { Server = server, ClientAddress = new ClientAddress.Ip("2001:0DB8:0:0:0:0:0:7"), Port = 50_123, CancellationToken = Cancelled });
         await none.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
         await given.Send(new TransportMessage(new byte[] { 1 }, false));
         await none.Send(new TransportMessage(new byte[] { 2 }, false));
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
         Assert.Equal(
-            [(new ClientAddress.Ip("203.0.113.7"), 50_123, "type=MEMORY;ip=203.0.113.7;ordinal=1"), (null, null, "type=MEMORY;ip=local;ordinal=2")],
+            [(new ClientAddress.Ip("2001:db8::7"), 50_123, "type=MEMORY;ip=2001:db8::7;ordinal=1"), (null, null, "type=MEMORY;ip=local;ordinal=2")],
             heard);
         Assert.Equal(
             [
-                new TransportServerClient { Address = "203.0.113.7", ConnectionHandle = "type=MEMORY;ip=203.0.113.7;ordinal=1", LastActivity = instant, Port = 50_123, Type = TransportTypes.Memory },
+                new TransportServerClient { Address = "2001:db8::7", ConnectionHandle = "type=MEMORY;ip=2001:db8::7;ordinal=1", LastActivity = instant, Port = 50_123, Type = TransportTypes.Memory },
                 new TransportServerClient { Address = "local", ConnectionHandle = "type=MEMORY;ip=local;ordinal=2", LastActivity = instant, Port = 0, Type = TransportTypes.Memory },
             ],
             server.Clients);

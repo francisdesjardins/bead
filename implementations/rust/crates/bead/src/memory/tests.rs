@@ -436,7 +436,9 @@ async fn carries_the_credential_a_request_presents_beside_it_and_none_toward_its
 #[tokio::test]
 async fn hands_its_router_the_address_and_the_port_its_client_gave_as_it_connected() {
     let ends = Ends::started().await;
-    let (given, _) = ends.connected((Some("203.0.113.7"), Some(50_123))).await;
+    let (given, _) = ends
+        .connected((Some("2001:0DB8:0:0:0:0:0:7"), Some(50_123)))
+        .await;
     let (none, _) = ends.connected((None, None)).await;
 
     ends.server_told();
@@ -447,7 +449,7 @@ async fn hands_its_router_the_address_and_the_port_its_client_gave_as_it_connect
     assert_eq!(
         ends.server_told(),
         [
-            "heard 01 on type=MEMORY;ip=203.0.113.7;ordinal=1 carrying None from Some(\"203.0.113.7\") Some(50123)",
+            "heard 01 on type=MEMORY;ip=2001:db8::7;ordinal=1 carrying None from Some(\"2001:db8::7\") Some(50123)",
             "heard 02 on type=MEMORY;ip=local;ordinal=2 carrying None from None None",
         ],
         "each with what its client gave"
@@ -460,8 +462,8 @@ async fn hands_its_router_the_address_and_the_port_its_client_gave_as_it_connect
         ends.server.clients(),
         [
             TransportServerClient {
-                connection_handle: Arc::from("type=MEMORY;ip=203.0.113.7;ordinal=1"),
-                address: "203.0.113.7".to_owned(),
+                connection_handle: Arc::from("type=MEMORY;ip=2001:db8::7;ordinal=1"),
+                address: "2001:db8::7".to_owned(),
                 port: Some(50_123),
                 last_activity: delivered,
                 transport_type: TRANSPORT_MEMORY,

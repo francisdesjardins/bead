@@ -16,13 +16,30 @@ public abstract record ClientAddress
     internal abstract string Text { get; }
 
     /// <summary>The client's address of spec 15.12, which every client behind it shares.</summary>
-    /// <param name="Address">
-    /// The IP address, in the one form of section 15.12: an IPv4-mapped address is written as its IPv4
-    /// address, or an admission that compares it misses it. Neither a router nor an in-memory connect
-    /// judges it.
-    /// </param>
+    /// <param name="Address">A bare IP address. A value outside that grammar is an <see cref="ArgumentException"/>.</param>
     public sealed record Ip(string Address) : ClientAddress
     {
+        /// <summary>The IP address in the one form of section 15.12.</summary>
+        public string Address
+        {
+            get
+            {
+                return field;
+            }
+
+            init
+            {
+                field = ReadAddress(value);
+            }
+        } = ReadAddress(Address);
+
+        private static string ReadAddress(string address)
+        {
+            ArgumentNullException.ThrowIfNull(address);
+
+            return IpAddressText.Read(address) ?? throw new ArgumentException("a client's IP address must be a bare IP address", nameof(address));
+        }
+
         internal override string Text
         {
             get

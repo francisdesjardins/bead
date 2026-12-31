@@ -3,7 +3,7 @@
 // dependencies
 
 import { PLATFORM_CLOCK, type TimeoutId } from '../runtime/clock';
-import { clientAddressTextOf } from '../transport/client-address';
+import { clientAddressTextOf, heldClientAddressOf } from '../transport/client-address';
 import { byteCountOf, CancelError, ProgrammerError, toError } from '../transport/errors';
 import { mergeGauges } from '../transport/gauges';
 import { noop } from '../runtime/noop';
@@ -1867,7 +1867,8 @@ export const createRouterCore = <Handle extends string>(
         return (
           receiveRequest(envelope, {
             // a server alone reads its client's; what a client's transport hands tells of no client
-            clientAddress: failures.side === 'server' ? clientAddress : undefined,
+            clientAddress:
+              failures.side === 'server' ? heldClientAddressOf(clientAddress) : undefined,
             connectionHandle,
             port: from,
             sessionCameIn: options?.sessionCameIn,

@@ -174,9 +174,9 @@ export interface ITransportMessage {
 
 /**
  * A client's address, as a server's transport observed it. `ip` is that of spec 15.12, which every
- * client behind it shares, in its one form: an IPv4-mapped address, as Node tells an IPv4 client of
- * a socket that takes both families, is written as its IPv4 address, or an admission that compares
- * it misses it. Neither a router nor an in-memory connect judges it. `broker` is the id of the
+ * client behind it shares. The router and in-memory transport hold it in one form: an IPv4-mapped
+ * address becomes its IPv4 address, and other IPv6 addresses are written in hexadecimal.
+ * `broker` is the id of the
  * participant that opened the connection, its own only where its broker keeps each inbox to its
  * participant (spec 15.31, 15.38), and its adapter's type. Absent, nothing is known of the client:
  * what screens by address refuses it. A later version may add a `kind`. Either can be personal

@@ -3,6 +3,9 @@
 // dependencies
 
 import { isIPv6 } from 'node:net';
+import { IPV4_MAPPED_PIECES, isIPv4Address, ipv6TextOf } from '../transport/client-address';
+
+export { isIPv4Address } from '../transport/client-address';
 import { ProgrammerError } from '../transport/errors';
 
 // interfaces
@@ -42,16 +45,6 @@ const NAME = /^[A-Za-z\d\-._~!$&'()]*$/u;
 
 // an IP literal, an IPv6 address alone in its brackets (RFC 3986 §3.2.2), read apart
 const IP_LITERAL = /^\[(?<literal>[^\]]*)\]$/u;
-
-// RFC 3986's `IPv4address`: four `dec-octet`, none with a leading zero
-const DEC_OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)';
-const IPV4_ADDRESS = new RegExp(`^${DEC_OCTET}(?:\\.${DEC_OCTET}){3}$`, 'u');
-
-/**
- * An IPv4-mapped address (RFC 4291 §2.5.5.2) as the URL Standard serializes it, its IPv4 address in
- * two hexadecimal pieces; `::ffff:a`, one piece alone, is another address.
- */
-export const IPV4_MAPPED_PIECES = /^::ffff:(?<high>[\da-f]{1,4}):(?<low>[\da-f]{1,4})$/u;
 
 // a port of one digit at least
 const PORT = /^\d+$/u;
@@ -200,14 +193,6 @@ const isTakenByEveryServer = (host: string): boolean => {
 // definition
 
 /**
- * Whether `value` is RFC 3986's `IPv4address`, four `dec-octet` with no leading zero: by the
- * grammar alone, never as a platform's parser reads one, which takes `127.1` or `0177.0.0.1`.
- */
-export const isIPv4Address = (value: string): boolean => {
-  return IPV4_ADDRESS.test(value);
-};
-
-/**
  * Whether `value` is an IP address a server may listen on (spec 15.12): RFC 3986's `IPv4address`
  * or `IPv6address`, bare, with no zone, and not IPv4-mapped — an IPv4 node's address is written as
  * one (RFC 4291 §2.5.5.2). By the grammar alone, never as a platform's parser reads one, which takes
@@ -218,13 +203,9 @@ export const isIPAddress = (value: string): boolean => {
     return true;
   }
 
-  if (value.includes('%') || !isIPv6(value)) {
-    return false;
-  }
+  const text = ipv6TextOf(value);
 
-  const hostname = URL.parse(`http://[${value}]/`)?.hostname;
-
-  return hostname !== undefined && !IPV4_MAPPED_PIECES.test(hostname.slice(1, -1));
+  return text !== undefined && !IPV4_MAPPED_PIECES.test(text);
 };
 
 /**

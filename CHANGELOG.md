@@ -11,8 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A server's admissions, a relay's `beforeRoute` and a server's resolvers read the client's address in
   `clientAddress` (`ClientAddress` on the C# side, `client_address` on the Rust side): the IP address its server
-  observed behind the proxies it trusts, or a broker participant's id with its transport's type. It is absent where
-  the transport knows none, over a Web Worker and in memory with none given: have an admission by address refuse it.
+  observed behind the proxies it trusts, or a broker participant's id with its transport's type.
+  Every IP address, including one supplied by an in-memory client, uses the form of section 15.12.
+  It is absent where the transport knows none, over a Web Worker and in memory with none given:
+  have an admission by address refuse it.
   An admission is asked once the call's credential resolved, so a flood of credentials that do not hold never
   reaches it.
 
