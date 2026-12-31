@@ -45,7 +45,7 @@ import {
   isUnderScope,
 } from './buf.ts';
 import { compareBlueprints, hooksOf, messageIndexOf } from './compare.ts';
-import { holdsHttp } from './http.ts';
+import { holdsFailureStatus, holdsHttp } from './http.ts';
 
 // types
 
@@ -542,10 +542,13 @@ export const breaking = (source: Source, options: IBreakingOptions): IBreaking =
   }
 
   const image = fromProto ? checked.set : undefined;
-  // * the category HTTP, held where the earlier states an HTTP member or the project writes HTTP
+  // * the category HTTP, held where the earlier states an HTTP member, the current a failure's status,
+  // which answered 400 before it, or the project writes HTTP
   const config: Partial<IConfig> | undefined = options.config;
   const http =
-    holdsHttp(earlier.blueprint) || (config !== undefined && asksHttp(config))
+    holdsHttp(earlier.blueprint) ||
+    holdsFailureStatus(current) ||
+    (config !== undefined && asksHttp(config))
       ? { prefix: config?.http?.prefix ?? DEFAULT_PREFIX }
       : undefined;
   const bead = compareBlueprints(current, {

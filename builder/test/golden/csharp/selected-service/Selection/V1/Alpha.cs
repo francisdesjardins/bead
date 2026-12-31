@@ -34,7 +34,7 @@ namespace Selection.V1 {
             "LnYxLldhdGNoUmVxdWVzdBoULnNlbGVjdGlvbi52MS5SZWNvcmQiEKLIHAwI",
             "AhIICgZVcGRhdGUaCKLIHAQIARABQgiiyBwECgIKAGIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
-          new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, global::Selection.V1.SharedReflection.Descriptor, },
+          new pbr::FileDescriptor[] { global::Bead.Protobuf.Options.OptionsReflection.Descriptor, global::Selection.V1.SharedReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Selection.V1.ReadRecordRequest), global::Selection.V1.ReadRecordRequest.Parser, new[]{ "Record" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Selection.V1.WatchRequest), global::Selection.V1.WatchRequest.Parser, new[]{ "Name" }, null, null, null, null)

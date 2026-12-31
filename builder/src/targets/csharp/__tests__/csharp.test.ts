@@ -231,7 +231,7 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
       http: { prefix: '/api', document, problemTypes: 'https://example.com/problems/' },
     }),
   ].filter((file) => {
-    return !file.name.startsWith('Bead/Protobuf/');
+    return !file.name.startsWith('Bead/Protobuf/Options/');
   });
 
   expect(document).toBe(readFileSync(DOCUMENT_GOLDEN, 'utf8'));

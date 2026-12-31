@@ -51,7 +51,7 @@ namespace Station.V1 {
             "HAoac3RhdGlvbi52MS5UZWxlbWV0cnlTYW1wbGUaHKLIHBgIARABGgIKACIO",
             "U3RhdGlvbkZhaWx1cmViBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
-          new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, },
+          new pbr::FileDescriptor[] { global::Bead.Protobuf.Options.OptionsReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Station.V1.StationFailure), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Station.V1.GetStationStatusRequest), global::Station.V1.GetStationStatusRequest.Parser, new[]{ "StationId" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Station.V1.GetStationStatusResponse), global::Station.V1.GetStationStatusResponse.Parser, new[]{ "StationId", "Online", "OperatorAnswer" }, null, null, null, null),

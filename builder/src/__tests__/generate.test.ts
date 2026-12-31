@@ -427,7 +427,7 @@ test("--check names a stale Bead.cs by its header and protoc's file by its heade
   expect(findingsOf(folder)).toEqual([
     'gen/Bead/Messages/V1/Messages.cs: no such file; beadc generate writes it',
     'gen/Bead/Messages/V1/Rules.cs: no such file; beadc generate writes it',
-    'gen/Bead/Protobuf/Options.cs: no such file; beadc generate writes it',
+    'gen/Bead/Protobuf/Options/Options.cs: no such file; beadc generate writes it',
     'gen/Bead/Messages/V1/MessagesBead.cs: no such file; beadc generate writes it',
     'gen/Bead/Messages/V1/RulesBead.cs: no such file; beadc generate writes it',
   ]);

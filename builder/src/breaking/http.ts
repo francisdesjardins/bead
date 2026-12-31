@@ -95,21 +95,28 @@ const winnerOf = (
 
 // definition
 
+/** Whether a failure of `blueprint` has an HTTP status. */
+export const holdsFailureStatus = (blueprint: IBlueprint): boolean => {
+  return blueprint.services.some((service) => {
+    return service.failures.some((failure) => {
+      return failure.httpStatus !== undefined;
+    });
+  });
+};
+
 /**
  * Whether `blueprint` states an HTTP member: a rule or an idempotency level of any procedure, or a
  * failure's status.
  */
 export const holdsHttp = (blueprint: IBlueprint): boolean => {
-  return blueprint.services.some((service) => {
-    return (
-      service.procedures.some((procedure) => {
+  return (
+    holdsFailureStatus(blueprint) ||
+    blueprint.services.some((service) => {
+      return service.procedures.some((procedure) => {
         return procedure.http !== undefined;
-      }) ||
-      service.failures.some((failure) => {
-        return failure.httpStatus !== undefined;
-      })
-    );
-  });
+      });
+    })
+  );
 };
 
 /** The findings of the HTTP category over `current` against `options.earlier`, under `options.prefix`. */

@@ -43,7 +43,7 @@ namespace Hello.V1 {
             "QXNrTmFtZVJlc3BvbnNlIgiiyBwECAMaABoWosgcEggBEAMiDEhlbGxvRmFp",
             "bHVyZUIIosgcBAoCCgBiBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
-          new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, },
+          new pbr::FileDescriptor[] { global::Bead.Protobuf.Options.OptionsReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Hello.V1.HelloFailure), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Hello.V1.SayHelloRequest), global::Hello.V1.SayHelloRequest.Parser, new[]{ "Name" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Hello.V1.SayHelloResponse), global::Hello.V1.SayHelloResponse.Parser, new[]{ "Greeting" }, null, null, null, null),

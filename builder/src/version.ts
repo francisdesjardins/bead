@@ -19,12 +19,12 @@ import { buffaPin, findBuffa } from './targets/rust/messages.ts';
 /** The format and its major a blueprint states, which a reader refuses when it is another. */
 export const FORMAT = 'bead-blueprint/1';
 
-// ! the number bead/options.proto's three extensions take, which version.test.ts holds them to:
+// ! the number bead/options.proto's four extensions take, which version.test.ts holds them to:
 // 58500, which the published image carries; a number of protobuf's global registry is ahead
 // (decisions 0008 and 0055), here, in options.proto and in options_pb.ts, regenerated, and in
 // the goldens that embed it, written again:
 // test/golden/typescript/bead/options_pb.ts and messages_pb.ts, and
-// test/golden/csharp/Bead/Protobuf/Options.cs, its three extensions, and
+// test/golden/csharp/Bead/Protobuf/Options/Options.cs, its four extensions, and
 // Bead/Messages/V1/Messages.cs, its descriptor (decisions 0008 and 0022)
 export const OPTIONS_NUMBER = 58500;
 

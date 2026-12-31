@@ -45,7 +45,7 @@ namespace Bead.Messages.V1 {
             "bWVzc2FnZXMudjEuTWVtYmVyGiAuYmVhZC5tZXNzYWdlcy52MS5NZW1iZXIu",
             "UmVjZWlwdCIGosgcAggBGgiiyBwECAQQAUIIosgcBAoCCgBiBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
-          new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.WrappersReflection.Descriptor, },
+          new pbr::FileDescriptor[] { global::Bead.Protobuf.Options.OptionsReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.WrappersReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Bead.Messages.V1.Level), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Member), global::Bead.Messages.V1.Member.Parser, new[]{ "Name", "Nickname", "Age", "Score", "Level", "Tags", "Labels", "Photo", "Email", "Phone", "Address", "Card", "Account", "Motto" }, new[]{ "Payment", "Motto" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Member.Types.Receipt), global::Bead.Messages.V1.Member.Types.Receipt.Parser, new[]{ "Number" }, null, null, null, null),
             null, }),

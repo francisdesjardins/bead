@@ -106,6 +106,18 @@ test('a scoped waiver waives its subject and no other, each finding its own', ()
   ).toEqual([]);
 });
 
+test("a failure's first status is found under HTTP, no gateway in the project: a gateway of another answered it 400", () => {
+  const current = interopWith('stated.json', (text) => {
+    return text.replace(/^( *)"failureName": "ON_PURPOSE"/mu, '$&,\n$1"httpStatus": 503');
+  });
+
+  for (const category of [Category.WIRE, Category.API]) {
+    expect(
+      linesOf(breaking({ blueprint: current }, { against: INTEROP, category }).diagnostics)
+    ).toEqual(['HTTP_FAILURE_SAME_STATUS service:1/failure:7']);
+  }
+});
+
 test("a bare waiver of a breaking rule is refused, naming its subject's form: it would waive a later change's finding too", () => {
   for (const [given, form] of [
     ['PROCEDURE_SAME_NAME', 'PROCEDURE_SAME_NAME@service:<id>/procedure:<id>'],

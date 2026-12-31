@@ -9,7 +9,7 @@ using pb = global::Google.Protobuf;
 using pbc = global::Google.Protobuf.Collections;
 using pbr = global::Google.Protobuf.Reflection;
 using scg = global::System.Collections.Generic;
-namespace Bead.Protobuf {
+namespace Bead.Protobuf.Options {
 
   /// <summary>Holder for reflection information generated from bead/options.proto</summary>
   internal static partial class OptionsReflection {
@@ -61,24 +61,24 @@ namespace Bead.Protobuf {
             "ZVIHc2VydmljZTpPCglwcm9jZWR1cmUSHi5nb29nbGUucHJvdG9idWYuTWV0",
             "aG9kT3B0aW9ucxiEyQMgASgLMg8uYmVhZC5Qcm9jZWR1cmVSCXByb2NlZHVy",
             "ZTpMCgdmYWlsdXJlEiEuZ29vZ2xlLnByb3RvYnVmLkVudW1WYWx1ZU9wdGlv",
-            "bnMYhMkDIAEoCzINLmJlYWQuRmFpbHVyZVIHZmFpbHVyZUIQqgINQmVhZC5Q",
-            "cm90b2J1ZmIGcHJvdG8z"));
+            "bnMYhMkDIAEoCzINLmJlYWQuRmFpbHVyZVIHZmFpbHVyZUIYqgIVQmVhZC5Q",
+            "cm90b2J1Zi5PcHRpb25zYgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Google.Protobuf.Reflection.DescriptorReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(null, new pb::Extension[] { OptionsExtensions.File, OptionsExtensions.Service, OptionsExtensions.Procedure, OptionsExtensions.Failure }, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.File), global::Bead.Protobuf.File.Parser, new[]{ "Admission", "ReservedServices", "ReservedServiceNames" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Service), global::Bead.Protobuf.Service.Parser, new[]{ "Id", "Revision", "Admission", "Failures", "DeprecationMessage", "ReservedIds", "ReservedNames" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Procedure), global::Bead.Protobuf.Procedure.Parser, new[]{ "Id", "Notifies", "Command", "Admission", "MaximumPayloadBytes", "DeprecationMessage", "Failures" }, new[]{ "ProcedureKind" }, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Failure), global::Bead.Protobuf.Failure.Parser, new[]{ "HttpStatus" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Notifies), global::Bead.Protobuf.Notifies.Parser, new[]{ "Message" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Command), global::Bead.Protobuf.Command.Parser, null, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission), global::Bead.Protobuf.Admission.Parser, new[]{ "None", "Session", "Hook", "AllOf" }, new[]{ "Rule" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.None), global::Bead.Protobuf.Admission.Types.None.Parser, null, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.Session), global::Bead.Protobuf.Admission.Types.Session.Parser, null, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.AllOf), global::Bead.Protobuf.Admission.Types.AllOf.Parser, new[]{ "Rules" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule), global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule.Parser, new[]{ "Session", "Hook" }, new[]{ "Rule" }, null, null, null)})}),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.IdRange), global::Bead.Protobuf.IdRange.Parser, new[]{ "First", "Last" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Raw), global::Bead.Protobuf.Raw.Parser, new[]{ "Data" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Text), global::Bead.Protobuf.Text.Parser, new[]{ "Text_" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Json), global::Bead.Protobuf.Json.Parser, new[]{ "Json_" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.File), global::Bead.Protobuf.Options.File.Parser, new[]{ "Admission", "ReservedServices", "ReservedServiceNames" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Service), global::Bead.Protobuf.Options.Service.Parser, new[]{ "Id", "Revision", "Admission", "Failures", "DeprecationMessage", "ReservedIds", "ReservedNames" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Procedure), global::Bead.Protobuf.Options.Procedure.Parser, new[]{ "Id", "Notifies", "Command", "Admission", "MaximumPayloadBytes", "DeprecationMessage", "Failures" }, new[]{ "ProcedureKind" }, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Failure), global::Bead.Protobuf.Options.Failure.Parser, new[]{ "HttpStatus" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Notifies), global::Bead.Protobuf.Options.Notifies.Parser, new[]{ "Message" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Command), global::Bead.Protobuf.Options.Command.Parser, null, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Admission), global::Bead.Protobuf.Options.Admission.Parser, new[]{ "None", "Session", "Hook", "AllOf" }, new[]{ "Rule" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Admission.Types.None), global::Bead.Protobuf.Options.Admission.Types.None.Parser, null, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Admission.Types.Session), global::Bead.Protobuf.Options.Admission.Types.Session.Parser, null, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Admission.Types.AllOf), global::Bead.Protobuf.Options.Admission.Types.AllOf.Parser, new[]{ "Rules" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Admission.Types.AllOf.Types.Rule), global::Bead.Protobuf.Options.Admission.Types.AllOf.Types.Rule.Parser, new[]{ "Session", "Hook" }, new[]{ "Rule" }, null, null, null)})}),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.IdRange), global::Bead.Protobuf.Options.IdRange.Parser, new[]{ "First", "Last" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Raw), global::Bead.Protobuf.Options.Raw.Parser, new[]{ "Data" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Text), global::Bead.Protobuf.Options.Text.Parser, new[]{ "Text_" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Options.Json), global::Bead.Protobuf.Options.Json.Parser, new[]{ "Json_" }, null, null, null, null)
           }));
     }
     #endregion
@@ -86,14 +86,14 @@ namespace Bead.Protobuf {
   }
   /// <summary>Holder for extension identifiers generated from the top level of bead/options.proto</summary>
   internal static partial class OptionsExtensions {
-    public static readonly pb::Extension<global::Google.Protobuf.Reflection.FileOptions, global::Bead.Protobuf.File> File =
-      new pb::Extension<global::Google.Protobuf.Reflection.FileOptions, global::Bead.Protobuf.File>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.File.Parser));
-    public static readonly pb::Extension<global::Google.Protobuf.Reflection.ServiceOptions, global::Bead.Protobuf.Service> Service =
-      new pb::Extension<global::Google.Protobuf.Reflection.ServiceOptions, global::Bead.Protobuf.Service>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Service.Parser));
-    public static readonly pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Procedure> Procedure =
-      new pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Procedure>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Procedure.Parser));
-    public static readonly pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, global::Bead.Protobuf.Failure> Failure =
-      new pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, global::Bead.Protobuf.Failure>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Failure.Parser));
+    public static readonly pb::Extension<global::Google.Protobuf.Reflection.FileOptions, global::Bead.Protobuf.Options.File> File =
+      new pb::Extension<global::Google.Protobuf.Reflection.FileOptions, global::Bead.Protobuf.Options.File>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Options.File.Parser));
+    public static readonly pb::Extension<global::Google.Protobuf.Reflection.ServiceOptions, global::Bead.Protobuf.Options.Service> Service =
+      new pb::Extension<global::Google.Protobuf.Reflection.ServiceOptions, global::Bead.Protobuf.Options.Service>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Options.Service.Parser));
+    public static readonly pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Options.Procedure> Procedure =
+      new pb::Extension<global::Google.Protobuf.Reflection.MethodOptions, global::Bead.Protobuf.Options.Procedure>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Options.Procedure.Parser));
+    public static readonly pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, global::Bead.Protobuf.Options.Failure> Failure =
+      new pb::Extension<global::Google.Protobuf.Reflection.EnumValueOptions, global::Bead.Protobuf.Options.Failure>(58500, pb::FieldCodec.ForMessage(468002, global::Bead.Protobuf.Options.Failure.Parser));
   }
 
   #region Messages
@@ -116,7 +116,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[0]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[0]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -150,10 +150,10 @@ namespace Bead.Protobuf {
 
     /// <summary>Field number for the "admission" field.</summary>
     public const int AdmissionFieldNumber = 1;
-    private global::Bead.Protobuf.Admission admission_;
+    private global::Bead.Protobuf.Options.Admission admission_;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Admission Admission {
+    public global::Bead.Protobuf.Options.Admission Admission {
       get { return admission_; }
       set {
         admission_ = value;
@@ -162,12 +162,12 @@ namespace Bead.Protobuf {
 
     /// <summary>Field number for the "reserved_services" field.</summary>
     public const int ReservedServicesFieldNumber = 2;
-    private static readonly pb::FieldCodec<global::Bead.Protobuf.IdRange> _repeated_reservedServices_codec
-        = pb::FieldCodec.ForMessage(18, global::Bead.Protobuf.IdRange.Parser);
-    private readonly pbc::RepeatedField<global::Bead.Protobuf.IdRange> reservedServices_ = new pbc::RepeatedField<global::Bead.Protobuf.IdRange>();
+    private static readonly pb::FieldCodec<global::Bead.Protobuf.Options.IdRange> _repeated_reservedServices_codec
+        = pb::FieldCodec.ForMessage(18, global::Bead.Protobuf.Options.IdRange.Parser);
+    private readonly pbc::RepeatedField<global::Bead.Protobuf.Options.IdRange> reservedServices_ = new pbc::RepeatedField<global::Bead.Protobuf.Options.IdRange>();
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public pbc::RepeatedField<global::Bead.Protobuf.IdRange> ReservedServices {
+    public pbc::RepeatedField<global::Bead.Protobuf.Options.IdRange> ReservedServices {
       get { return reservedServices_; }
     }
 
@@ -279,7 +279,7 @@ namespace Bead.Protobuf {
       }
       if (other.admission_ != null) {
         if (admission_ == null) {
-          Admission = new global::Bead.Protobuf.Admission();
+          Admission = new global::Bead.Protobuf.Options.Admission();
         }
         Admission.MergeFrom(other.Admission);
       }
@@ -306,7 +306,7 @@ namespace Bead.Protobuf {
             break;
           case 10: {
             if (admission_ == null) {
-              Admission = new global::Bead.Protobuf.Admission();
+              Admission = new global::Bead.Protobuf.Options.Admission();
             }
             input.ReadMessage(Admission);
             break;
@@ -340,7 +340,7 @@ namespace Bead.Protobuf {
             break;
           case 10: {
             if (admission_ == null) {
-              Admission = new global::Bead.Protobuf.Admission();
+              Admission = new global::Bead.Protobuf.Options.Admission();
             }
             input.ReadMessage(Admission);
             break;
@@ -379,7 +379,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[1]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[1]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -447,10 +447,10 @@ namespace Bead.Protobuf {
 
     /// <summary>Field number for the "admission" field.</summary>
     public const int AdmissionFieldNumber = 3;
-    private global::Bead.Protobuf.Admission admission_;
+    private global::Bead.Protobuf.Options.Admission admission_;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Admission Admission {
+    public global::Bead.Protobuf.Options.Admission Admission {
       get { return admission_; }
       set {
         admission_ = value;
@@ -489,15 +489,15 @@ namespace Bead.Protobuf {
 
     /// <summary>Field number for the "reserved_ids" field.</summary>
     public const int ReservedIdsFieldNumber = 6;
-    private static readonly pb::FieldCodec<global::Bead.Protobuf.IdRange> _repeated_reservedIds_codec
-        = pb::FieldCodec.ForMessage(50, global::Bead.Protobuf.IdRange.Parser);
-    private readonly pbc::RepeatedField<global::Bead.Protobuf.IdRange> reservedIds_ = new pbc::RepeatedField<global::Bead.Protobuf.IdRange>();
+    private static readonly pb::FieldCodec<global::Bead.Protobuf.Options.IdRange> _repeated_reservedIds_codec
+        = pb::FieldCodec.ForMessage(50, global::Bead.Protobuf.Options.IdRange.Parser);
+    private readonly pbc::RepeatedField<global::Bead.Protobuf.Options.IdRange> reservedIds_ = new pbc::RepeatedField<global::Bead.Protobuf.Options.IdRange>();
     /// <summary>
     /// The procedure ids and names none of its rpcs takes again.
     /// </summary>
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public pbc::RepeatedField<global::Bead.Protobuf.IdRange> ReservedIds {
+    public pbc::RepeatedField<global::Bead.Protobuf.Options.IdRange> ReservedIds {
       get { return reservedIds_; }
     }
 
@@ -667,7 +667,7 @@ namespace Bead.Protobuf {
       }
       if (other.admission_ != null) {
         if (admission_ == null) {
-          Admission = new global::Bead.Protobuf.Admission();
+          Admission = new global::Bead.Protobuf.Options.Admission();
         }
         Admission.MergeFrom(other.Admission);
       }
@@ -708,7 +708,7 @@ namespace Bead.Protobuf {
           }
           case 26: {
             if (admission_ == null) {
-              Admission = new global::Bead.Protobuf.Admission();
+              Admission = new global::Bead.Protobuf.Options.Admission();
             }
             input.ReadMessage(Admission);
             break;
@@ -758,7 +758,7 @@ namespace Bead.Protobuf {
           }
           case 26: {
             if (admission_ == null) {
-              Admission = new global::Bead.Protobuf.Admission();
+              Admission = new global::Bead.Protobuf.Options.Admission();
             }
             input.ReadMessage(Admission);
             break;
@@ -805,7 +805,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[2]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[2]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -867,8 +867,8 @@ namespace Bead.Protobuf {
     public const int NotifiesFieldNumber = 2;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Notifies Notifies {
-      get { return procedureKindCase_ == ProcedureKindOneofCase.Notifies ? (global::Bead.Protobuf.Notifies) procedureKind_ : null; }
+    public global::Bead.Protobuf.Options.Notifies Notifies {
+      get { return procedureKindCase_ == ProcedureKindOneofCase.Notifies ? (global::Bead.Protobuf.Options.Notifies) procedureKind_ : null; }
       set {
         procedureKind_ = value;
         procedureKindCase_ = value == null ? ProcedureKindOneofCase.None : ProcedureKindOneofCase.Notifies;
@@ -879,8 +879,8 @@ namespace Bead.Protobuf {
     public const int CommandFieldNumber = 3;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Command Command {
-      get { return procedureKindCase_ == ProcedureKindOneofCase.Command ? (global::Bead.Protobuf.Command) procedureKind_ : null; }
+    public global::Bead.Protobuf.Options.Command Command {
+      get { return procedureKindCase_ == ProcedureKindOneofCase.Command ? (global::Bead.Protobuf.Options.Command) procedureKind_ : null; }
       set {
         procedureKind_ = value;
         procedureKindCase_ = value == null ? ProcedureKindOneofCase.None : ProcedureKindOneofCase.Command;
@@ -889,10 +889,10 @@ namespace Bead.Protobuf {
 
     /// <summary>Field number for the "admission" field.</summary>
     public const int AdmissionFieldNumber = 4;
-    private global::Bead.Protobuf.Admission admission_;
+    private global::Bead.Protobuf.Options.Admission admission_;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Admission Admission {
+    public global::Bead.Protobuf.Options.Admission Admission {
       get { return admission_; }
       set {
         admission_ = value;
@@ -1127,7 +1127,7 @@ namespace Bead.Protobuf {
       }
       if (other.admission_ != null) {
         if (admission_ == null) {
-          Admission = new global::Bead.Protobuf.Admission();
+          Admission = new global::Bead.Protobuf.Options.Admission();
         }
         Admission.MergeFrom(other.Admission);
       }
@@ -1141,13 +1141,13 @@ namespace Bead.Protobuf {
       switch (other.ProcedureKindCase) {
         case ProcedureKindOneofCase.Notifies:
           if (Notifies == null) {
-            Notifies = new global::Bead.Protobuf.Notifies();
+            Notifies = new global::Bead.Protobuf.Options.Notifies();
           }
           Notifies.MergeFrom(other.Notifies);
           break;
         case ProcedureKindOneofCase.Command:
           if (Command == null) {
-            Command = new global::Bead.Protobuf.Command();
+            Command = new global::Bead.Protobuf.Options.Command();
           }
           Command.MergeFrom(other.Command);
           break;
@@ -1177,7 +1177,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 18: {
-            global::Bead.Protobuf.Notifies subBuilder = new global::Bead.Protobuf.Notifies();
+            global::Bead.Protobuf.Options.Notifies subBuilder = new global::Bead.Protobuf.Options.Notifies();
             if (procedureKindCase_ == ProcedureKindOneofCase.Notifies) {
               subBuilder.MergeFrom(Notifies);
             }
@@ -1186,7 +1186,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 26: {
-            global::Bead.Protobuf.Command subBuilder = new global::Bead.Protobuf.Command();
+            global::Bead.Protobuf.Options.Command subBuilder = new global::Bead.Protobuf.Options.Command();
             if (procedureKindCase_ == ProcedureKindOneofCase.Command) {
               subBuilder.MergeFrom(Command);
             }
@@ -1196,7 +1196,7 @@ namespace Bead.Protobuf {
           }
           case 34: {
             if (admission_ == null) {
-              Admission = new global::Bead.Protobuf.Admission();
+              Admission = new global::Bead.Protobuf.Options.Admission();
             }
             input.ReadMessage(Admission);
             break;
@@ -1237,7 +1237,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 18: {
-            global::Bead.Protobuf.Notifies subBuilder = new global::Bead.Protobuf.Notifies();
+            global::Bead.Protobuf.Options.Notifies subBuilder = new global::Bead.Protobuf.Options.Notifies();
             if (procedureKindCase_ == ProcedureKindOneofCase.Notifies) {
               subBuilder.MergeFrom(Notifies);
             }
@@ -1246,7 +1246,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 26: {
-            global::Bead.Protobuf.Command subBuilder = new global::Bead.Protobuf.Command();
+            global::Bead.Protobuf.Options.Command subBuilder = new global::Bead.Protobuf.Options.Command();
             if (procedureKindCase_ == ProcedureKindOneofCase.Command) {
               subBuilder.MergeFrom(Command);
             }
@@ -1256,7 +1256,7 @@ namespace Bead.Protobuf {
           }
           case 34: {
             if (admission_ == null) {
-              Admission = new global::Bead.Protobuf.Admission();
+              Admission = new global::Bead.Protobuf.Options.Admission();
             }
             input.ReadMessage(Admission);
             break;
@@ -1298,7 +1298,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[3]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[3]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1506,7 +1506,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[4]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[4]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1710,7 +1710,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[5]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[5]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1875,7 +1875,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[6]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[6]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1923,8 +1923,8 @@ namespace Bead.Protobuf {
     public const int NoneFieldNumber = 1;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Admission.Types.None None {
-      get { return ruleCase_ == RuleOneofCase.None_ ? (global::Bead.Protobuf.Admission.Types.None) rule_ : null; }
+    public global::Bead.Protobuf.Options.Admission.Types.None None {
+      get { return ruleCase_ == RuleOneofCase.None_ ? (global::Bead.Protobuf.Options.Admission.Types.None) rule_ : null; }
       set {
         rule_ = value;
         ruleCase_ = value == null ? RuleOneofCase.None : RuleOneofCase.None_;
@@ -1935,8 +1935,8 @@ namespace Bead.Protobuf {
     public const int SessionFieldNumber = 2;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Admission.Types.Session Session {
-      get { return ruleCase_ == RuleOneofCase.Session ? (global::Bead.Protobuf.Admission.Types.Session) rule_ : null; }
+    public global::Bead.Protobuf.Options.Admission.Types.Session Session {
+      get { return ruleCase_ == RuleOneofCase.Session ? (global::Bead.Protobuf.Options.Admission.Types.Session) rule_ : null; }
       set {
         rule_ = value;
         ruleCase_ = value == null ? RuleOneofCase.None : RuleOneofCase.Session;
@@ -1977,8 +1977,8 @@ namespace Bead.Protobuf {
     public const int AllOfFieldNumber = 4;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public global::Bead.Protobuf.Admission.Types.AllOf AllOf {
-      get { return ruleCase_ == RuleOneofCase.AllOf ? (global::Bead.Protobuf.Admission.Types.AllOf) rule_ : null; }
+    public global::Bead.Protobuf.Options.Admission.Types.AllOf AllOf {
+      get { return ruleCase_ == RuleOneofCase.AllOf ? (global::Bead.Protobuf.Options.Admission.Types.AllOf) rule_ : null; }
       set {
         rule_ = value;
         ruleCase_ = value == null ? RuleOneofCase.None : RuleOneofCase.AllOf;
@@ -2137,13 +2137,13 @@ namespace Bead.Protobuf {
       switch (other.RuleCase) {
         case RuleOneofCase.None_:
           if (None == null) {
-            None = new global::Bead.Protobuf.Admission.Types.None();
+            None = new global::Bead.Protobuf.Options.Admission.Types.None();
           }
           None.MergeFrom(other.None);
           break;
         case RuleOneofCase.Session:
           if (Session == null) {
-            Session = new global::Bead.Protobuf.Admission.Types.Session();
+            Session = new global::Bead.Protobuf.Options.Admission.Types.Session();
           }
           Session.MergeFrom(other.Session);
           break;
@@ -2152,7 +2152,7 @@ namespace Bead.Protobuf {
           break;
         case RuleOneofCase.AllOf:
           if (AllOf == null) {
-            AllOf = new global::Bead.Protobuf.Admission.Types.AllOf();
+            AllOf = new global::Bead.Protobuf.Options.Admission.Types.AllOf();
           }
           AllOf.MergeFrom(other.AllOf);
           break;
@@ -2178,7 +2178,7 @@ namespace Bead.Protobuf {
             _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
             break;
           case 10: {
-            global::Bead.Protobuf.Admission.Types.None subBuilder = new global::Bead.Protobuf.Admission.Types.None();
+            global::Bead.Protobuf.Options.Admission.Types.None subBuilder = new global::Bead.Protobuf.Options.Admission.Types.None();
             if (ruleCase_ == RuleOneofCase.None_) {
               subBuilder.MergeFrom(None);
             }
@@ -2187,7 +2187,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 18: {
-            global::Bead.Protobuf.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Admission.Types.Session();
+            global::Bead.Protobuf.Options.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Options.Admission.Types.Session();
             if (ruleCase_ == RuleOneofCase.Session) {
               subBuilder.MergeFrom(Session);
             }
@@ -2200,7 +2200,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 34: {
-            global::Bead.Protobuf.Admission.Types.AllOf subBuilder = new global::Bead.Protobuf.Admission.Types.AllOf();
+            global::Bead.Protobuf.Options.Admission.Types.AllOf subBuilder = new global::Bead.Protobuf.Options.Admission.Types.AllOf();
             if (ruleCase_ == RuleOneofCase.AllOf) {
               subBuilder.MergeFrom(AllOf);
             }
@@ -2228,7 +2228,7 @@ namespace Bead.Protobuf {
             _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
             break;
           case 10: {
-            global::Bead.Protobuf.Admission.Types.None subBuilder = new global::Bead.Protobuf.Admission.Types.None();
+            global::Bead.Protobuf.Options.Admission.Types.None subBuilder = new global::Bead.Protobuf.Options.Admission.Types.None();
             if (ruleCase_ == RuleOneofCase.None_) {
               subBuilder.MergeFrom(None);
             }
@@ -2237,7 +2237,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 18: {
-            global::Bead.Protobuf.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Admission.Types.Session();
+            global::Bead.Protobuf.Options.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Options.Admission.Types.Session();
             if (ruleCase_ == RuleOneofCase.Session) {
               subBuilder.MergeFrom(Session);
             }
@@ -2250,7 +2250,7 @@ namespace Bead.Protobuf {
             break;
           }
           case 34: {
-            global::Bead.Protobuf.Admission.Types.AllOf subBuilder = new global::Bead.Protobuf.Admission.Types.AllOf();
+            global::Bead.Protobuf.Options.Admission.Types.AllOf subBuilder = new global::Bead.Protobuf.Options.Admission.Types.AllOf();
             if (ruleCase_ == RuleOneofCase.AllOf) {
               subBuilder.MergeFrom(AllOf);
             }
@@ -2286,7 +2286,7 @@ namespace Bead.Protobuf {
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
         [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
         public static pbr::MessageDescriptor Descriptor {
-          get { return global::Bead.Protobuf.Admission.Descriptor.NestedTypes[0]; }
+          get { return global::Bead.Protobuf.Options.Admission.Descriptor.NestedTypes[0]; }
         }
 
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2450,7 +2450,7 @@ namespace Bead.Protobuf {
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
         [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
         public static pbr::MessageDescriptor Descriptor {
-          get { return global::Bead.Protobuf.Admission.Descriptor.NestedTypes[1]; }
+          get { return global::Bead.Protobuf.Options.Admission.Descriptor.NestedTypes[1]; }
         }
 
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2615,7 +2615,7 @@ namespace Bead.Protobuf {
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
         [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
         public static pbr::MessageDescriptor Descriptor {
-          get { return global::Bead.Protobuf.Admission.Descriptor.NestedTypes[2]; }
+          get { return global::Bead.Protobuf.Options.Admission.Descriptor.NestedTypes[2]; }
         }
 
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2647,12 +2647,12 @@ namespace Bead.Protobuf {
 
         /// <summary>Field number for the "rules" field.</summary>
         public const int RulesFieldNumber = 1;
-        private static readonly pb::FieldCodec<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule> _repeated_rules_codec
-            = pb::FieldCodec.ForMessage(10, global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule.Parser);
-        private readonly pbc::RepeatedField<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule> rules_ = new pbc::RepeatedField<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule>();
+        private static readonly pb::FieldCodec<global::Bead.Protobuf.Options.Admission.Types.AllOf.Types.Rule> _repeated_rules_codec
+            = pb::FieldCodec.ForMessage(10, global::Bead.Protobuf.Options.Admission.Types.AllOf.Types.Rule.Parser);
+        private readonly pbc::RepeatedField<global::Bead.Protobuf.Options.Admission.Types.AllOf.Types.Rule> rules_ = new pbc::RepeatedField<global::Bead.Protobuf.Options.Admission.Types.AllOf.Types.Rule>();
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
         [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-        public pbc::RepeatedField<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule> Rules {
+        public pbc::RepeatedField<global::Bead.Protobuf.Options.Admission.Types.AllOf.Types.Rule> Rules {
           get { return rules_; }
         }
 
@@ -2808,7 +2808,7 @@ namespace Bead.Protobuf {
             [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
             [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
             public static pbr::MessageDescriptor Descriptor {
-              get { return global::Bead.Protobuf.Admission.Types.AllOf.Descriptor.NestedTypes[0]; }
+              get { return global::Bead.Protobuf.Options.Admission.Types.AllOf.Descriptor.NestedTypes[0]; }
             }
 
             [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2850,8 +2850,8 @@ namespace Bead.Protobuf {
             public const int SessionFieldNumber = 1;
             [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
             [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-            public global::Bead.Protobuf.Admission.Types.Session Session {
-              get { return ruleCase_ == RuleOneofCase.Session ? (global::Bead.Protobuf.Admission.Types.Session) rule_ : null; }
+            public global::Bead.Protobuf.Options.Admission.Types.Session Session {
+              get { return ruleCase_ == RuleOneofCase.Session ? (global::Bead.Protobuf.Options.Admission.Types.Session) rule_ : null; }
               set {
                 rule_ = value;
                 ruleCase_ = value == null ? RuleOneofCase.None : RuleOneofCase.Session;
@@ -3008,7 +3008,7 @@ namespace Bead.Protobuf {
               switch (other.RuleCase) {
                 case RuleOneofCase.Session:
                   if (Session == null) {
-                    Session = new global::Bead.Protobuf.Admission.Types.Session();
+                    Session = new global::Bead.Protobuf.Options.Admission.Types.Session();
                   }
                   Session.MergeFrom(other.Session);
                   break;
@@ -3037,7 +3037,7 @@ namespace Bead.Protobuf {
                     _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
                     break;
                   case 10: {
-                    global::Bead.Protobuf.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Admission.Types.Session();
+                    global::Bead.Protobuf.Options.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Options.Admission.Types.Session();
                     if (ruleCase_ == RuleOneofCase.Session) {
                       subBuilder.MergeFrom(Session);
                     }
@@ -3069,7 +3069,7 @@ namespace Bead.Protobuf {
                     _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
                     break;
                   case 10: {
-                    global::Bead.Protobuf.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Admission.Types.Session();
+                    global::Bead.Protobuf.Options.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Options.Admission.Types.Session();
                     if (ruleCase_ == RuleOneofCase.Session) {
                       subBuilder.MergeFrom(Session);
                     }
@@ -3116,7 +3116,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[7]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[7]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3354,7 +3354,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[8]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[8]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3555,7 +3555,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[9]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[9]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3757,7 +3757,7 @@ namespace Bead.Protobuf {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Bead.Protobuf.OptionsReflection.Descriptor.MessageTypes[10]; }
+      get { return global::Bead.Protobuf.Options.OptionsReflection.Descriptor.MessageTypes[10]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]

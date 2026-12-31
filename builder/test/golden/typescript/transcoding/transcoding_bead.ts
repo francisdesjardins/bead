@@ -190,7 +190,7 @@ export const TranscodingProcedures = Object.freeze({
     result: PAYLOAD_CODECS.json,
   }),
   /**
-   * Fails with REFUSED, its detail its request's. Admits every call.
+   * Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's. Admits every call.
    */
   fail: requestOf({
     admission: 'none',
@@ -431,7 +431,7 @@ export class TranscodingClient {
    */
   public readonly json: IServiceClient<typeof TranscodingProcedures>['request']['json'];
   /**
-   * Fails with REFUSED, its detail its request's.
+   * Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's.
    */
   public readonly fail: IServiceClient<typeof TranscodingProcedures>['request']['fail'];
   /**

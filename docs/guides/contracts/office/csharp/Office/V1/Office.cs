@@ -45,7 +45,7 @@ namespace Office.V1 {
             "BBIRCg9vZmZpY2UudjEuT3JkZXIiECIOCgIKAAoIEgZhZG1pbnMaG6LIHBcI",
             "AhABGgIKACINT2ZmaWNlRmFpbHVyZWIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
-          new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, },
+          new pbr::FileDescriptor[] { global::Bead.Protobuf.Options.OptionsReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Office.V1.OfficeFailure), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Office.V1.SignInRequest), global::Office.V1.SignInRequest.Parser, new[]{ "Name", "Password" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Office.V1.SignInResponse), global::Office.V1.SignInResponse.Parser, null, null, null, null, null),

@@ -66,7 +66,7 @@ pub struct TranscodingProcedures {
     pub json: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The procedure `fail`, which admits every call.
     ///
-    /// <p>Fails with REFUSED, its detail its request's.</p>
+    /// <p>Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's.</p>
     pub fail: ::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::FailRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
     /// The procedure `whoAmI`, which admits a call in a session, then one its hook `writer` admits.
     ///
@@ -874,7 +874,7 @@ pub struct TranscodingRequesters {
     pub json: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The requester of `fail`.
     ///
-    /// <p>Fails with REFUSED, its detail its request's.</p>
+    /// <p>Fails with REFUSED, or with COUNTED, which it does not list, where its request's detail is "unlisted"; its detail its request's.</p>
     pub fail: ::bead::Request<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::FailRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
     /// The requester of `whoAmI`.
     ///

@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 
 import { checkRoots } from '../../check.ts';
 import type { IBlueprint, IFailureEntry } from '../../model/blueprint.ts';
+import { isFailureStatus } from '../../model/failure-statuses.ts';
 import { documentTextOf } from '../../generate.ts';
 import { documentValueOf } from '../document.ts';
 
@@ -114,8 +115,9 @@ test('gives a listed failure its status and its problem as an example, as spec/t
   expect(detail).toBe('no');
   expect(examplesOf(responsesOf(document, 'fail')['409'])).toEqual({ REFUSED: problem });
 
-  const mapped = cases.filter((each) => {
-    return each.failureStatuses !== undefined;
+  // * the statuses beadc gives alone: a gateway takes others, which the file plays too
+  const mapped = cases.filter(({ failureStatuses }) => {
+    return failureStatuses !== undefined && isFailureStatus(failureStatuses['1'] ?? 0);
   });
 
   expect(mapped).toHaveLength(11);

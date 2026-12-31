@@ -117,7 +117,7 @@ const protocFromSource = (out: string): Map<string, string> => {
   }
 
   return new Map(
-    ['Bead/Messages/V1/Messages.cs', 'Bead/Protobuf/Options.cs'].map((name) => {
+    ['Bead/Messages/V1/Messages.cs', 'Bead/Protobuf/Options/Options.cs'].map((name) => {
       return [name, readFileSync(join(out, ...name.split('/')), 'utf8').replaceAll('\r\n', '\n')];
     })
   );
@@ -132,7 +132,7 @@ test("writes bead/options.proto's C# with internal_access beside a file that imp
   expect(namesOf(files)).toEqual([
     'Bead/Messages/V1/Messages.cs',
     'Bead/Messages/V1/Rules.cs',
-    'Bead/Protobuf/Options.cs',
+    'Bead/Protobuf/Options/Options.cs',
   ]);
 
   for (const file of files) {
@@ -142,7 +142,9 @@ test("writes bead/options.proto's C# with internal_access beside a file that imp
   const [ownMessages, , options] = files;
 
   expect(ownMessages?.content).toContain('  public sealed partial class Greeting : ');
-  expect(ownMessages?.content).toContain('global::Bead.Protobuf.OptionsReflection.Descriptor');
+  expect(ownMessages?.content).toContain(
+    'global::Bead.Protobuf.Options.OptionsReflection.Descriptor'
+  );
   expect(options?.content).toContain('  internal static partial class OptionsReflection {');
   expect(options?.content).not.toMatch(/^ {2}public /mu);
   expect(PROTOC_CSHARP_SOURCE.exec(ownMessages?.content ?? '')?.[1]).toBe(MESSAGES_PROTO);
@@ -270,7 +272,7 @@ test("writes two .proto files of one name in two packages, each in its namespace
   expect(namesOf(messages)).toEqual([
     'Acme/A/V1/Greeter.cs',
     'Acme/B/V1/Greeter.cs',
-    'Bead/Protobuf/Options.cs',
+    'Bead/Protobuf/Options/Options.cs',
   ]);
 });
 

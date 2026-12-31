@@ -8,7 +8,7 @@ package bead;
 
 import "google/protobuf/descriptor.proto";
 
-option csharp_namespace = "Bead.Protobuf";
+option csharp_namespace = "Bead.Protobuf.Options";
 
 // ! One number on every extendee: 58500, of the range descriptor.proto leaves to one organization or
 // to experimental options, which the published image carries; a number of protobuf's global

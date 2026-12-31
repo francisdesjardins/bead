@@ -424,12 +424,14 @@ enum ShelfFailure {
 
 It takes 400, 403, 404, 409, 410, 422, 429, 500, 502, 503 or 504, and every route of the service answers the
 failure with it (transcoding 7.8). Bead's own answer does not move: the failure keeps its code and its name
-over a WebSocket, in the problem's body and in the generated clients. Two things decide which status fits:
+over a WebSocket, in the problem's body and in the generated clients. Three things decide which status fits:
 
 - 403, 404, 429 and 503 are for a failure whose call did nothing. Where a proxy replaces the problem's body,
   a client reads these four as a call never tried, and may make it again.
-- An HTTP client that retries may send a request again on 429, or on 500 and above. A call that must not run
-  twice takes another status, 409 or 422 say.
+- An HTTP client that retries may send a request again on 429 and on 500 and above. Some clients do on 409
+  too. A call that must not run twice takes another status, 400 or 422 say.
+- A circuit breaker may count 429, and 500 and above, against the server, and then hold back the calls of
+  every procedure for a while. A failure your application meets often takes a status below 500 other than 429.
 
 A project writes `import "bead/options.proto";` and `import "buf/validate/validate.proto";`, and keeps no
 copy of either file. beadc brings both to buf itself.
@@ -906,8 +908,8 @@ Through a wrapper, `--against` names what the container sees: a folder under the
 - `API`, the default: besides, code written against the earlier generated code still compiles and means the
   same, and so do the metrics and filters that name a procedure.
 - `HTTP`, under either: a client of the earlier HTTP routes still reaches each of them. It runs when the
-  earlier contract states an HTTP rule or an idempotency level, or when the current `beadc.yaml` has a
-  `gateway` or `openapi.out`.
+  earlier contract states an HTTP rule, an idempotency level or a failure's status, when the current one
+  states a failure's status, or when the current `beadc.yaml` has a `gateway` or `openapi.out`.
 
 ### What it compares
 

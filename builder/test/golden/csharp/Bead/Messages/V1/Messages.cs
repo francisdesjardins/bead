@@ -48,7 +48,7 @@ namespace Bead.Messages.V1 {
             "d2VsbC5SZXBseSIGosgcAggEGhiiyBwUCAMQASIOR3JlZXRlckZhaWx1cmVC",
             "CKLIHAQKAgoAYgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
-          new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.TimestampReflection.Descriptor, },
+          new pbr::FileDescriptor[] { global::Bead.Protobuf.Options.OptionsReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.TimestampReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Bead.Messages.V1.GreeterFailure), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Greeting), global::Bead.Messages.V1.Greeting.Parser, new[]{ "Name", "At", "Formal", "Casual", "Counts", "Nickname" }, new[]{ "Salutation", "Nickname" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Greeting.Types.Reply), global::Bead.Messages.V1.Greeting.Types.Reply.Parser, new[]{ "Text" }, null, null, null, null),
             null, }),

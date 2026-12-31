@@ -60,7 +60,7 @@ test("a service's classes, in every official target", () => {
 test("a C# namespace and a file's name, as protoc's C# generator gives them", () => {
   expect(csharpNamespaceOf('bead.messages.v1')).toBe('Bead.Messages.V1');
   expect(csharpNamespaceOf('acme.greeter_api.v1beta1')).toBe('Acme.GreeterApi.V1Beta1');
-  expect(csharpNamespaceOf('bead', 'Bead.Protobuf')).toBe('Bead.Protobuf');
+  expect(csharpNamespaceOf('bead', 'Bead.Protobuf.Options')).toBe('Bead.Protobuf.Options');
   expect(csharpNamespaceOf('x.v1', '')).toBe('X.V1');
   expect(pascalOf('messages')).toBe('Messages');
   expect(pascalOf('greeter_service_v2')).toBe('GreeterServiceV2');
