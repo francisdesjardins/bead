@@ -4536,19 +4536,19 @@ test.describe('createAmqpBrokerAdapter', () => {
     await link.closed;
   });
 
-  test('settles its AMQP stop behind the start or the publication it fails (spec 15.33)', async () => {
-    for (const isStarting of [true, false]) {
+  test('settles its AMQP stop behind the start, the subscription or the publication it fails (spec 15.33)', async () => {
+    for (const call of ['start', 'subscription', 'publication']) {
       const adapter = adapterOf(script, { connectTimeout: 200 });
 
-      script.policy.attach = ({ role }) => {
-        return isStarting && role === 'sender' ? 'hold' : 'take';
+      script.policy.attach = ({ address, role }) => {
+        return (call === 'start' && role === 'sender') || address === NAME_QUEUE ? 'hold' : 'take';
       };
       script.policy.credit = 0;
 
-      let failing: Promise<unknown>;
+      const failing: Promise<unknown>[] = [];
 
-      if (isStarting) {
-        failing = adapter.start();
+      if (call === 'start') {
+        failing.push(adapter.start());
 
         const link = await script.link();
 
@@ -4556,16 +4556,28 @@ test.describe('createAmqpBrokerAdapter', () => {
           return link.heldAttaches > 0;
         });
       } else {
-        const starting = linkUp({ adapter, script });
+        const link = await linkUp({ adapter, script });
 
-        await starting;
-        failing = adapter.publish({ payload: Uint8Array.of(7), topic: ['bead', 'i', 'peer'] });
+        if (call === 'publication') {
+          failing.push(
+            adapter.publish({ payload: Uint8Array.of(7), topic: ['bead', 'i', 'peer'] })
+          );
+        } else {
+          // * and one that waits for it
+          failing.push(adapter.subscribe(NAME), adapter.subscribe(NAME));
+          await link.until(() => {
+            return link.heldAttaches > 0;
+          });
+        }
       }
 
-      const failed = watchedOf(failing);
+      const failed = failing.map(watchedOf);
 
       await adapter.stop();
-      expect(failed.said, isStarting ? 'a start' : 'a publication').toContain('ada');
+
+      for (const { said } of failed) {
+        expect(said, call).toContain('ada');
+      }
     }
   });
 
@@ -4874,6 +4886,180 @@ test.describe('createAmqpBrokerAdapter', () => {
     } finally {
       await narrow[Symbol.asyncDispose]();
     }
+  });
+
+  test('settles its AMQP stop at once, though the caller of a let-go already settled waits for it (spec 15.33)', async () => {
+    for (const isRefused of [false, true]) {
+      // * on a clock that stands still, so that no bound can let it through
+      const adapter = adapterOf(script, { [PLATFORM]: createTestClock() });
+
+      await inboxUp({ adapter, script });
+      await adapter.subscribe(NAME);
+
+      const { answer } = script.policy;
+      let isAnswered = false;
+
+      // * that let-go's answer alone, never its stop's own
+      script.policy.answer = (request) => {
+        if (isRefused && !isAnswered && request.method === 'DELETE') {
+          isAnswered = true;
+
+          return 409;
+        }
+
+        return answer(request);
+      };
+
+      const waited = settledOf(adapter.unsubscribe(isRefused ? INBOX : NAME)).then(async () => {
+        await adapter.stop();
+
+        return 'stopped';
+      });
+
+      expect(await atOnce(waited), isRefused ? 'refused' : 'granted').toBe('stopped');
+      expect(isAnswered).toBe(isRefused);
+    }
+  });
+
+  test('settles an AMQP stop asked again as one fails a let-go with that one, its start refused meanwhile (spec 15.33)', async () => {
+    const adapter = adapterOf(script);
+    const link = await inboxUp({ adapter, script });
+    const told: string[] = [];
+
+    await adapter.subscribe(NAME);
+    script.policy.detach = () => {
+      return 'hold';
+    };
+
+    const following = adapter.unsubscribe(NAME).catch(() => {
+      told.push('let-go');
+    });
+
+    await link.until(() => {
+      return link.detached.length === 1;
+    });
+
+    const first = adapter.stop().then(() => {
+      told.push('first');
+    });
+    const second = adapter.stop().then(() => {
+      told.push('second');
+    });
+
+    expect(await settledOf(adapter.start())).toBeInstanceOf(GenericError);
+    expect(told).toEqual([]);
+
+    // * the broker ends the connection of its own, that DETACH unanswered
+    link.cut();
+    await Promise.all([first, second, following]);
+    expect(told).toEqual(['let-go', 'first', 'second']);
+  });
+
+  test("fails the let-go of its inbox its broker never answered, though a name's loses its AMQP link meanwhile (spec 15.34)", async () => {
+    const adapter = adapterOf(script, { connectTimeout: 400 });
+    const link = await inboxUp({ adapter, script });
+
+    await adapter.subscribe(NAME);
+    script.policy.answer = () => {
+      return 'hold';
+    };
+    script.policy.detach = () => {
+      return 'hold';
+    };
+
+    // * the two bounds pass together
+    const inbox = settledOf(adapter.unsubscribe(INBOX));
+    const name = settledOf(adapter.unsubscribe(NAME));
+
+    expect(await inbox).toBeInstanceOf(GenericError);
+    expect(await name).toBeInstanceOf(GenericError);
+    await link.closed;
+  });
+
+  test('holds a name whose subscription is given up once its receiver has its credit, and detaches it as it is let go (spec 15.34)', async () => {
+    const adapter = adapterOf(script);
+    const { messages } = heardOf(adapter);
+    const giving = new AbortController();
+    const link = await inboxUp({ adapter, script });
+    const subscribing = settledOf(adapter.subscribe(NAME, { signal: giving.signal }));
+    const sender = await senderOf(link, NAME_QUEUE);
+
+    giving.abort();
+    expect(await subscribing).toBeUndefined();
+    sender.send(dataOf(Uint8Array.of(1)));
+    await until(() => {
+      return messages.length === 1;
+    });
+    messages[0]?.settle();
+    await adapter.unsubscribe(NAME);
+    expect(
+      link.detached.map(({ address }) => {
+        return address;
+      })
+    ).toContain(NAME_QUEUE);
+    await adapter.stop();
+  });
+
+  test('keeps its AMQP link as its broker refuses one deletion of its inbox and grants the other (spec 15.34)', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+    const asked = link.requests.length;
+
+    script.policy.answer = () => {
+      return 'hold';
+    };
+
+    const first = settledOf(adapter.unsubscribe(INBOX));
+
+    await link.until(() => {
+      return link.requests.length === asked + 1;
+    });
+
+    const second = settledOf(adapter.unsubscribe(INBOX));
+
+    link.requests.at(-1)?.answer(409);
+    expect(String(await first)).toContain('409');
+
+    // * the receiver of a queue deleted is detached ahead of its deletion's answer, as RabbitMQ does
+    await link.until(() => {
+      return link.requests.length === asked + 2;
+    });
+    (await link.attachOf(INBOX_QUEUE, { role: 'receiver' })).link.close({
+      condition: 'amqp:resource-deleted',
+    });
+    await link.until(() => {
+      return link.detached.some(({ address }) => {
+        return address === INBOX_QUEUE;
+      });
+    });
+    link.requests.at(-1)?.answer(200);
+    expect(await second).toBeUndefined();
+    expect([downs, adapter.isLinked]).toEqual([[], true]);
+    await adapter.stop();
+  });
+
+  test('writes nothing behind its CLOSE, though the deletion of its inbox at its AMQP stop is never answered (spec 15.33)', async () => {
+    const adapter = adapterOf(script, { connectTimeout: 400 });
+    const link = await inboxUp({ adapter, script });
+
+    script.policy.answer = () => {
+      return 'hold';
+    };
+    script.policy.close = () => {
+      return 'hold';
+    };
+
+    const stopping = adapter.stop();
+
+    await link.until(() => {
+      return link.isCloseHeld;
+    });
+
+    // * its CLOSE held: what it could still write would come within this wait
+    await sleep(100);
+    expect(link.pastClose).toEqual([]);
+    await stopping;
   });
 
   test('writes nothing behind its CLOSE, though a DETACH its AMQP stop left unanswered is answered there (spec 15.33)', async () => {

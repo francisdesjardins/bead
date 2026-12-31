@@ -6859,6 +6859,34 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  test('settles its MQTT stop, though the caller of a start it fails waits for it (spec 15.26)', async () => {
+    for (const isAskingPassword of [true, false]) {
+      const asked = Promise.withResolvers<void>();
+      const adapter = adapterOf(
+        script,
+        isAskingPassword
+          ? {
+              passwordProvider: () => {
+                asked.resolve();
+
+                return new Promise<string>(() => {});
+              },
+            }
+          : undefined
+      );
+      const stopping = Promise.withResolvers<void>();
+      const waited = adapter.start().catch(async () => {
+        await stopping.promise;
+
+        return 'stopped';
+      });
+
+      await (isAskingPassword ? asked.promise : script.link());
+      stopping.resolve(adapter.stop());
+      expect(await waited).toBe('stopped');
+    }
+  });
+
   test('ends its start once stopped in the microtask after its password is answered and asks anew at its next start', async () => {
     let asks = 0;
     const adapter = adapterOf(script, {

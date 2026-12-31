@@ -187,12 +187,12 @@ export interface IAmqpBrokerAdapter extends IBrokerAdapter {
 
 // a receiver and its session: the inbox's, or a name's, its own
 interface IReceiving {
+  /** An inbox's deletions under way, or done: its receiver's DETACH that follows one is no loss. */
+  deletions: number;
   /** Told once it is let go and every message its receiver handed on was settled. */
   drained: (() => void) | undefined;
   /** The messages its receiver handed on at least once that are not settled yet. */
   handedOn: number;
-  /** An inbox's deletion under way, or done: its receiver's DETACH that follows is no loss. */
-  isDeleting: boolean;
   /** A name let go as asked: none handed on or credited after, and its loss no loss. */
   isLeaving: boolean;
   /** A name attached again, its ATTACH not answered yet: given no credit, and let go at once (spec 15.33). */
@@ -365,9 +365,9 @@ const metOf = (key: string): GenericError => {
 // what a subscription to `topic` holds before its receiver is asked
 const receivingOf = (topic: BrokerTopic): IReceiving => {
   return {
+    deletions: 0,
     drained: undefined,
     handedOn: 0,
-    isDeleting: false,
     isLeaving: false,
     isReattaching: false,
     receiver: undefined,
@@ -814,7 +814,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     if (inbox !== undefined && connection.is_open()) {
       const given = new AbortController();
 
-      inbox.isDeleting = true;
+      inbox.deletions += 1;
       await Promise.race([
         bounded.promise,
         gone,
@@ -1496,7 +1496,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
             return attach(incarnation, {
               onLost: (condition) => {
-                if (!receiving.isDeleting) {
+                if (receiving.deletions === 0) {
                   retire(
                     incarnation,
                     new GenericError(`the link of ${id} lost its inbox: ${condition}`)
@@ -2264,7 +2264,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         let timer: TimeoutId | undefined;
 
         if (inbox !== undefined) {
-          inbox.isDeleting = true;
+          inbox.deletions += 1;
         }
 
         const deleting = awaited<void>(incarnation, {
@@ -2289,9 +2289,10 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
                 resolve();
               },
               (reason: unknown) => {
-                // * its deletion refused, its inbox still held: its end is its link lost again
+                // * its deletion refused, its inbox still held: its end is its link lost again, unless
+                // another deletion of it is under way
                 if (inbox !== undefined) {
-                  inbox.isDeleting = false;
+                  inbox.deletions -= 1;
                 }
 
                 reject(toError(reason));
