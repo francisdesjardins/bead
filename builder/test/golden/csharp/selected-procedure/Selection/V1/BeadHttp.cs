@@ -11,6 +11,10 @@ namespace Selection.V1;
 /// <summary>The HTTP routes of Alpha, a gateway's table, its document and its problem types (decision 0037).</summary>
 public static class HttpRoutes
 {
+    private static readonly global::System.Collections.Generic.Dictionary<string, int> FailuresOfAlpha = new()
+    {
+    };
+
     /// <summary>Each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.</summary>
     public static global::System.Collections.Generic.IReadOnlyList<global::Bead.Transcoding.HttpRoute> All { get; } =
     [
@@ -19,9 +23,7 @@ public static class HttpRoutes
             Procedure = global::Selection.V1.AlphaProcedures.ReadRecord.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Selection.V1.ReadRecordRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Selection.V1.Record.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-            },
+            Failures = FailuresOfAlpha,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Alpha/readRecord", Body = "*" },

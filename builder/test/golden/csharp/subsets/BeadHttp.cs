@@ -10,6 +10,11 @@ namespace Bead.Subsets.V1;
 /// <summary>The HTTP routes of Shop, a gateway's table, its document and its problem types (decision 0037).</summary>
 public static class HttpRoutes
 {
+    private static readonly global::System.Collections.Generic.Dictionary<string, int> FailuresOfShop = new()
+    {
+        ["NOT_FOUND"] = 1,
+    };
+
     /// <summary>Each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.</summary>
     public static global::System.Collections.Generic.IReadOnlyList<global::Bead.Transcoding.HttpRoute> All { get; } =
     [
@@ -18,10 +23,7 @@ public static class HttpRoutes
             Procedure = global::Bead.Subsets.V1.ShopProcedures.ListOrders.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Json,
             Result = global::Bead.Transcoding.HttpPayload.Json,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["NOT_FOUND"] = 1,
-            },
+            Failures = FailuresOfShop,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Shop/listOrders", Body = "*" },
@@ -33,10 +35,7 @@ public static class HttpRoutes
             Request = global::Bead.Transcoding.HttpPayload.Json,
             Result = global::Bead.Transcoding.HttpPayload.Json,
             Notification = global::Bead.Transcoding.HttpPayload.Json,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["NOT_FOUND"] = 1,
-            },
+            Failures = FailuresOfShop,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Shop/watchOrders", Body = "*" },

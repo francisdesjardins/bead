@@ -33,6 +33,12 @@ impl HttpRoutes {
         })
     }
 
+    fn failures_of_shop() -> ::std::vec::Vec<::bead::ListedFailure> {
+        ::std::vec![
+            super::services::ShopFailures::NOT_FOUND,
+        ]
+    }
+
     // the route of `Shop/listOrders`
     fn route_0(procedures: &super::services::ShopProcedures) -> Result<::bead::HttpRoute, ::bead::ProgrammerError> {
         ::bead::route_of(::bead::HttpRouteInit {
@@ -40,7 +46,7 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Json,
             result: ::bead::HttpPayload::Json,
             notification: None,
-            failures: ::std::vec![super::services::ShopFailures::NOT_FOUND],
+            failures: Self::failures_of_shop(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Shop/listOrders".to_owned(), body: Some("*".to_owned()), response_body: None },
@@ -55,7 +61,7 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Json,
             result: ::bead::HttpPayload::Json,
             notification: Some(::bead::HttpPayload::Json),
-            failures: ::std::vec![super::services::ShopFailures::NOT_FOUND],
+            failures: Self::failures_of_shop(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Shop/watchOrders".to_owned(), body: Some("*".to_owned()), response_body: None },

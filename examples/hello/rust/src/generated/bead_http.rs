@@ -34,6 +34,12 @@ impl HttpRoutes {
         })
     }
 
+    fn failures_of_hello() -> ::std::vec::Vec<::bead::ListedFailure> {
+        ::std::vec![
+            super::services::hello::v1::HelloFailures::NAMELESS,
+        ]
+    }
+
     // the route of `Hello/sayHello`
     fn route_0(procedures: &super::services::hello::v1::HelloProcedures, form: &::bead_protobuf::JsonForm) -> Result<::bead::HttpRoute, ::bead::ProgrammerError> {
         ::bead::route_of(::bead::HttpRouteInit {
@@ -41,7 +47,7 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::hello::v1::SayHelloRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::hello::v1::SayHelloResponse>())),
             notification: None,
-            failures: ::std::vec![super::services::hello::v1::HelloFailures::NAMELESS],
+            failures: Self::failures_of_hello(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Hello/sayHello".to_owned(), body: Some("*".to_owned()), response_body: None },
@@ -56,7 +62,7 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::hello::v1::CountDownRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::hello::v1::CountDownResponse>())),
             notification: Some(::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::hello::v1::Tick>()))),
-            failures: ::std::vec![super::services::hello::v1::HelloFailures::NAMELESS],
+            failures: Self::failures_of_hello(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Hello/countDown".to_owned(), body: Some("*".to_owned()), response_body: None },

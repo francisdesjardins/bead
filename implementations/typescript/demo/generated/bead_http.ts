@@ -7,6 +7,8 @@ import { createHTTPCaller, GENERATED_CODE_SUPPORTS_VERSION_5, httpRequesterOf, r
 import { SignUpProcedures } from "./demo/v1/sign_up_bead";
 import { SignUpRequestSchema, SignUpResponseSchema } from "./demo/v1/sign_up_pb";
 
+const failuresOfSignUp = Object.freeze({});
+
 /**
  * The HTTP routes of SignUp, a gateway's table (decision 0037): each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.
  */
@@ -15,7 +17,7 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: SignUpProcedures.signUp,
     request: SignUpRequestSchema,
     result: SignUpResponseSchema,
-    failures: {},
+    failures: failuresOfSignUp,
     routes: [
       { method: 'POST', template: '/api/SignUp/signUp', body: '*' },
     ],

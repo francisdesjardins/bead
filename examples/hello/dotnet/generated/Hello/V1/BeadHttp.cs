@@ -11,6 +11,11 @@ namespace Hello.V1;
 /// <summary>The HTTP routes of Hello, a gateway's table, its document and its problem types (decision 0037).</summary>
 public static class HttpRoutes
 {
+    private static readonly global::System.Collections.Generic.Dictionary<string, int> FailuresOfHello = new()
+    {
+        ["NAMELESS"] = 1,
+    };
+
     /// <summary>Each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.</summary>
     public static global::System.Collections.Generic.IReadOnlyList<global::Bead.Transcoding.HttpRoute> All { get; } =
     [
@@ -19,10 +24,7 @@ public static class HttpRoutes
             Procedure = global::Hello.V1.HelloProcedures.SayHello.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Hello.V1.SayHelloRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Hello.V1.SayHelloResponse.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["NAMELESS"] = 1,
-            },
+            Failures = FailuresOfHello,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Hello/sayHello", Body = "*" },
@@ -34,10 +36,7 @@ public static class HttpRoutes
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Hello.V1.CountDownRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Hello.V1.CountDownResponse.Descriptor),
             Notification = global::Bead.Transcoding.HttpPayload.Of(global::Hello.V1.Tick.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["NAMELESS"] = 1,
-            },
+            Failures = FailuresOfHello,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Hello/countDown", Body = "*" },

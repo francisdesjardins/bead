@@ -73,6 +73,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
   for its `.csproj`.
 - The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
+- beadc writes a service's failures and their HTTP statuses once in `BeadHttp.cs`, `bead_http.ts` and `bead_http.rs`,
+  and each route names them, where it wrote them again in every route. For a service of 100 procedures and 30
+  failures, the C# file goes from 8,260 lines to 1,928 and the Rust one from 5,869 to 2,839. The routes and what a
+  gateway answers do not change. Run `beadc generate` again: `generate --check` finds these files out of date.
 
 ### Fixed
 

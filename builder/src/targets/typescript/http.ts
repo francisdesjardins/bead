@@ -39,6 +39,18 @@ export interface IHttpTemplateOptions {
 /** The file an output with a `gateway` writes its route table in, at its root. */
 export const HTTP_FILE = 'bead_http.ts';
 
+// the constants its routes share: a service's failures, and the statuses its contract gives them
+const catalogueOf = (service: IServiceEntry): string => {
+  return `failuresOf${service.serviceName}`;
+};
+const statusesOf = (service: IServiceEntry): string => {
+  return `failureStatusesOf${service.serviceName}`;
+};
+
+const frozenOf = (members: readonly string[]): string => {
+  return `Object.freeze({${members.length === 0 ? '' : ` ${members.join(', ')} `}})`;
+};
+
 // definition
 
 /** Prints `bead_http.ts`: the route table, the document, the problem types and the contract. */
@@ -56,6 +68,28 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
     })
     .join(', ');
 
+  for (const { service, entries, failureStatuses } of table) {
+    if (entries.length === 0) {
+      continue;
+    }
+
+    const catalogue = service.failures.map((failure) => {
+      return `${failure.failureName}: ${String(failure.code)}`;
+    });
+
+    f.print(`const ${catalogueOf(service)} = `, frozenOf(catalogue), ';');
+
+    if (failureStatuses.length > 0) {
+      const statuses = failureStatuses.map(({ code, httpStatus }) => {
+        return `${String(code)}: ${String(httpStatus)}`;
+      });
+
+      f.print(`const ${statusesOf(service)} = `, frozenOf(statuses), ';');
+    }
+
+    f.print();
+  }
+
   f.print(
     f.jsDoc(
       `The HTTP routes of ${services}, a gateway's table (decision 0037): each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.`
@@ -63,14 +97,8 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
   );
   f.print(f.export('const', 'HTTP_ROUTES'), ' = Object.freeze([');
 
-  for (const { service, entries } of table) {
-    const catalogue = service.failures
-      .map((failure) => {
-        return `${failure.failureName}: ${String(failure.code)}`;
-      })
-      .join(', ');
-
-    for (const { procedure, routes, noSideEffects, failureStatuses } of entries) {
+  for (const { service, entries, failureStatuses } of table) {
+    for (const { procedure, routes, noSideEffects } of entries) {
       f.print('  ', f.import('routeOf', runtime), '({');
       f.print(
         '    procedure: ',
@@ -88,12 +116,10 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
         f.print('    noSideEffects: true,');
       }
 
-      f.print('    failures: {', catalogue === '' ? '' : ` ${catalogue} `, '},');
+      f.print(`    failures: ${catalogueOf(service)},`);
+
       if (failureStatuses.length > 0) {
-        const statuses = failureStatuses.map(({ code, httpStatus }) => {
-          return `${String(code)}: ${String(httpStatus)}`;
-        });
-        f.print('    failureStatuses: { ', statuses.join(', '), ' },');
+        f.print(`    failureStatuses: ${statusesOf(service)},`);
       }
 
       f.print('    routes: [');

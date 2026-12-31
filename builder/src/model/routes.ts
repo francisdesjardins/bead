@@ -80,8 +80,6 @@ export interface IRouteEntry {
   /** One at least, its default first. */
   readonly routes: readonly IRoute[];
   readonly noSideEffects: boolean;
-  /** Its service's failures that have a status, by code. */
-  readonly failureStatuses: readonly IFailureStatus[];
 }
 
 /** The HTTP status a contract gives a failure, by its code. */
@@ -94,6 +92,8 @@ export interface IFailureStatus {
 export interface IRoutedService {
   readonly service: IServiceEntry;
   readonly entries: readonly IRouteEntry[];
+  /** Its failures that have a status, by code, which every route of it has. */
+  readonly failureStatuses: readonly IFailureStatus[];
 }
 
 // constants
@@ -615,8 +615,8 @@ const failureStatusesOf = (service: IServiceEntry): IFailureStatus[] => {
  * status, 5 where none has.
  */
 export const routeContractOf = (table: readonly IRoutedService[]): number => {
-  return table.some(({ service }) => {
-    return failureStatusesOf(service).length > 0;
+  return table.some(({ failureStatuses }) => {
+    return failureStatuses.length > 0;
   })
     ? 15
     : 5;
@@ -633,6 +633,7 @@ export const routeTableOf = (blueprint: IBlueprint, prefix: string): IRoutedServ
   return blueprint.services.map((service) => {
     return {
       service,
+      failureStatuses: failureStatusesOf(service),
       entries: service.procedures.flatMap((procedure) => {
         const routes = routesOf(service, { procedure, messages, prefix });
 
@@ -645,7 +646,6 @@ export const routeTableOf = (blueprint: IBlueprint, prefix: string): IRoutedServ
           procedure,
           index,
           routes,
-          failureStatuses: failureStatusesOf(service),
           noSideEffects: procedure.http?.idempotencyLevel === 'NO_SIDE_EFFECTS',
         };
 

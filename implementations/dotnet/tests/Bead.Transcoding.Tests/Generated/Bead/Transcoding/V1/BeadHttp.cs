@@ -11,6 +11,19 @@ namespace Bead.Transcoding.V1;
 /// <summary>The HTTP routes of Transcoding, a gateway's table, its document and its problem types (decision 0037).</summary>
 public static class HttpRoutes
 {
+    private static readonly global::System.Collections.Generic.Dictionary<string, int> FailuresOfTranscoding = new()
+    {
+        ["REFUSED"] = 1,
+        ["COUNTED"] = 2,
+        ["UNSTATED"] = 3,
+    };
+
+    private static readonly global::System.Collections.Generic.Dictionary<ushort, int> FailureStatusesOfTranscoding = new()
+    {
+        [1] = 409,
+        [2] = 410,
+    };
+
     /// <summary>Each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.</summary>
     public static global::System.Collections.Generic.IReadOnlyList<global::Bead.Transcoding.HttpRoute> All { get; } =
     [
@@ -19,17 +32,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Echo.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Everything.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Everything.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/echo", Body = "*" },
@@ -40,17 +44,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.EchoEdges.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Edges.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Edges.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/echoEdges", Body = "*" },
@@ -62,17 +57,8 @@ public static class HttpRoutes
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.GetBookRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Book.Descriptor),
             NoSideEffects = true,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/getBook", Body = "*" },
@@ -85,17 +71,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.ListBooks.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.ListBooksRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.ListBooksResponse.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/listBooks", Body = "*" },
@@ -107,17 +84,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.UpdateBook.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.UpdateBookRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.UpdateBookRequest.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/updateBook", Body = "*" },
@@ -129,17 +97,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.ArchiveBook.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.GetBookRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/archiveBook", Body = "*" },
@@ -151,17 +110,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.ListOperations.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.ListOperationsRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.ListOperationsResponse.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/listOperations", Body = "*" },
@@ -174,17 +124,8 @@ public static class HttpRoutes
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.GetOperationRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Operation.Descriptor),
             NoSideEffects = true,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/getOperation", Body = "*" },
@@ -197,17 +138,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Judge.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Ruled.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/judge", Body = "*" },
@@ -221,17 +153,8 @@ public static class HttpRoutes
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.TicksResponse.Descriptor),
             Notification = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Tick.Descriptor),
             NoSideEffects = true,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/ticks", Body = "*" },
@@ -244,17 +167,8 @@ public static class HttpRoutes
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
             Notification = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Tick.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/watch", Body = "*" },
@@ -266,17 +180,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Raw.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Raw,
             Result = global::Bead.Transcoding.HttpPayload.Raw,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/raw", Body = "*" },
@@ -287,17 +192,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Text.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Text,
             Result = global::Bead.Transcoding.HttpPayload.Text,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/text", Body = "*" },
@@ -308,17 +204,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Json.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Json,
             Result = global::Bead.Transcoding.HttpPayload.Json,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/json", Body = "*" },
@@ -329,17 +216,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Fail.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.FailRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/fail", Body = "*" },
@@ -350,17 +228,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.WhoAmI.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.WhoAmIResponse.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/whoAmI", Body = "*" },
@@ -371,17 +240,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Ask.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.AskResponse.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/ask", Body = "*" },
@@ -392,17 +252,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Hang.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Google.Protobuf.WellKnownTypes.Empty.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/hang", Body = "*" },
@@ -414,17 +265,8 @@ public static class HttpRoutes
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.CancelsRequest.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.CancelsResponse.Descriptor),
             NoSideEffects = true,
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/cancels", Body = "*" },
@@ -436,17 +278,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.Require.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Requiring.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Needs.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/require", Body = "*" },
@@ -457,17 +290,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.GetNeeds.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Needs.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Needs.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/getNeeds", Body = "*" },
@@ -480,17 +304,8 @@ public static class HttpRoutes
             Procedure = global::Bead.Transcoding.V1.TranscodingProcedures.UpdateNeeds.Procedure,
             Request = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.NeedsUpdate.Descriptor),
             Result = global::Bead.Transcoding.HttpPayload.Of(global::Bead.Transcoding.V1.Needs.Descriptor),
-            Failures = new global::System.Collections.Generic.Dictionary<string, int>
-            {
-                ["REFUSED"] = 1,
-                ["COUNTED"] = 2,
-                ["UNSTATED"] = 3,
-            },
-            FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>
-            {
-                [1] = 409,
-                [2] = 410,
-            },
+            Failures = FailuresOfTranscoding,
+            FailureStatuses = FailureStatusesOfTranscoding,
             Routes =
             [
                 new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Transcoding/updateNeeds", Body = "*" },

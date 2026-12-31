@@ -7,6 +7,8 @@ import { createHTTPCaller, GENERATED_CODE_SUPPORTS_VERSION_5, httpRequesterOf, h
 import { HelloProcedures } from "./hello/v1/hello_bead.ts";
 import { CountDownRequestSchema, CountDownResponseSchema, SayHelloRequestSchema, SayHelloResponseSchema, TickSchema } from "./hello/v1/hello_pb.ts";
 
+const failuresOfHello = Object.freeze({ NAMELESS: 1 });
+
 /**
  * The HTTP routes of Hello, a gateway's table (decision 0037): each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.
  */
@@ -15,7 +17,7 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: HelloProcedures.sayHello,
     request: SayHelloRequestSchema,
     result: SayHelloResponseSchema,
-    failures: { NAMELESS: 1 },
+    failures: failuresOfHello,
     routes: [
       { method: 'POST', template: '/api/Hello/sayHello', body: '*' },
     ],
@@ -25,7 +27,7 @@ export const HTTP_ROUTES = Object.freeze([
     request: CountDownRequestSchema,
     result: CountDownResponseSchema,
     notification: TickSchema,
-    failures: { NAMELESS: 1 },
+    failures: failuresOfHello,
     routes: [
       { method: 'POST', template: '/api/Hello/countDown', body: '*' },
     ],

@@ -54,12 +54,17 @@ test('writes bead_http.ts at the root, each procedure a client calls by its desc
       '    procedure: InteropProcedures.echo,',
       "    request: 'json',",
       "    result: 'json',",
-      '    failures: { ON_PURPOSE: 7, REGISTERED_ALREADY: 8 },',
+      '    failures: failuresOfInterop,',
       '    routes: [',
       "      { method: 'POST', template: '/api/Interop/echo', body: '*' },",
       '    ],',
       '  }),',
     ].join('\n')
+  );
+  // * its catalogue once, before the table that reads it
+  expect(table.split('ON_PURPOSE: 7')).toHaveLength(2);
+  expect(table).toMatch(
+    /^const failuresOfInterop = Object\.freeze\(\{ ON_PURPOSE: 7, REGISTERED_ALREADY: 8 \}\);\n[^]*HTTP_ROUTES/mu
   );
   expect(table).toContain("    notification: 'json',");
   expect(table).not.toContain('InteropProcedures.clock');

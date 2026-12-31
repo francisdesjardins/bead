@@ -8,6 +8,8 @@ import { AlphaProcedures } from "./selection/v1/alpha_bead.ts";
 import { ReadRecordRequestSchema } from "./selection/v1/alpha_pb.ts";
 import { RecordSchema } from "./selection/v1/shared_pb.ts";
 
+const failuresOfAlpha = Object.freeze({});
+
 /**
  * The HTTP routes of Alpha, a gateway's table (decision 0037): each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.
  */
@@ -16,7 +18,7 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: AlphaProcedures.readRecord,
     request: ReadRecordRequestSchema,
     result: RecordSchema,
-    failures: {},
+    failures: failuresOfAlpha,
     routes: [
       { method: 'POST', template: '/api/Alpha/readRecord', body: '*' },
       { method: 'POST', template: '/selection/record', body: '*' },

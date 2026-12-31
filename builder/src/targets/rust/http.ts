@@ -11,7 +11,8 @@
 // procedure a client calls by its own name in snake case, and one more, `subscribe_` and its name,
 // for one that notifies; and the contract with the runtime, 5. The same data the TypeScript and C#
 // targets write, in this language: each route made by a function of its own, so that no function
-// grows with the table, and every runtime item named from its crate's root.
+// grows with the table, a service's failures and their statuses by two more, which its routes share,
+// and every runtime item named from its crate's root.
 
 // dependencies
 
@@ -22,7 +23,12 @@ import type {
   IProcedureEntry,
   IServiceEntry,
 } from '../../model/blueprint.ts';
-import { type IRouteEntry, routeContractOf, routeTableOf } from '../../model/routes.ts';
+import {
+  type IRouteEntry,
+  type IRoutedService,
+  routeContractOf,
+  routeTableOf,
+} from '../../model/routes.ts';
 import { bindingsOf, deprecationOf, isMessage } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import type { IHttpInput } from '../target.ts';
@@ -81,6 +87,14 @@ const optionalOf = (text: string | undefined): string => {
   return text === undefined ? 'None' : `Some(${literalOf(text)}.to_owned())`;
 };
 
+// the functions its routes share: a service's failures, and the statuses its contract gives them
+const catalogueOf = (service: IServiceEntry): string => {
+  return `failures_of_${toSnakeCase(service.serviceName)}`;
+};
+const statusesOf = (service: IServiceEntry): string => {
+  return `failure_statuses_of_${toSnakeCase(service.serviceName)}`;
+};
+
 // the field and the method of a procedure's subscriber: `subscribe_` and its name, never a keyword
 const subscriberOf = (procedure: IProcedureEntry): string => {
   return `subscribe_${toSnakeCase(procedure.procedureName)}`;
@@ -133,14 +147,19 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
   const bindingOf = (service: IServiceEntry): string => {
     return `${toSnakeCase(service.serviceName)}_procedures`;
   };
+  const withStatuses = new Set(
+    table
+      .filter(({ failureStatuses }) => {
+        return failureStatuses.length > 0;
+      })
+      .map(({ service }) => {
+        return service;
+      })
+  );
   // * a route's function: its procedure's init, `route_of` judging it
   const routeFunctionOf = (entry: IRouteEntry): string[] => {
-    const { service, procedure, index, routes, noSideEffects, failureStatuses } = entry;
+    const { service, procedure, index, routes, noSideEffects } = entry;
     const procedures = proceduresOf(service);
-    const failures = `${moduleOf(service)}${service.serviceName}Failures`;
-    const listed = service.failures.map((failure) => {
-      return `${failures}::${identifierOf(failure.failureName)}`;
-    });
     const usesForm = bindingsOf(procedure).some(isMessage);
 
     return [
@@ -152,23 +171,48 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
       `${at}${INDENT}request: ${payloadOf(procedure.request)},`,
       `${at}${INDENT}result: ${payloadOf(procedure.result)},`,
       `${at}${INDENT}notification: ${procedure.notification === undefined ? 'None' : `Some(${payloadOf(procedure.notification)})`},`,
-      `${at}${INDENT}failures: ${listed.length === 0 ? '::std::vec::Vec::new()' : `::std::vec![${listed.join(', ')}]`},`,
+      `${at}${INDENT}failures: Self::${catalogueOf(service)}(),`,
       `${at}${INDENT}no_side_effects: ${String(noSideEffects)},`,
       `${at}${INDENT}routes: ::std::vec![`,
       ...routes.map((route) => {
         return `${at}${INDENT}${INDENT}::bead::HttpRouteTemplate { method: ${METHODS[route.method]}, template: ${literalOf(route.template)}.to_owned(), body: ${optionalOf(route.body)}, response_body: ${optionalOf(route.responseBody)} },`;
       }),
       `${at}${INDENT}],`,
-      ...(failureStatuses.length === 0
-        ? [`${at}})`]
+      withStatuses.has(service)
+        ? `${at}}).and_then(|route| route.with_failure_statuses(Self::${statusesOf(service)}()))`
+        : `${at}})`,
+      `${INDENT}}`,
+    ];
+  };
+  // * what the routes of one service share: its failures, and the statuses its contract gives them
+  const failureLinesOf = ({ service, failureStatuses }: IRoutedService): string[] => {
+    const failures = `${moduleOf(service)}${service.serviceName}Failures`;
+
+    return [
+      '',
+      `${INDENT}fn ${catalogueOf(service)}() -> ::std::vec::Vec<::bead::ListedFailure> {`,
+      ...(service.failures.length === 0
+        ? [`${at}::std::vec::Vec::new()`]
         : [
-            `${at}}).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([`,
+            `${at}::std::vec![`,
+            ...service.failures.map((failure) => {
+              return `${at}${INDENT}${failures}::${identifierOf(failure.failureName)},`;
+            }),
+            `${at}]`,
+          ]),
+      `${INDENT}}`,
+      ...(failureStatuses.length === 0
+        ? []
+        : [
+            '',
+            `${INDENT}fn ${statusesOf(service)}() -> ::std::collections::BTreeMap<u16, u16> {`,
+            `${at}::std::collections::BTreeMap::from([`,
             ...failureStatuses.map(({ code, httpStatus }) => {
               return `${at}${INDENT}(${String(code)}, ${String(httpStatus)}),`;
             }),
-            `${at}])))`,
+            `${at}])`,
+            `${INDENT}}`,
           ]),
-      `${INDENT}}`,
     ];
   };
   const routeLines = [
@@ -230,6 +274,11 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
         ]),
     `${at}})`,
     `${INDENT}}`,
+    ...table
+      .filter((each) => {
+        return each.entries.length > 0;
+      })
+      .flatMap(failureLinesOf),
     ...entries.flatMap(routeFunctionOf),
     '',
     `${INDENT}// the route at \`index\` of the table, which a client takes by the index beadc gave it`,

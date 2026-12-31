@@ -163,17 +163,18 @@ test("writes BeadHttp.cs beside the first service's file, in its namespace: each
       '            Procedure = global::Bead.Interop.InteropProcedures.Echo.Procedure,',
       '            Request = global::Bead.Transcoding.HttpPayload.Json,',
       '            Result = global::Bead.Transcoding.HttpPayload.Json,',
-      '            Failures = new global::System.Collections.Generic.Dictionary<string, int>',
-      '            {',
-      '                ["ON_PURPOSE"] = 7,',
-      '                ["REGISTERED_ALREADY"] = 8,',
-      '            },',
+      '            Failures = FailuresOfInterop,',
       '            Routes =',
       '            [',
       '                new global::Bead.Transcoding.HttpRouteTemplate { Method = "POST", Template = "/api/Interop/echo", Body = "*" },',
       '            ],',
       '        },',
     ].join('\n')
+  );
+  // * its catalogue once, before the table that reads it
+  expect(table?.split('["ON_PURPOSE"] = 7,')).toHaveLength(2);
+  expect(table).toMatch(
+    /private static readonly \S+<string, int> FailuresOfInterop = new\(\)\n {4}\{\n {8}\["ON_PURPOSE"\] = 7,\n {8}\["REGISTERED_ALREADY"\] = 8,\n {4}\};\n[^]* All\b/u
   );
   expect(table).toContain('            Notification = global::Bead.Transcoding.HttpPayload.Json,');
   expect(table).not.toContain('InteropProcedures.Clock');

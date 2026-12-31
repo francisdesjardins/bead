@@ -5,6 +5,8 @@ import type { IHTTPCallerOptions, IHTTPRequester, IHTTPSubscriber } from "@franc
 import { createHTTPCaller, GENERATED_CODE_SUPPORTS_VERSION_5, httpRequesterOf, httpSubscriberOf, routeOf } from "@francisdesjardins/bead/transcoding";
 import { ShopProcedures } from "./shop_bead.ts";
 
+const failuresOfShop = Object.freeze({ NOT_FOUND: 1 });
+
 /**
  * The HTTP routes of Shop, a gateway's table (decision 0037): each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.
  */
@@ -13,7 +15,7 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: ShopProcedures.listOrders,
     request: 'json',
     result: 'json',
-    failures: { NOT_FOUND: 1 },
+    failures: failuresOfShop,
     routes: [
       { method: 'POST', template: '/api/Shop/listOrders', body: '*' },
     ],
@@ -23,7 +25,7 @@ export const HTTP_ROUTES = Object.freeze([
     request: 'json',
     result: 'json',
     notification: 'json',
-    failures: { NOT_FOUND: 1 },
+    failures: failuresOfShop,
     routes: [
       { method: 'POST', template: '/api/Shop/watchOrders', body: '*' },
     ],

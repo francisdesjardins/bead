@@ -9,6 +9,9 @@ import { AskResponseSchema, BookSchema, CancelsRequestSchema, CancelsResponseSch
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { NeedsSchema, NeedsUpdateSchema } from "./transcoding-required_pb";
 
+const failuresOfTranscoding = Object.freeze({ REFUSED: 1, COUNTED: 2, UNSTATED: 3 });
+const failureStatusesOfTranscoding = Object.freeze({ 1: 409, 2: 410 });
+
 /**
  * The HTTP routes of Transcoding, a gateway's table (decision 0037): each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.
  */
@@ -17,8 +20,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.echo,
     request: EverythingSchema,
     result: EverythingSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/echo', body: '*' },
     ],
@@ -27,8 +30,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.echoEdges,
     request: EdgesSchema,
     result: EdgesSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/echoEdges', body: '*' },
     ],
@@ -38,8 +41,8 @@ export const HTTP_ROUTES = Object.freeze([
     request: GetBookRequestSchema,
     result: BookSchema,
     noSideEffects: true,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/getBook', body: '*' },
       { method: 'GET', template: '/v1/{name=shelves/*/books/*}' },
@@ -50,8 +53,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.listBooks,
     request: ListBooksRequestSchema,
     result: ListBooksResponseSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/listBooks', body: '*' },
       { method: 'GET', template: '/v1/{parent=shelves/*}/books', responseBody: 'books' },
@@ -61,8 +64,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.updateBook,
     request: UpdateBookRequestSchema,
     result: UpdateBookRequestSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/updateBook', body: '*' },
       { method: 'PATCH', template: '/v1/{book.name=shelves/*/books/*}', body: 'book' },
@@ -72,8 +75,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.archiveBook,
     request: GetBookRequestSchema,
     result: EmptySchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/archiveBook', body: '*' },
       { method: 'POST', template: '/v1/{name=shelves/*/books/*}:archive', body: '*' },
@@ -83,8 +86,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.listOperations,
     request: ListOperationsRequestSchema,
     result: ListOperationsResponseSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/listOperations', body: '*' },
       { method: 'GET', template: '/v1/{name=operations}' },
@@ -95,8 +98,8 @@ export const HTTP_ROUTES = Object.freeze([
     request: GetOperationRequestSchema,
     result: OperationSchema,
     noSideEffects: true,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/getOperation', body: '*' },
       { method: 'GET', template: '/api/Transcoding/getOperation' },
@@ -107,8 +110,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.judge,
     request: RuledSchema,
     result: EmptySchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/judge', body: '*' },
       { method: 'POST', template: '/v1/ruled/{title}', body: '*' },
@@ -120,8 +123,8 @@ export const HTTP_ROUTES = Object.freeze([
     result: TicksResponseSchema,
     notification: TickSchema,
     noSideEffects: true,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/ticks', body: '*' },
       { method: 'GET', template: '/api/Transcoding/ticks' },
@@ -132,8 +135,8 @@ export const HTTP_ROUTES = Object.freeze([
     request: EmptySchema,
     result: EmptySchema,
     notification: TickSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/watch', body: '*' },
       { method: 'GET', template: '/v1/watch' },
@@ -143,8 +146,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.raw,
     request: 'raw',
     result: 'raw',
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/raw', body: '*' },
     ],
@@ -153,8 +156,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.text,
     request: 'text',
     result: 'text',
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/text', body: '*' },
     ],
@@ -163,8 +166,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.json,
     request: 'json',
     result: 'json',
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/json', body: '*' },
     ],
@@ -173,8 +176,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.fail,
     request: FailRequestSchema,
     result: EmptySchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/fail', body: '*' },
     ],
@@ -183,8 +186,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.whoAmI,
     request: EmptySchema,
     result: WhoAmIResponseSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/whoAmI', body: '*' },
     ],
@@ -193,8 +196,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.ask,
     request: EmptySchema,
     result: AskResponseSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/ask', body: '*' },
     ],
@@ -203,8 +206,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.hang,
     request: EmptySchema,
     result: EmptySchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/hang', body: '*' },
     ],
@@ -214,8 +217,8 @@ export const HTTP_ROUTES = Object.freeze([
     request: CancelsRequestSchema,
     result: CancelsResponseSchema,
     noSideEffects: true,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/cancels', body: '*' },
       { method: 'GET', template: '/api/Transcoding/cancels' },
@@ -225,8 +228,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.require,
     request: RequiringSchema,
     result: NeedsSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/require', body: '*' },
     ],
@@ -235,8 +238,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.getNeeds,
     request: NeedsSchema,
     result: NeedsSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/getNeeds', body: '*' },
       { method: 'GET', template: '/v1/needs/{name}' },
@@ -247,8 +250,8 @@ export const HTTP_ROUTES = Object.freeze([
     procedure: TranscodingProcedures.updateNeeds,
     request: NeedsUpdateSchema,
     result: NeedsSchema,
-    failures: { REFUSED: 1, COUNTED: 2, UNSTATED: 3 },
-    failureStatuses: { 1: 409, 2: 410 },
+    failures: failuresOfTranscoding,
+    failureStatuses: failureStatusesOfTranscoding,
     routes: [
       { method: 'POST', template: '/api/Transcoding/updateNeeds', body: '*' },
       { method: 'PATCH', template: '/v1/needs/{needs.name}', body: 'needs' },

@@ -40,6 +40,16 @@ export interface ICSharpHttpOptions {
 export const HTTP_FILE = 'BeadHttp.cs';
 
 const TRANSCODING = 'global::Bead.Transcoding';
+const CATALOGUE = 'global::System.Collections.Generic.Dictionary<string, int>';
+const STATUSES = 'global::System.Collections.Generic.Dictionary<ushort, int>';
+
+// the fields its routes share: a service's failures, and the statuses its contract gives them
+const catalogueOf = (service: IServiceEntry): string => {
+  return `FailuresOf${service.serviceName}`;
+};
+const statusesOf = (service: IServiceEntry): string => {
+  return `FailureStatusesOf${service.serviceName}`;
+};
 
 // definition
 
@@ -57,11 +67,37 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
       return service.serviceName;
     })
     .join(', ');
-  const rows = table.flatMap(({ service, entries }) => {
+  const routed = table.filter(({ entries }) => {
+    return entries.length > 0;
+  });
+  // ! before `All`, which reads them: a class's static fields are given in the order it writes them
+  const failures = routed.flatMap(({ service, failureStatuses }) => {
+    return [
+      `${INDENT}private static readonly ${CATALOGUE} ${catalogueOf(service)} = new()`,
+      `${INDENT}{`,
+      ...service.failures.map((failure) => {
+        return `${INDENT.repeat(2)}[${literalOf(failure.failureName)}] = ${String(failure.code)},`;
+      }),
+      `${INDENT}};`,
+      '',
+      ...(failureStatuses.length === 0
+        ? []
+        : [
+            `${INDENT}private static readonly ${STATUSES} ${statusesOf(service)} = new()`,
+            `${INDENT}{`,
+            ...failureStatuses.map(({ code, httpStatus }) => {
+              return `${INDENT.repeat(2)}[${String(code)}] = ${String(httpStatus)},`;
+            }),
+            `${INDENT}};`,
+            '',
+          ]),
+    ];
+  });
+  const rows = table.flatMap(({ service, entries, failureStatuses }) => {
     const qualified = options.namespaceOf(service);
     const holder = `global::${qualified === '' ? '' : `${qualified}.`}${service.serviceName}Procedures`;
 
-    return entries.flatMap(({ procedure, routes, noSideEffects, failureStatuses }) => {
+    return entries.flatMap(({ procedure, routes, noSideEffects }) => {
       const at = INDENT.repeat(3);
 
       return [
@@ -74,22 +110,8 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
           ? []
           : [`${at}Notification = ${payloadOf(procedure.notification)},`]),
         ...(noSideEffects ? [`${at}NoSideEffects = true,`] : []),
-        `${at}Failures = new global::System.Collections.Generic.Dictionary<string, int>`,
-        `${at}{`,
-        ...service.failures.map((failure) => {
-          return `${at}${INDENT}[${literalOf(failure.failureName)}] = ${String(failure.code)},`;
-        }),
-        `${at}},`,
-        ...(failureStatuses.length === 0
-          ? []
-          : [
-              `${at}FailureStatuses = new global::System.Collections.Generic.Dictionary<ushort, int>`,
-              `${at}{`,
-              ...failureStatuses.map(({ code, httpStatus }) => {
-                return `${at}${INDENT}[${String(code)}] = ${String(httpStatus)},`;
-              }),
-              `${at}},`,
-            ]),
+        `${at}Failures = ${catalogueOf(service)},`,
+        ...(failureStatuses.length === 0 ? [] : [`${at}FailureStatuses = ${statusesOf(service)},`]),
         `${at}Routes =`,
         `${at}[`,
         ...routes.map((route) => {
@@ -180,6 +202,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
     `/// <summary>The HTTP routes of ${services}, a gateway's table, its document and its problem types (decision 0037).</summary>`,
     'public static class HttpRoutes',
     '{',
+    ...failures,
     `${INDENT}/// <summary>Each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.</summary>`,
     `${INDENT}public static global::System.Collections.Generic.IReadOnlyList<${TRANSCODING}.HttpRoute> All { get; } =`,
     `${INDENT}[`,

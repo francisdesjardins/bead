@@ -33,6 +33,10 @@ impl HttpRoutes {
         })
     }
 
+    fn failures_of_alpha() -> ::std::vec::Vec<::bead::ListedFailure> {
+        ::std::vec::Vec::new()
+    }
+
     // the route of `Alpha/readRecord`
     fn route_0(procedures: &super::services::selection::v1::AlphaProcedures, form: &::bead_protobuf::JsonForm) -> Result<::bead::HttpRoute, ::bead::ProgrammerError> {
         ::bead::route_of(::bead::HttpRouteInit {
@@ -40,7 +44,7 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::selection::v1::ReadRecordRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::selection::v1::Record>())),
             notification: None,
-            failures: ::std::vec::Vec::new(),
+            failures: Self::failures_of_alpha(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Alpha/readRecord".to_owned(), body: Some("*".to_owned()), response_body: None },

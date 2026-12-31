@@ -54,6 +54,21 @@ impl HttpRoutes {
         })
     }
 
+    fn failures_of_transcoding() -> ::std::vec::Vec<::bead::ListedFailure> {
+        ::std::vec![
+            super::services::bead::transcoding::v1::TranscodingFailures::REFUSED,
+            super::services::bead::transcoding::v1::TranscodingFailures::COUNTED,
+            super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED,
+        ]
+    }
+
+    fn failure_statuses_of_transcoding() -> ::std::collections::BTreeMap<u16, u16> {
+        ::std::collections::BTreeMap::from([
+            (1, 409),
+            (2, 410),
+        ])
+    }
+
     // the route of `Transcoding/echo`
     fn route_0(procedures: &super::services::bead::transcoding::v1::TranscodingProcedures, form: &::bead_protobuf::JsonForm) -> Result<::bead::HttpRoute, ::bead::ProgrammerError> {
         ::bead::route_of(::bead::HttpRouteInit {
@@ -61,15 +76,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Everything>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Everything>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/echo".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/echoEdges`
@@ -79,15 +91,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Edges>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Edges>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/echoEdges".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/getBook`
@@ -97,17 +106,14 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::GetBookRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Book>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: true,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/getBook".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/{name=shelves/*/books/*}".to_owned(), body: None, response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/books/{name}".to_owned(), body: None, response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/listBooks`
@@ -117,16 +123,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::ListBooksRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::ListBooksResponse>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/listBooks".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/{parent=shelves/*}/books".to_owned(), body: None, response_body: Some("books".to_owned()) },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/updateBook`
@@ -136,16 +139,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::UpdateBookRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::UpdateBookRequest>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/updateBook".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Patch, template: "/v1/{book.name=shelves/*/books/*}".to_owned(), body: Some("book".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/archiveBook`
@@ -155,16 +155,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::GetBookRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/archiveBook".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/v1/{name=shelves/*/books/*}:archive".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/listOperations`
@@ -174,16 +171,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::ListOperationsRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::ListOperationsResponse>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/listOperations".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/{name=operations}".to_owned(), body: None, response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/getOperation`
@@ -193,17 +187,14 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::GetOperationRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Operation>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: true,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/getOperation".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/api/Transcoding/getOperation".to_owned(), body: None, response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/{name=operations/**}".to_owned(), body: None, response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/judge`
@@ -213,16 +204,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Ruled>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/judge".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/v1/ruled/{title}".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/ticks`
@@ -232,16 +220,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::TicksRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::TicksResponse>())),
             notification: Some(::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Tick>()))),
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: true,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/ticks".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/api/Transcoding/ticks".to_owned(), body: None, response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/watch`
@@ -251,16 +236,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             notification: Some(::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Tick>()))),
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/watch".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/watch".to_owned(), body: None, response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/raw`
@@ -270,15 +252,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Raw,
             result: ::bead::HttpPayload::Raw,
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/raw".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/text`
@@ -288,15 +267,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Text,
             result: ::bead::HttpPayload::Text,
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/text".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/json`
@@ -306,15 +282,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Json,
             result: ::bead::HttpPayload::Json,
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/json".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/fail`
@@ -324,15 +297,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::FailRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/fail".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/whoAmI`
@@ -342,15 +312,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::WhoAmIResponse>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/whoAmI".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/ask`
@@ -360,15 +327,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::AskResponse>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/ask".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/hang`
@@ -378,15 +342,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<::buffa_types::google::protobuf::Empty>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/hang".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/cancels`
@@ -396,16 +357,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::CancelsRequest>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::CancelsResponse>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: true,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/cancels".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/api/Transcoding/cancels".to_owned(), body: None, response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/require`
@@ -415,15 +373,12 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Requiring>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Needs>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/require".to_owned(), body: Some("*".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/getNeeds`
@@ -433,17 +388,14 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Needs>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Needs>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/getNeeds".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/needs/{name}".to_owned(), body: None, response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Get, template: "/v1/children/{child.name}".to_owned(), body: None, response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route of `Transcoding/updateNeeds`
@@ -453,16 +405,13 @@ impl HttpRoutes {
             request: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::NeedsUpdate>())),
             result: ::bead::HttpPayload::Message(form.form_of(::bead_protobuf::ProtoSchema::of::<super::messages::bead::transcoding::v1::Needs>())),
             notification: None,
-            failures: ::std::vec![super::services::bead::transcoding::v1::TranscodingFailures::REFUSED, super::services::bead::transcoding::v1::TranscodingFailures::COUNTED, super::services::bead::transcoding::v1::TranscodingFailures::UNSTATED],
+            failures: Self::failures_of_transcoding(),
             no_side_effects: false,
             routes: ::std::vec![
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Transcoding/updateNeeds".to_owned(), body: Some("*".to_owned()), response_body: None },
                 ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Patch, template: "/v1/needs/{needs.name}".to_owned(), body: Some("needs".to_owned()), response_body: None },
             ],
-        }).and_then(|route| route.with_failure_statuses(::std::collections::BTreeMap::from([
-            (1, 409),
-            (2, 410),
-        ])))
+        }).and_then(|route| route.with_failure_statuses(Self::failure_statuses_of_transcoding()))
     }
 
     // the route at `index` of the table, which a client takes by the index beadc gave it

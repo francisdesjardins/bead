@@ -67,12 +67,24 @@ test('writes bead_http.rs at the root, each procedure a client calls by its desc
       '            request: ::bead::HttpPayload::Json,',
       '            result: ::bead::HttpPayload::Json,',
       '            notification: None,',
-      '            failures: ::std::vec![super::services::InteropFailures::ON_PURPOSE, super::services::InteropFailures::REGISTERED_ALREADY],',
+      '            failures: Self::failures_of_interop(),',
       '            no_side_effects: false,',
       '            routes: ::std::vec![',
       '                ::bead::HttpRouteTemplate { method: ::bead::HttpMethod::Post, template: "/api/Interop/echo".to_owned(), body: Some("*".to_owned()), response_body: None },',
       '            ],',
       '        })',
+      '    }',
+    ].join('\n')
+  );
+  // * its catalogue once, which each of its routes takes
+  expect(table.split('InteropFailures::ON_PURPOSE')).toHaveLength(2);
+  expect(table).toContain(
+    [
+      '    fn failures_of_interop() -> ::std::vec::Vec<::bead::ListedFailure> {',
+      '        ::std::vec![',
+      '            super::services::InteropFailures::ON_PURPOSE,',
+      '            super::services::InteropFailures::REGISTERED_ALREADY,',
+      '        ]',
       '    }',
     ].join('\n')
   );
