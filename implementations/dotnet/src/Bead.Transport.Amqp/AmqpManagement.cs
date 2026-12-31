@@ -93,8 +93,16 @@ internal sealed class AmqpManagement
     {
         ArgumentNullException.ThrowIfNull(options);
 
+        return await Open(await AmqpEndpoints.Begin(connection, options), options);
+    }
+
+    /// <summary>As <see cref="Open(Connection, AmqpEndpointOptions)"/>, on a session <see cref="AmqpEndpoints.Begin"/> gave.</summary>
+    public static async Task<AmqpManagement> Open((Session Session, Task Begun) began, AmqpEndpointOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
         var token = options.CancellationToken;
-        var (session, begun) = AmqpEndpoints.Begin(connection, options);
+        var (session, begun) = began;
         var management = new AmqpManagement(session);
 
         session.AddClosedCallback((_, error) =>

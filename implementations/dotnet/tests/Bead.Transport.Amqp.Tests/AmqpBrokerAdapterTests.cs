@@ -6687,6 +6687,50 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Begins_the_deletion_of_its_inbox_asked_again_once_the_END_of_its_management_s_last_session_came_under_a_channel_max_with_no_channel_beside_spec_15_34()
+    {
+        _script.ChannelMax = 4;
+
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(5) };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var connection = await LinkUp((adapter, _script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpEnd;
+        };
+
+        var first = adapter.Unsubscribe(Inbox);
+        var (_, deleting) = await connection.NextRequest(2);
+
+        await connection.Next((frame) =>
+        {
+            return frame.Performative is AmqpEnd && frame.Channel == deleting.Channel;
+        });
+
+        var asked = connection.Mark;
+        var second = adapter.Unsubscribe(Inbox);
+
+        // * no session begun for it, and no refusal of its library's, while that END is held
+        await Task.Delay(100, Cancelled);
+        Assert.False(second.IsCompleted);
+        Assert.DoesNotContain(connection.Frames.Skip(asked), (frame) =>
+        {
+            return frame.Performative is Begin;
+        });
+        _script.Holding = (_) =>
+        {
+            return false;
+        };
+        await connection.AnswerEnd(deleting.Channel);
+        await Task.WhenAll(first, second).WaitAsync(Patience, Cancelled);
+    }
+
+    [Fact]
     public async Task Fails_at_its_own_bound_an_inbox_let_go_ahead_of_its_AMQP_stop_which_settles_within_its_own_spec_15_33_15_34()
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
@@ -6834,6 +6878,552 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await Task.Delay(200, Cancelled);
         await connection.AnswerAttach(attaching);
         Assert.True(await waited.WaitAsync(Patience * 2, Cancelled), "its stop never settled while its let-go's caller waited for it");
+    }
+
+    // what follows a call as it settles, on the thread it settles on: a wait for another, held there. Gives whether
+    // that other settled meanwhile
+    private static Task<bool> WaitedBy(Task call, Func<Task> awaited)
+    {
+        return call.ContinueWith(
+            (done) =>
+            {
+                LateFailures.Observe(done);
+
+                return Task.WaitAny([awaited()], Patience) == 0;
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private static bool IsSenderAttach(ScriptedFrame frame)
+    {
+        return frame.Performative is Attach { Role: false };
+    }
+
+    [Theory]
+    [InlineData("a publication's credit")]
+    [InlineData("a publication's session")]
+    [InlineData("a start")]
+    public async Task Settles_its_AMQP_stop_though_the_caller_of_a_publication_or_a_start_it_fails_waits_for_it_spec_15_33(string call)
+    {
+        var isStarting = call == "a start";
+        var isSession = call == "a publication's session";
+
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _script.SenderCredit = call == "a publication's credit" ? 0U : 170;
+
+        // * a start whose provider never gives its password
+        var adapter = AdapterOf((options) =>
+        {
+            return options with
+            {
+                ConnectTimeout = TimeSpan.FromSeconds(1),
+                Password = isStarting ? null : options.Password,
+                PasswordProvider = isStarting
+                    ? (_) =>
+                    {
+                        asked.TrySetResult();
+
+                        return new ValueTask<string>(new TaskCompletionSource<string>().Task);
+                    }
+                    : null,
+            };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var stopping = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ScriptedConnection? connection = null;
+
+        if (!isStarting)
+        {
+            connection = await LinkUp((adapter, _script));
+        }
+
+        if (isSession && connection is not null)
+        {
+            // * its session to inboxes ended by its broker: the publication's is another, never answered
+            var parcels = connection.Links.First((link) =>
+            {
+                return link.Name.StartsWith("parcels", StringComparison.Ordinal);
+            });
+
+            await connection.End(parcels.Channel);
+            await connection.Next((frame) =>
+            {
+                return frame.Performative is AmqpEnd && frame.Channel == parcels.Channel;
+            });
+        }
+
+        _script.Holding = (frame) =>
+        {
+            return IsSenderAttach(frame) || frame.Performative is AmqpEnd or AmqpClose;
+        };
+
+        var mark = connection?.Mark ?? 0;
+
+        // ! each asked off the test's context, whose turns would keep that call off the stop's own thread
+        var waited = await Task.Run(() =>
+        {
+            return Task.FromResult(WaitedBy(isStarting ? adapter.Start() : adapter.Publish(ToPeer), () =>
+            {
+                return stopping.Task.Unwrap();
+            }));
+        }, Cancelled);
+
+        if (isStarting)
+        {
+            await asked.Task.WaitAsync(Patience, Cancelled);
+        }
+
+        if (isSession && connection is not null)
+        {
+            await connection.Next(IsSenderAttach, from: mark);
+        }
+
+        await Task.Run(() =>
+        {
+            stopping.SetResult(adapter.Stop());
+        }, Cancelled);
+        Assert.True(await waited.WaitAsync(Patience * 2, Cancelled), "its stop never settled while its caller waited for it");
+    }
+
+    [Fact]
+    public async Task Fails_each_publication_of_a_lost_AMQP_link_though_the_caller_of_one_waits_for_the_other_spec_15_24()
+    {
+        _script.SenderCredit = 0;
+
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromMilliseconds(500) };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var connection = await LinkUp((adapter, _script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach or AmqpClose;
+        };
+
+        var publishing = await Task.Run(() =>
+        {
+            return Task.FromResult<Task[]>([adapter.Publish(ToPeer), adapter.Publish(ToPeer), adapter.Publish(ToPeer)]);
+        }, Cancelled);
+        var waited = publishing.Select((own) =>
+        {
+            return WaitedBy(own, () =>
+            {
+                return Task.WhenAll(publishing);
+            });
+        }).ToList();
+
+        // * lost by a let-go past its bound
+        LateFailures.Observe(adapter.Unsubscribe(Name));
+        Assert.All(await Task.WhenAll(waited).WaitAsync(Patience * 4, Cancelled), Assert.True);
+    }
+
+    [Fact]
+    public async Task Settles_its_AMQP_stop_behind_the_start_or_the_publication_it_fails_spec_15_33()
+    {
+        for (var run = 0; run < 16; run++)
+        {
+            await using var script = AmqpScript.Start();
+            var isStarting = run % 2 == 0;
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = TimeSpan.FromMilliseconds(200) });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            Task failing;
+
+            script.SenderCredit = 0;
+
+            if (isStarting)
+            {
+                script.Holding = IsSenderAttach;
+                failing = adapter.Start();
+                await (await script.Connection()).Next(IsSenderAttach);
+            }
+            else
+            {
+                await LinkUp((adapter, script));
+                failing = adapter.Publish(ToPeer);
+            }
+
+            var isFailed = await Task.Run(async () =>
+            {
+                await adapter.Stop();
+
+                return failing.IsCompleted;
+            }, Cancelled).WaitAsync(Patience, Cancelled);
+
+            LateFailures.Observe(failing);
+            Assert.True(isFailed, $"its stop settled ahead of the {(isStarting ? "start" : "publication")} it fails");
+        }
+    }
+
+    [Fact]
+    public async Task Tells_its_AMQP_link_lost_though_the_caller_of_a_let_go_past_its_bound_waits_for_another_spec_15_34()
+    {
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromMilliseconds(500) };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var (_, downs) = HeardOf(adapter);
+
+        await LinkUp((adapter, _script));
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+        await adapter.Subscribe(NameOf("other")).WaitAsync(Patience, Cancelled);
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is global::Amqp.Framing.Detach;
+        };
+
+        var first = adapter.Unsubscribe(Name);
+
+        // * the other's bound passes behind this one's
+        await Task.Delay(100, Cancelled);
+
+        var second = adapter.Unsubscribe(NameOf("other"));
+
+        Assert.True(await WaitedBy(first, () =>
+        {
+            return second;
+        }).WaitAsync(Patience * 2, Cancelled), "its link was never told lost while that caller waited for the other let-go");
+        Assert.Contains("the link of ada was lost", (await FailureOf(() =>
+        {
+            return second;
+        })).Message, StringComparison.Ordinal);
+        Assert.Single(downs);
+    }
+
+    [Theory]
+    [InlineData("a publication's credit")]
+    [InlineData("another name's DETACH")]
+    public async Task Holds_a_name_given_its_credit_ahead_of_its_AMQP_stop_and_detaches_it_spec_15_33(string awaited)
+    {
+        var isSending = awaited == "a publication's credit";
+
+        _script.SenderCredit = isSending ? 0U : 170;
+
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var credited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = await LinkUp((adapter, _script));
+
+        await adapter.Subscribe(NameOf("other")).WaitAsync(Patience, Cancelled);
+
+        var other = connection.LinkOf("/queues/bead.s.other");
+
+        adapter.NameCredited = async (_) =>
+        {
+            credited.TrySetResult();
+            await release.Task;
+        };
+        _script.Holding = (frame) =>
+        {
+            return !isSending && IsDetachOf(frame, other);
+        };
+
+        // * its credit gone, and its subscription not settled yet as that stop is asked
+        var subscribing = adapter.Subscribe(Name);
+
+        await credited.Task.WaitAsync(Patience, Cancelled);
+
+        var publishing = isSending ? adapter.Publish(ToPeer) : null;
+        var stopping = adapter.Stop();
+
+        if (!isSending)
+        {
+            await connection.Next((frame) =>
+            {
+                return IsDetachOf(frame, other);
+            });
+        }
+
+        release.SetResult();
+        await subscribing.WaitAsync(Patience, Cancelled);
+        Assert.False(stopping.IsCompleted);
+
+        if (publishing is not null)
+        {
+            await CreditParcels(connection);
+            Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
+        }
+        else
+        {
+            await connection.Detach(other);
+        }
+
+        await stopping.WaitAsync(Patience, Cancelled);
+        await connection.Closed.WaitAsync(Patience, Cancelled);
+        Assert.True(connection.LinkOf(NameQueue).IsDetached);
+    }
+
+    [Fact]
+    public async Task Settles_its_AMQP_stop_within_its_own_bound_though_the_caller_of_a_let_go_it_fails_waits_for_it_spec_15_33()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var bound = TimeSpan.FromSeconds(1);
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = bound, Platform = clock };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var connection = await LinkUp((adapter, _script));
+        var stopping = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+
+        var name = connection.LinkOf(NameQueue);
+
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpClose || IsDetachOf(frame, name);
+        };
+
+        var waited = WaitedBy(adapter.Unsubscribe(Name), () =>
+        {
+            return stopping.Task.Unwrap();
+        });
+
+        await connection.Next((frame) =>
+        {
+            return IsDetachOf(frame, name);
+        });
+        stopping.SetResult(adapter.Stop());
+
+        // * its CLOSE answered only once 0.6 of its bound passed
+        await connection.Next((frame) =>
+        {
+            return frame.Performative is AmqpClose;
+        });
+        await clock.Advance(bound * 0.6);
+        await connection.Close();
+
+        // * what its bound leaves, and no more
+        Assert.Contains(bound * 0.4, await clock.UntilArmed(bound * 0.4, Patience));
+        await clock.Advance(bound * 0.4);
+        Assert.True(await waited.WaitAsync(Patience * 2, Cancelled), "its stop outlived its bound while its let-go's caller waited for it");
+    }
+
+    [Fact]
+    public async Task Settles_its_AMQP_stop_behind_the_caller_of_a_let_go_that_failed_at_its_own_bound_spec_15_34()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var bound = TimeSpan.FromSeconds(1);
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = bound, Platform = clock };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        using var release = new ManualResetEventSlim();
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = await LinkUp((adapter, _script));
+
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+
+        var name = connection.LinkOf(NameQueue);
+
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpClose || IsDetachOf(frame, name);
+        };
+
+        // * what follows its let-go, still running as that stop's CLOSE is answered
+        var following = adapter.Unsubscribe(Name).ContinueWith(
+            (left) =>
+            {
+                LateFailures.Observe(left);
+                failed.SetResult();
+                release.Wait(Patience * 2);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        await connection.Next((frame) =>
+        {
+            return IsDetachOf(frame, name);
+        });
+        await clock.Advance(bound / 2);
+
+        var stopping = adapter.Stop();
+
+        await connection.Next((frame) =>
+        {
+            return frame.Performative is AmqpClose;
+        });
+        await clock.Advance(bound / 2);
+        await failed.Task.WaitAsync(Patience, Cancelled);
+        await connection.Close();
+
+        try
+        {
+            Assert.Contains(bound / 2, await clock.UntilArmed(bound / 2, Patience));
+            Assert.False(stopping.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await following.WaitAsync(Patience, Cancelled);
+        await stopping.WaitAsync(Patience, Cancelled);
+    }
+
+    [Fact]
+    public async Task Lets_go_at_its_AMQP_stop_a_name_met_as_it_attached_once_its_subscription_passes_its_own_bound_spec_15_34()
+    {
+        _script.SenderCredit = 0;
+
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var bound = TimeSpan.FromSeconds(1);
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = bound, Platform = clock };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var (_, downs) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+
+        _script.Holding = (frame) =>
+        {
+            return IsAttachOf(frame, NameQueue);
+        };
+
+        var subscribing = adapter.Subscribe(Name);
+
+        await connection.Next((frame) =>
+        {
+            return IsAttachOf(frame, NameQueue);
+        });
+
+        var leaving = adapter.Unsubscribe(Name);
+
+        await clock.Advance(bound / 2);
+
+        var publishing = adapter.Publish(ToPeer);
+        var stopping = adapter.Stop();
+
+        Assert.Contains(bound, await clock.UntilArmed(bound, Patience));
+        await clock.Advance(bound / 2);
+        await leaving.WaitAsync(Patience, Cancelled);
+        Assert.Equal("the link of ada stopped", Assert.IsType<IOException>(await FailureOf(() =>
+        {
+            return subscribing;
+        })).Message);
+        Assert.False(stopping.IsCompleted);
+        await CreditParcels(connection);
+        Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.Empty(downs);
+    }
+
+    [Fact]
+    public async Task Settles_an_AMQP_stop_asked_as_its_link_is_lost_behind_the_let_go_that_loss_fails_spec_15_34()
+    {
+        for (var run = 0; run < 8; run++)
+        {
+            await using var script = AmqpScript.Start();
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var connection = await LinkUp((adapter, script));
+            var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+            script.Holding = (frame) =>
+            {
+                return frame.Performative is global::Amqp.Framing.Detach;
+            };
+
+            var leaving = adapter.Unsubscribe(Name);
+
+            await connection.Next((frame) =>
+            {
+                return frame.Performative is global::Amqp.Framing.Detach;
+            });
+            adapter.Down += (_) =>
+            {
+                LateFailures.Observe(Task.Run(async () =>
+                {
+                    await adapter.Stop();
+                    stopped.SetResult(leaving.IsCompleted);
+                }));
+            };
+            connection.Cut();
+            Assert.True(await stopped.Task.WaitAsync(Patience, Cancelled), "its stop settled ahead of the let-go");
+            LateFailures.Observe(leaving);
+        }
+    }
+
+    [Fact]
+    public async Task Asks_its_broker_each_of_the_deletions_of_its_inbox_asked_at_once_under_a_channel_max_with_no_channel_beside_spec_15_34()
+    {
+        var management = _script.Management;
+
+        _script.ChannelMax = 4;
+        _script.Management = (request) =>
+        {
+            return request.Method == "DELETE" ? ("409", "held") : management(request);
+        };
+
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+
+        await LinkUp((adapter, _script));
+        await adapter.Subscribe(Name).WaitAsync(Patience, Cancelled);
+
+        for (var round = 0; round < 100; round++)
+        {
+            // * each refused by its broker, its inbox held still
+            foreach (var failure in await Task.WhenAll(Enumerable.Range(0, 4).Select((_) =>
+            {
+                return FailureOf(() =>
+                {
+                    return adapter.Unsubscribe(Inbox);
+                });
+            })))
+            {
+                Assert.Contains("409, held", failure.Message, StringComparison.Ordinal);
+            }
+        }
+
+        await adapter.Stop().WaitAsync(Patience, Cancelled);
+    }
+
+    [Fact]
+    public async Task Begins_a_name_s_session_on_the_channel_another_gave_back_while_its_inbox_is_let_go_spec_15_34()
+    {
+        _script.ChannelMax = 4;
+
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var connection = await LinkUp((adapter, _script));
+        var (held, asked) = (Name, NameOf("other"));
+
+        await adapter.Subscribe(held).WaitAsync(Patience, Cancelled);
+
+        // * its management's session under way: every channel taken
+        _script.Holding = (frame) =>
+        {
+            return IsRequestOf(frame, "DELETE");
+        };
+
+        var deleting = adapter.Unsubscribe(Inbox);
+        var (_, deletion) = await connection.NextRequest(2);
+
+        for (var run = 0; run < 200; run++)
+        {
+            var leaving = adapter.Unsubscribe(held);
+
+            await adapter.Subscribe(asked).WaitAsync(Patience, Cancelled);
+            await leaving.WaitAsync(Patience, Cancelled);
+            (held, asked) = (asked, held);
+        }
+
+        await connection.Answer(deletion, ("200", null));
+        await deleting.WaitAsync(Patience, Cancelled);
     }
 
     [Theory]

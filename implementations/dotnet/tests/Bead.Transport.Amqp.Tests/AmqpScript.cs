@@ -161,6 +161,9 @@ internal sealed class AmqpScript : IAsyncDisposable
         {
             var socket = await _listener.AcceptSocketAsync(_closing.Token);
 
+            // without it, each of its answers can wait 40 ms on Linux for the peer's delayed acknowledgement
+            socket.NoDelay = true;
+
             _ = Accepted(socket);
         }
     }

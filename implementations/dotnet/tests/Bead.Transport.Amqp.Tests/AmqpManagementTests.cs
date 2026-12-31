@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using Amqp;
 using Amqp.Framing;
 using Amqp.Types;
+using Bead.Tests;
 using AmqpTransfer = Amqp.Framing.Transfer;
 
 namespace Bead.Transport.Amqp.Tests;
@@ -97,6 +99,50 @@ public sealed class AmqpManagementTests : IAsyncLifetime
         Assert.Single(scripted.Of<AmqpTransfer>());
         await management.Close((Patience, TimeProvider.System));
         await scripted.Next<End>();
+        AmqpEndpoints.CloseAtOnce(connection);
+    }
+
+    [Fact]
+    public async Task Begins_a_session_past_the_channels_of_its_connection_once_its_library_freed_one_spec_15_34()
+    {
+        _script.ChannelMax = 1;
+
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        using var given = new CancellationTokenSource();
+        var options = new AmqpEndpointOptions { CancellationToken = given.Token, Platform = clock };
+        var (connection, _) = await ConnectedOf();
+        var (first, _) = await AmqpEndpoints.Begin(connection, options);
+
+        await AmqpEndpoints.Begin(connection, options);
+
+        var waiting = AmqpEndpoints.Begin(connection, options);
+        var millisecond = TimeSpan.FromMilliseconds(1);
+
+        Assert.Contains(millisecond, await clock.UntilArmed(millisecond, Patience));
+        await clock.Advance(millisecond);
+        Assert.False(waiting.IsCompleted);
+        AmqpEndpoints.CloseAtOnce(first);
+
+        var watch = Stopwatch.StartNew();
+
+        while (!waiting.IsCompleted && watch.Elapsed < Patience)
+        {
+            await clock.Advance(millisecond);
+            await Task.Delay(5, Cancelled);
+        }
+
+        var (_, begun) = await waiting.WaitAsync(Patience, Cancelled);
+
+        await begun.WaitAsync(Patience, Cancelled);
+
+        // * and none once its caller gave it up
+        var givenUp = AmqpEndpoints.Begin(connection, options);
+
+        await given.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return givenUp.WaitAsync(Patience, Cancelled);
+        });
         AmqpEndpoints.CloseAtOnce(connection);
     }
 

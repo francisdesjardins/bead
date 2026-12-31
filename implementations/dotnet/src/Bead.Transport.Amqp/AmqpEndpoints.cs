@@ -17,29 +17,46 @@ internal static class AmqpEndpoints
     /// A session begun on <paramref name="connection"/>: settles once its peer's BEGIN came, and
     /// fails, naming why, once it ended first, its <see cref="AmqpEndpointOptions.BeforeFailing"/>
     /// run first at its end, then its <see cref="AmqpEndpointOptions.Ended"/>. Its <c>Session</c>
-    /// is the library's at once, so that what gives up on it can end it.
+    /// is the library's before its BEGIN is answered, so that what gives up on it can end it. Where its
+    /// library finds no channel, none of it went: it waits for the one it was given, until its options'
+    /// <see cref="AmqpEndpointOptions.CancellationToken"/> gives it up.
     /// </summary>
-    public static (Session Session, Task Begun) Begin(Connection connection, AmqpEndpointOptions? options = null)
+    public static async Task<(Session Session, Task Begun)> Begin(Connection connection, AmqpEndpointOptions options)
     {
         ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(options);
 
         var begun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var begin = new Begin { IncomingWindow = 2_048, OutgoingWindow = 2_048, HandleMax = 7, NextOutgoingId = 0 };
 
-        options?.Beginning?.Invoke(begin);
+        options.Beginning?.Invoke(begin);
 
-        var session = new Session(
-            connection,
-            begin,
-            (_, _) =>
+        Session? session = null;
+
+        while (session is null)
+        {
+            try
             {
-                begun.TrySetResult();
-            });
+                session = new Session(
+                    connection,
+                    begin,
+                    (_, _) =>
+                    {
+                        begun.TrySetResult();
+                    });
+            }
+            // ! its library frees a channel only once the callback that told its END returned: a session given that
+            // channel there finds none for a moment
+            catch (AmqpException reason) when (reason.Error?.Condition == ErrorCode.NotAllowed && !connection.IsClosed && options.Platform is not null)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(1), options.Platform, options.CancellationToken);
+            }
+        }
 
         session.AddClosedCallback((_, error) =>
         {
-            options?.BeforeFailing?.Invoke();
-            options?.Ended?.Invoke();
+            options.BeforeFailing?.Invoke();
+            options.Ended?.Invoke();
             begun.TrySetException(new IOException($"{EndedAsItBegan}{ReasonOf(error)}"));
         });
 
@@ -162,4 +179,7 @@ internal sealed record AmqpEndpointOptions
 
     /// <summary>Gives up what a call that waits awaits.</summary>
     public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>The clock a session waits for its channel by; without one, its library's refusal fails it at once.</summary>
+    public TimeProvider? Platform { get; init; }
 }

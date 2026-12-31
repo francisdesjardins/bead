@@ -31,6 +31,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     // how long a connection closes at most once its link ended (spec 15.33)
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
 
+    // how long, at the least, what comes behind a call's failure waits for that call's caller to run: one that
+    // blocks its thread there holds it no longer
+    private static readonly TimeSpan HearingTimeout = TimeSpan.FromMilliseconds(100);
+
     // the sessions a connection holds beside its names': its inbox's, its two senders' and its
     // management's while a request is under way (spec 15.33)
     private const int SessionsBesideNames = 4;
@@ -289,7 +293,26 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// <see cref="IOException"/>; no password, or none of it, within its connect timeout, a
     /// <see cref="TimeoutException"/>; a link up already, an <see cref="InvalidOperationException"/>.
     /// </summary>
-    public async Task Start(BrokerStart? start = null)
+    public Task Start(BrokerStart? start = null)
+    {
+        var handing = new Handing();
+        var started = Starting(start, handing);
+
+        // * as a publication: a stop that fails it settles behind it
+        _ = started.ContinueWith(
+            (_) =>
+            {
+                handing.Link?.Started.TrySetResult();
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        return started;
+    }
+
+    // a link opened, its start failing off the thread that ends that link
+    private async Task Starting(BrokerStart? start, Handing handing)
     {
         if (start?.Will is not null)
         {
@@ -307,6 +330,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
             _link = link;
         }
+
+        handing.Link = link;
 
         var token = start?.CancellationToken ?? CancellationToken.None;
 
@@ -398,6 +423,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         catch (Exception reason)
         {
             End((link, null), reason);
+
+            // ! as a publication its link's end fails: never on that end's thread
+            await OffThread();
 
             throw;
         }
@@ -559,6 +587,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
 
         bool isLetGo;
+        var isMissed = false;
 
         // ! held, or refused, within its connect timeout: past it, it fails, its session ended, and
         // its link kept (spec 15.34). Its sources outlive this call, given up by its caller as they
@@ -583,8 +612,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
             lock (_gate)
             {
-                // ! nor held by a stop under way, which fails each subscription awaiting its ATTACH (spec 15.33)
-                if (link.IsEnded || (link.IsStopping && !link.LetGo.Contains(key)))
+                // ! nor held by a stop under way, which fails each subscription awaiting its ATTACH (spec 15.33). One
+                // given its credit before that stop was asked is held: its stop detaches it as any other
+                if (link.IsEnded || (link.IsStopping && !receiving.IsCredited && !link.LetGo.Contains(key)))
                 {
                     throw new IOException(link.Ended?.Message ?? $"the link of {Id} went down");
                 }
@@ -602,7 +632,14 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 else if (!receiving.IsEnded)
                 {
                     link.Names[key] = receiving;
+                    isMissed = link.IsDetaching;
                 }
+            }
+
+            // ! its stop took the names it detaches already: detached here, so that its broker hands it nothing more
+            if (isMissed)
+            {
+                receiving.End.Close(receiving.Receiver);
             }
 
             // * its receiver to the unsubscription that met it, which lets it go
@@ -663,14 +700,19 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     public Task Unsubscribe(IReadOnlyList<string> topic)
     {
         var settled = new TaskCompletionSource();
-        var losing = new Losing { Settled = settled.Task };
+        var losing = new Losing();
 
-        // ! settled with its continuations run as it settles, each queued where it awaits it, then
-        // its link told lost: what hears both hears its failure first. Never on the thread that ends its
-        // link, its stop's own, which a caller waiting for that stop would hold for good
+        // ! settled with its continuations run as it settles, each queued where it awaits it, and heard once they
+        // ran: what hears its link lost, or its stop, behind it hears its failure first. Never on the thread that
+        // ends its link, its stop's own, which a caller waiting for that stop would hold for good
         _ = Unsubscribing((topic, losing)).ContinueWith(
             (done) =>
             {
+                if (losing.Lost is { } lost)
+                {
+                    _ = Lose(lost, losing.Heard.Task);
+                }
+
                 if (done.Exception is { } failed)
                 {
                     settled.SetException(failed.InnerExceptions);
@@ -681,17 +723,21 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 }
 
                 losing.Forget?.Invoke();
-
-                if (losing.Lost is { } lost)
-                {
-                    End((lost.Link, new BrokerDown()), lost.Reason);
-                }
+                losing.Heard.TrySetResult();
             },
             CancellationToken.None,
             TaskContinuationOptions.None,
             TaskScheduler.Default);
 
         return settled.Task;
+    }
+
+    // ! a link lost by a let-go past its bound, told once that let-go's failure was heard, and no later for a caller
+    // that blocks there: it may wait for what waits for that loss, another let-go say
+    private async Task Lose((Incarnation Link, IOException Reason) lost, Task heard)
+    {
+        await heard.WaitAsync(HearingTimeout, _platform).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        End((lost.Link, new BrokerDown()), lost.Reason);
     }
 
     // its unsubscription, a name's let-go past its bound leaving its link's end to its caller
@@ -790,14 +836,14 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         lock (_gate)
         {
-            link.Leaving.Add(losing.Settled);
+            link.Leaving.Add(losing.Heard.Task);
         }
 
         losing.Forget = () =>
         {
             lock (_gate)
             {
-                link.Leaving.Remove(losing.Settled);
+                link.Leaving.Remove(losing.Heard.Task);
             }
         };
     }
@@ -929,7 +975,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         try
         {
-            var management = await Asked((link, CancellationToken.None), AmqpManagement.Open(link.Dialed, LostFirst((link, linked.Token))));
+            var management = await Asked((link, CancellationToken.None), Managed(link, LostFirst((link, linked.Token))));
 
             try
             {
@@ -972,7 +1018,27 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// leaves unsent; given up once sent, its outcome is not read; either way its link is
     /// kept.
     /// </summary>
-    public async Task<BrokerPublished> Publish(BrokerPublication publication)
+    public Task<BrokerPublished> Publish(BrokerPublication publication)
+    {
+        var handing = new Handing();
+        var published = Handed(publication, handing);
+
+        // ! counted until it settled, ahead of what follows it in its caller: a stop that fails it settles behind it,
+        // and waits for none of that caller's code
+        _ = published.ContinueWith(
+            (_) =>
+            {
+                handing.Link?.Answered();
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        return published;
+    }
+
+    // a publication asked: counted by its link from its hand-over, and settled off the thread that ends that link
+    private async Task<BrokerPublished> Handed(BrokerPublication publication, Handing handing)
     {
         ArgumentNullException.ThrowIfNull(publication);
 
@@ -989,6 +1055,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         // * counted from its hand-over to its outcome, which its link's stop awaits (spec 15.24)
         link.Handed();
+        handing.Link = link;
 
         try
         {
@@ -996,8 +1063,19 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
         finally
         {
-            link.Answered();
+            // ! what follows it in its caller runs where it settles: off the thread that ends its link, a stop's own
+            // among them, which a caller that waits there for that stop, or for another call, would hold for good
+            if (link.IsEnded)
+            {
+                await OffThread();
+            }
         }
+    }
+
+    // what follows it run by the pool, or by its caller's context
+    private static ConfiguredTaskAwaitable OffThread()
+    {
+        return Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding | ConfigureAwaitOptions.ContinueOnCapturedContext);
     }
 
     // a publication handed over: sent on its sender once that one began, and its outcome read
@@ -1080,7 +1158,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// for its session, and each subscription awaiting its ATTACH fail with its stop, an <see cref="IOException"/>.
     /// It waits for no unsubscription its application asked, and settles behind the failure of each
     /// that its broker left unanswered: a caller that blocks its thread as that failure comes holds it
-    /// one connect timeout more at most.
+    /// within that connect timeout, a tenth of a second past it at most.
     /// Nothing where it has none; a later start a new link. Asked again while it is under way, it
     /// settles with it.
     /// </summary>
@@ -1093,6 +1171,30 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         // ! the link's end, its message alone: what waits on it fails with an IOException that carries it
         var stopped = new InvalidOperationException($"the link of {Id} stopped");
         List<Receiving> reattached = [];
+        var began = _platform.GetTimestamp();
+
+        TimeSpan Left()
+        {
+            var left = _options.ConnectTimeout - _platform.GetElapsedTime(began);
+
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
+
+        // * behind the start and each publication its link's end fails, and each let-go it fails once that let-go's
+        // caller ran, within what this stop's own bound leaves: a caller that blocks its thread there holds it no
+        // longer (spec 15.33, 15.34)
+        async Task Hearing(Incarnation ended)
+        {
+            var bound = Left();
+            Task[] failing;
+
+            lock (_gate)
+            {
+                failing = [ended.Started.Task, ended.AllAnswered(), .. ended.Leaving];
+            }
+
+            await Task.WhenAll(failing).WaitAsync(bound > HearingTimeout ? bound : HearingTimeout, _platform).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
 
         lock (_gate)
         {
@@ -1155,6 +1257,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 {
                     // a listener that never returns: its stop settles all the same
                 }
+
+                await Hearing(lost);
             }
 
             return;
@@ -1170,14 +1274,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             // * one connect timeout from its call, its whole stop: what is not answered within it
             // is not waited for, each end still sent
             using var bounded = new CancellationTokenSource(_options.ConnectTimeout, _platform);
-            var began = _platform.GetTimestamp();
-
-            TimeSpan Left()
-            {
-                var left = _options.ConnectTimeout - _platform.GetElapsedTime(began);
-
-                return left > TimeSpan.Zero ? left : TimeSpan.Zero;
-            }
 
             // * what it was handed goes first, no new publication taken meanwhile: each outcome
             // come
@@ -1226,6 +1322,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
                 lock (_gate)
                 {
+                    link.IsDetaching = true;
                     receivings = [.. link.Names.Values];
 
                     if (link.Inbox is { } kept)
@@ -1260,20 +1357,15 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             }
             finally
             {
-                Task[] leaving;
-
                 lock (_gate)
                 {
                     if (_link == link)
                     {
                         _link = null;
                     }
-
-                    leaving = [.. link.Leaving];
                 }
 
-                // * each let-go its application asked, which its link's end fails, settles before its stop
-                await Task.WhenAll(leaving).WaitAsync(_options.ConnectTimeout, _platform).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await Hearing(link);
                 stopping.TrySetResult();
             }
         }
@@ -1658,6 +1750,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 EndIfLost(link);
             },
             CancellationToken = token,
+            Platform = _platform,
         };
     }
 
@@ -1922,6 +2015,35 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
     }
 
+    // ! its management's session takes no channel of the count, one kept for it: the next is begun
+    // once its broker's END of the last came, which frees that channel (spec 15.34)
+    private static async Task<AmqpManagement> Managed(Incarnation link, AmqpEndpointOptions options)
+    {
+        await link.Managing.WaitAsync(options.CancellationToken);
+
+        (Session Session, Task Begun) began;
+
+        try
+        {
+            began = await AmqpEndpoints.Begin(link.Dialed, options with
+            {
+                Ended = () =>
+                {
+                    link.Managing.Release();
+                },
+            });
+        }
+        catch
+        {
+            // ! no session began, whose end would have given its turn back
+            link.Managing.Release();
+
+            throw;
+        }
+
+        return await AmqpManagement.Open(began, options);
+    }
+
     // a queue of its connection's own declared, exclusive, classic and not durable, through its
     // broker's management on that connection, bound to its root's exchange by its topic, then read,
     // within its connect timeout
@@ -1971,9 +2093,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             try
             {
-                // * its management's session takes no channel of the count, one kept for it: a link makes one
-                // at a time, this one ended before its link is up, its stop's after that (spec 15.34)
-                management = await AmqpManagement.Open(link.Dialed, LostFirst((link, linked.Token)) with
+                management = await Managed(link, LostFirst((link, linked.Token)) with
                 {
                     Beginning = (begin) =>
                     {
@@ -2154,6 +2274,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             lock (_gate)
             {
                 isMet = again is null && receiving.IsServed && (link.IsStopping || link.LetGo.Contains(name));
+                receiving.IsCredited = !isMet;
             }
 
             // * its credit its own: none restored by the library, one more as each message is settled;
@@ -2257,7 +2378,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
             linked.Token.ThrowIfCancellationRequested();
 
-            return AmqpEndpoints.Begin(link.Dialed, LostFirst((link, CancellationToken.None)) with
+            return await AmqpEndpoints.Begin(link.Dialed, LostFirst((link, linked.Token)) with
             {
                 Ended = () =>
                 {
@@ -2827,11 +2948,18 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     // a receiver's link, and the call that asked it; none for one attached again
     private sealed record Naming(Incarnation Link, Refusing? Refusing);
 
+    // the link a start opens or a publication was handed to, none where it was refused as it was asked
+    private sealed class Handing
+    {
+        public Incarnation? Link { get; set; }
+    }
+
     // a link a let-go past its bound lost, ended once that let-go failed
     private sealed class Losing
     {
-        // the let-go as its caller sees it
-        public required Task Settled { get; init; }
+        // ! the let-go settled, and what follows it in its caller run: a stop that waited on the let-go's own task
+        // would find it complete while that caller still runs, and settle beside it
+        public TaskCompletionSource Heard { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Action? Forget { get; set; }
 
@@ -3010,6 +3138,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         // a name let go as asked: none handed on or credited after, and its end no loss
         public bool IsLetGo { get; set; }
 
+        // its broker may hand it messages: its credit goes, or went
+        public bool IsCredited { get; set; }
+
         // an inbox's deletion under way, or done: its receiver's end that follows is no loss
         public bool IsDeleting { get; set; }
 
@@ -3080,6 +3211,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         // what its sessions but its management's take of its broker's channel-max
         public AmqpChannels Channels { get; } = new(SessionsBesideNames);
 
+        // the one session of its management under way
+        public SemaphoreSlim Managing { get; } = new(1, 1);
+
         public Task<Sending>? Parcels { get; set; }
 
         public Task<Sending>? Opens { get; set; }
@@ -3100,7 +3234,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         public HashSet<string> LetGo { get; } = new(StringComparer.Ordinal);
 
-        // each unsubscription its application asked and that has not settled
+        // its start settled, held or failed
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // each unsubscription its application asked and whose caller has not heard it settle
         public HashSet<Task> Leaving { get; } = [];
 
         // each subscription its broker refused whose call has not failed yet
@@ -3115,6 +3252,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         public bool IsEnded { get; set; }
 
         public bool IsStopping { get; set; }
+
+        // its stop took the names it detaches: one held after that is none of them
+        public bool IsDetaching { get; set; }
 
         // its one stop, which a stop asked again settles with, and a start is refused until it settles
         public Task? Stopping { get; set; }
