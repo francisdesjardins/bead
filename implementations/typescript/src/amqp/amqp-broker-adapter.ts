@@ -649,6 +649,19 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   // what its last link's senders' ATTACHes said, read while it is down
   const lastBounds: Record<SendingKind, number> = { inboxes: LARGEST_UINT, names: LARGEST_UINT };
   let unsettled = 0;
+  // each let-go its application asked and that has not settled, its link's stop behind it
+  const lettingGo = new Set<Promise<void>>();
+
+  const lettingGoOf = (leaving: Promise<void>): Promise<void> => {
+    const settled = (): void => {
+      lettingGo.delete(leaving);
+    };
+
+    lettingGo.add(leaving);
+    leaving.then(settled, settled);
+
+    return leaving;
+  };
 
   const notUp = (): GenericError => {
     return new GenericError(`the link of ${id} is not up`);
@@ -1613,16 +1626,21 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // past which it fails, its link kept: its session ended then, or once it begins, and its
         // receiver never given credit (spec 15.34)
         timer = afterConnectTimeout(() => {
+          const isStopping = incarnation.stopping !== undefined;
+
           // ! its stop under way fails it in its own words once what it was handed went, as it
-          // fails what else that link awaits
-          if (incarnation.stopping !== undefined) {
+          // fails what else that link awaits. One an unsubscription met fails now, its session ended,
+          // so that its name is let go, nothing held (spec 15.34)
+          if (isStopping && !receiving.isLeaving) {
             return;
           }
 
           cleared();
           reject(
             new GenericError(
-              `the subscription of ${id} to ${key} was not held within ${String(connectTimeout)} ms, its connectTimeout${unfreed(incarnation, receiving)}`
+              isStopping
+                ? `the link of ${id} stopped`
+                : `the subscription of ${id} to ${key} was not held within ${String(connectTimeout)} ms, its connectTimeout${unfreed(incarnation, receiving)}`
             )
           );
           answered.reject(metOf(key));
@@ -2190,6 +2208,9 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       starts.stop();
 
       if (incarnation === undefined) {
+        // * a link just lost: each let-go that loss failed settles ahead of this stop (spec 15.34)
+        await Promise.allSettled(lettingGo);
+
         return;
       }
 
@@ -2246,7 +2267,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           inbox.isDeleting = true;
         }
 
-        return awaited<void>(incarnation, {
+        const deleting = awaited<void>(incarnation, {
           among: incarnation.leavings,
           begin: ({ reject, resolve }) => {
             timer = afterConnectTimeout(() => {
@@ -2280,6 +2301,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         }).finally(() => {
           platform.clearTimeout(timer);
         });
+
+        return lettingGoOf(deleting);
       }
 
       const receiving = incarnation.names.get(key);
@@ -2334,7 +2357,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         }
       });
 
-      return leaving;
+      return lettingGoOf(leaving);
     },
   };
 
