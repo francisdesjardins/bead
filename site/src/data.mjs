@@ -887,6 +887,7 @@ export const OFF_THE_PAGE = Object.freeze([
   "A request's fields: no control character but HTAB in any, visible ASCII alone in one a side reads, none padded, 400 unmarked or a stream reset otherwise",
   "A request's target in visible ASCII, its path's percent-decoding holding no NUL, 400 unmarked or a stream reset otherwise",
   'CORS over HTTP, to the origins a server names: its preflight, and every answer once the origin is judged naming it and exposing every field',
+  'The client address read by session lookup and credential verification',
   "The client's address behind the proxies a server names, `trustedProxies`, and counts, `unnamedProxies`, over HTTP and over WebSocket, and the connections of each address on both",
   "What waits for a client's socket, held to `minimumSendBytesPerSecond` past `sendGracePeriod`, and at a WebSocket's address to `maximumUnsentBytes`, a client behind them dropped and reported",
   "A request's head held to `headersTimeout`, and a body to `minimumBodyBytesPerSecond` past `bodyGracePeriod`, each answered 408; an answer written before its body is whole closed in stages",
