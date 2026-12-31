@@ -16,6 +16,9 @@ const IPV4_ADDRESS = new RegExp(`^${DEC_OCTET}(?:\\.${DEC_OCTET}){3}$`, 'u');
  */
 export const IPV4_MAPPED_PIECES = /^::ffff:(?<high>[\da-f]{1,4}):(?<low>[\da-f]{1,4})$/u;
 
+// the addresses made here, so that a router reads a connection's once and not at each envelope
+const HELD = new WeakSet<ClientAddress>();
+
 // definition
 
 /**
@@ -60,11 +63,20 @@ export const ipAddressTextOf = (address: string): string | undefined => {
     : ipv4TextOf((Number.parseInt(high, 16) << 16) | Number.parseInt(low, 16));
 };
 
+/** An IP address already in the one form of spec 15.12, as the address a transport hands on. */
+export const ipClientAddressOf = (address: string): ClientAddress => {
+  const held: ClientAddress = Object.freeze({ address, kind: 'ip' });
+
+  HELD.add(held);
+
+  return held;
+};
+
 /** The address a transport hands on, its IP in one form, or none when it gives no address. */
 export const heldClientAddressOf = (
   clientAddress: ClientAddress | undefined
 ): ClientAddress | undefined => {
-  if (clientAddress?.kind === 'broker') {
+  if (clientAddress?.kind === 'broker' || (clientAddress && HELD.has(clientAddress))) {
     return clientAddress;
   }
 
@@ -74,7 +86,7 @@ export const heldClientAddressOf = (
 
   const address = ipAddressTextOf(clientAddress.address);
 
-  return address === undefined ? undefined : Object.freeze({ address, kind: 'ip' });
+  return address === undefined ? undefined : ipClientAddressOf(address);
 };
 
 /**

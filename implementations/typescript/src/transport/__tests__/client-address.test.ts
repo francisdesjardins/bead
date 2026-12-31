@@ -13,6 +13,8 @@ test("tells a client's address in one text: its IP, or its participant's id", ()
 
     expect(held).toEqual({ address: expected, kind: 'ip' });
     expect(held && clientAddressTextOf(held)).toBe(expected);
+    // the one a router hands on again is the same, never read anew
+    expect(heldClientAddressOf(held)).toBe(held);
   }
 
   for (const address of ['example.test', '127.1', '[::1]', 'fe80::1%3', '::1\n']) {

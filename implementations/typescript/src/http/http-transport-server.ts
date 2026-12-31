@@ -72,6 +72,7 @@ import {
 import { withPolicy } from '../screening/http-policy';
 import { takingOf } from '../transport/procedures-taken';
 import { clientAddressOf, trustedProxiesOf } from '../screening/trusted-proxies';
+import { ipClientAddressOf } from '../transport/client-address';
 import { BUSY_EXCHANGES, createHTTPRequestExchange, type IExchange } from './request-exchange';
 import {
   authorityNamedBy,
@@ -1036,8 +1037,7 @@ export const createHTTPTransportServer = (
             const address = addressOf(request);
 
             return {
-              clientAddress:
-                address === undefined ? undefined : Object.freeze({ address, kind: 'ip' }),
+              clientAddress: address === undefined ? undefined : ipClientAddressOf(address),
               port: request.socket.remotePort,
             };
           },
