@@ -41,12 +41,14 @@ const guardedOf = (
   maximumPacketSize: number,
   options?: { isDropping?: (() => boolean) | undefined; isOpened?: boolean | undefined }
 ): IGuardedStream & {
+  acknowledgements: IAcknowledgement[];
   ended: IPacketEnd[];
   guard: IPacketGuard;
   pushed: (Uint8Array | null)[];
   refusals: IAcknowledgement[];
   tripped: string[];
 } => {
+  const acknowledgements: IAcknowledgement[] = [];
   const ended: IPacketEnd[] = [];
   const pushed: (Uint8Array | null)[] = [];
   const refusals: IAcknowledgement[] = [];
@@ -61,6 +63,9 @@ const guardedOf = (
   const guard = guardPackets(stream, {
     isDropping: options?.isDropping,
     maximumPacketSize,
+    onAcknowledged: (acknowledgement) => {
+      acknowledgements.push(acknowledgement);
+    },
     onEnded: (end) => {
       ended.push(end);
     },
@@ -77,7 +82,7 @@ const guardedOf = (
     pushed.length = 0;
   }
 
-  return Object.assign(stream, { ended, guard, pushed, refusals, tripped });
+  return Object.assign(stream, { acknowledgements, ended, guard, pushed, refusals, tripped });
 };
 
 const isDropping = (): boolean => {
@@ -361,7 +366,7 @@ test.describe('guardPackets', () => {
 
   test('hands on a code of 0x80 or more its table does not name as 0x80, telling its own, whole or a byte a read', () => {
     // * a PUBACK of 0x95, as Mosquitto 2.1.4 sends one past its message_size_limit; a SUBACK of
-    // 0x95 whose properties are passed over; an UNSUBACK of 0xFF
+    // 0x95 with a Reason String; an UNSUBACK of 0xFF
     const cases = [
       { bytes: [0x40, 0x03, 0x00, 0x07, 0x95], code: 0x95, identifier: 7, type: 4 },
       {
@@ -415,11 +420,7 @@ test.describe('guardPackets', () => {
     const cases = [
       { bytes: [0x40, 0x03, 0x00, 0x01, 0x01], reason: `a PUBACK of 0x01, ${unnamed}` },
       { bytes: [0x90, 0x04, 0x00, 0x01, 0x00, 0x03], reason: `a SUBACK of 0x03, ${unnamed}` },
-      // a property MQTT 5 does not define passed over, its code judged all the same
-      {
-        bytes: [0x90, 0x06, 0x00, 0x01, 0x02, 0x7f, 0x00, 0x03],
-        reason: `a SUBACK of 0x03, ${unnamed}`,
-      },
+
       { bytes: [0xb0, 0x04, 0x00, 0x01, 0x00, 0x01], reason: `an UNSUBACK of 0x01, ${unnamed}` },
       // * a count other than one, whatever its codes
       {
@@ -479,21 +480,104 @@ test.describe('guardPackets', () => {
     }
   });
 
-  test('leaves to the library an acknowledgement whose Property Length it cannot follow, judging nothing more', () => {
-    // a Property Length past its body, and one still continuing at its fourth byte
-    for (const bytes of [
-      [0x90, 0x03, 0x00, 0x01, 0x05],
-      [0x90, 0x07, 0x00, 0x01, 0x80, 0x80, 0x80, 0x80, 0x01],
-    ]) {
-      const guarded = guardedOf(1_100);
-      const read = Uint8Array.from(bytes);
-      const after = Uint8Array.of(0xb0, 0x04, 0x00, 0x02, 0x00, 0x01);
+  test('trips on malformed SUBACK and UNSUBACK properties before telling their Reason Codes', () => {
+    const malformed = [
+      [0x05, 0x01], // Property Length past the packet
+      [0x80, 0x80, 0x80, 0x80, 0x01], // fifth Property Length digit
+      [0x80, 0x00, 0x01], // non-minimal Property Length
+      [0x02, 0x7f, 0x00, 0x01], // undefined property
+      [0x06, 0x1f, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x01], // repeated Reason String
+      [0x04, 0x1f, 0x00, 0x05, 0x61, 0x01], // string length past the packet
+      [0x05, 0x1f, 0x00, 0x02, 0xc3, 0x28, 0x01], // ill-formed UTF-8
+      [0x04, 0x1f, 0x00, 0x01, 0x00, 0x01], // U+0000
+      [0x04, 0x26, 0x00, 0x01, 0x61, 0x01], // User Property with no value
+      [0x06, 0x26, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01], // U+0000 in a User Property value
+    ];
 
-      guarded.push(read);
-      guarded.push(after);
-      expect(guarded.pushed).toEqual([read, after]);
-      expect(guarded.tripped).toEqual([]);
+    for (const [first, name] of [
+      [0x90, 'a SUBACK'],
+      [0xb0, 'an UNSUBACK'],
+    ] as const) {
+      for (const tail of malformed) {
+        const read = [first, 2 + tail.length, 0x00, 0x01, ...tail];
+
+        for (const chunks of [
+          [read],
+          Array.from(read, (byte) => {
+            return [byte];
+          }),
+        ]) {
+          const guarded = guardedOf(1_100);
+
+          for (const chunk of chunks) {
+            guarded.push(Uint8Array.from(chunk));
+          }
+
+          guarded.push(Uint8Array.from(PINGRESP));
+          expect(guarded.tripped).toEqual([`a malformed packet: ${name}'s properties`]);
+          expect(guarded.guard.handed).toBe(1);
+          expect(guarded.acknowledgements).toEqual([]);
+        }
+      }
     }
+  });
+
+  test('hands on one Reason String and repeated User Properties in a split SUBACK or UNSUBACK', () => {
+    const properties = [
+      0x26, 0x00, 0x01, 0x61, 0x00, 0x00, 0x1f, 0x00, 0x03, 0xef, 0xbb, 0xbf, 0x26, 0x00, 0x01,
+      0x61, 0x00, 0x02, 0xc3, 0xa9,
+    ];
+
+    for (const [type, code] of [
+      [9, 0x01],
+      [11, 0x00],
+    ] as const) {
+      const bytes = [
+        type << 4,
+        4 + properties.length,
+        0x00,
+        0x01,
+        properties.length,
+        ...properties,
+        code,
+      ];
+      const guarded = guardedOf(1_100);
+
+      for (const byte of bytes) {
+        guarded.push(Uint8Array.of(byte));
+      }
+
+      expect(joinedOf(guarded.pushed)).toEqual(bytes);
+      expect(guarded.tripped).toEqual([]);
+      expect(guarded.acknowledgements).toEqual([{ type, code, identifier: 1 }]);
+    }
+
+    // Two digits of Property Length, with a User Property whose value is 128 bytes.
+    const long = [
+      0x90,
+      0x8a,
+      0x01,
+      0x00,
+      0x01,
+      0x85,
+      0x01,
+      0x26,
+      0x00,
+      0x00,
+      0x00,
+      0x80,
+      ...Array<number>(128).fill(0x61),
+      0x01,
+    ];
+    const guarded = guardedOf(1_100);
+
+    for (const byte of long) {
+      guarded.push(Uint8Array.of(byte));
+    }
+
+    expect(joinedOf(guarded.pushed)).toEqual(long);
+    expect(guarded.tripped).toEqual([]);
+    expect(guarded.acknowledgements).toEqual([{ type: 9, code: 1, identifier: 1 }]);
   });
 
   test('trips on a packet too short for its Packet Identifier, and on a Packet Identifier of 0', () => {

@@ -56,6 +56,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The TypeScript MQTT 5 adapter checks SUBACK and UNSUBACK properties before accepting their
+  reason codes. A malformed acknowledgement fails its pending request with the link's loss,
+  even while the application holds a message unsettled.
 - On the Rust side, an `unsubscribe` that panics fails the leave with what it said, and the next registration asks
   anew. The leave said that the router was disposed, and every later registration of that notification waited for ever.
 - On the TypeScript and C# sides, where two callbacks of a notification register around the leave of the last
