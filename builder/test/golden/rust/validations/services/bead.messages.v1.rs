@@ -405,7 +405,7 @@ const MEMBER_SCORE_DOUBLE_GT_LT_EXCLUSIVE: ::bead_protobuf::ViolationRule = ::be
     for_key: false,
 };
 
-const LEVEL_DEFINED: &[i32] = &[0, 1, 2];
+const LEVEL_DEFINED: &[i32] = &[0, 1, 2, 3];
 
 const MEMBER_LEVEL_ENUM_DEFINED_ONLY: ::bead_protobuf::ViolationRule = ::bead_protobuf::ViolationRule {
     rule_id: "enum.defined_only",
@@ -500,6 +500,20 @@ const MEMBER_MOTTO_STRING_MAX_LEN: ::bead_protobuf::ViolationRule = ::bead_proto
     for_key: false,
 };
 
+const MEMBER_HANDLE_STRING_MAX_LEN: ::bead_protobuf::ViolationRule = ::bead_protobuf::ViolationRule {
+    rule_id: "string.max_len",
+    message: "must be at most 32 characters",
+    bounds: Some("{\"max_len\":\"32\"}"),
+    for_key: false,
+};
+
+const MEMBER_CHEQUE_STRING_MIN_LEN: ::bead_protobuf::ViolationRule = ::bead_protobuf::ViolationRule {
+    rule_id: "string.min_len",
+    message: "must be at least 6 characters",
+    bounds: Some("{\"min_len\":\"6\"}"),
+    for_key: false,
+};
+
 const MEMBER_ONEOF_0: ::bead_protobuf::ViolationRule = ::bead_protobuf::ViolationRule {
     rule_id: "message.oneof",
     message: "only one of email, phone can be set",
@@ -536,6 +550,8 @@ fn rules_of_member(message: &super::super::super::super::messages::bead::message
         || rules_of_member_card(message, sink)
         || rules_of_member_account(message, sink)
         || rules_of_member_motto(message, sink)
+        || rules_of_member_handle(message, sink)
+        || rules_of_member_cheque(message, sink)
         || rules_of_member_oneof_0(message, sink)
         || rules_of_member_payment(message, sink)
 }
@@ -804,6 +820,42 @@ fn rules_of_member_motto(message: &super::super::super::super::messages::bead::m
 
     if ::bead_protobuf::code_point_length(value) > 140
         && sink.add(&MEMBER_MOTTO_STRING_MAX_LEN, ::bead_protobuf::RuleValue::Text(value))
+    {
+        return true;
+    }
+
+    sink.leave();
+
+    false
+}
+
+// handle, 15
+fn rules_of_member_handle(message: &super::super::super::super::messages::bead::messages::v1::Member, sink: &mut dyn ::bead_protobuf::ViolationSink) -> bool {
+    let value = &message.handle;
+
+    sink.enter("handle");
+
+    if ::bead_protobuf::code_point_length(value) > 32
+        && sink.add(&MEMBER_HANDLE_STRING_MAX_LEN, ::bead_protobuf::RuleValue::Text(value))
+    {
+        return true;
+    }
+
+    sink.leave();
+
+    false
+}
+
+// cheque, 16
+fn rules_of_member_cheque(message: &super::super::super::super::messages::bead::messages::v1::Member, sink: &mut dyn ::bead_protobuf::ViolationSink) -> bool {
+    let Some(super::super::super::super::messages::bead::messages::v1::__buffa::oneof::member::Payment::Cheque(value)) = &message.payment else {
+        return false;
+    };
+
+    sink.enter("cheque");
+
+    if ::bead_protobuf::code_point_length(value) < 6
+        && sink.add(&MEMBER_CHEQUE_STRING_MIN_LEN, ::bead_protobuf::RuleValue::Text(value))
     {
         return true;
     }

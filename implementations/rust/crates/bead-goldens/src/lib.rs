@@ -17,6 +17,8 @@ pub mod keywords;
 
 #[path = "../../../../../builder/test/golden/rust/meeting-names/mod.rs"]
 pub mod meeting_names;
+#[path = "../../../../../builder/test/golden/rust/message-names/mod.rs"]
+pub mod message_names;
 
 #[path = "../../../../../builder/test/golden/rust/messages/mod.rs"]
 pub mod messages;

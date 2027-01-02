@@ -10,12 +10,13 @@ pub mod everything {
         ChoiceInner(::buffa::alloc::boxed::Box<super::super::super::Inner>),
     }
     impl ::buffa::Oneof for Choice {}
-    impl From<super::super::super::Inner> for Choice {
+    impl ::core::convert::From<super::super::super::Inner> for Choice {
         fn from(v: super::super::super::Inner) -> Self {
             Self::ChoiceInner(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<super::super::super::Inner> for ::core::option::Option<Choice> {
+    impl ::core::convert::From<super::super::super::Inner>
+    for ::core::option::Option<Choice> {
         fn from(v: super::super::super::Inner) -> Self {
             Self::Some(Choice::from(v))
         }

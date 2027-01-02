@@ -38,19 +38,11 @@ impl<'a> ::buffa::MessageView<'a> for SignInRequestView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.name = ::buffa::types::borrow_str(&mut cur)?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (2u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.password = ::buffa::types::borrow_str(&mut cur)?;
             }
             _ => {
@@ -122,6 +114,7 @@ impl<'a> ::buffa::MessageName for SignInRequestView<'a> {
 }
 ::buffa::impl_default_view_instance!(SignInRequestView);
 ::buffa::impl_view_reborrow!(SignInRequestView);
+::buffa::unsafe_impl_view_lifetime_parametric!(SignInRequestView);
 /** Self-contained, `'static` owned view of a `SignInRequest` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`SignInRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -303,7 +296,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for SignInRequestView<'a> {
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for SignInRequestView<'a> {
@@ -364,7 +363,7 @@ impl<'a> ::buffa::MessageView<'a> for SignInResponseView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -420,6 +419,7 @@ impl<'a> ::buffa::MessageName for SignInResponseView<'a> {
 }
 ::buffa::impl_default_view_instance!(SignInResponseView);
 ::buffa::impl_view_reborrow!(SignInResponseView);
+::buffa::unsafe_impl_view_lifetime_parametric!(SignInResponseView);
 /** Self-contained, `'static` owned view of a `SignInResponse` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`SignInResponseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -589,7 +589,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for SignInResponseView<'a> 
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for SignInResponseView<'a> {
@@ -650,7 +656,7 @@ impl<'a> ::buffa::MessageView<'a> for SignOutRequestView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -706,6 +712,7 @@ impl<'a> ::buffa::MessageName for SignOutRequestView<'a> {
 }
 ::buffa::impl_default_view_instance!(SignOutRequestView);
 ::buffa::impl_view_reborrow!(SignOutRequestView);
+::buffa::unsafe_impl_view_lifetime_parametric!(SignOutRequestView);
 /** Self-contained, `'static` owned view of a `SignOutRequest` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`SignOutRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -875,7 +882,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for SignOutRequestView<'a> 
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for SignOutRequestView<'a> {
@@ -936,7 +949,7 @@ impl<'a> ::buffa::MessageView<'a> for SignOutResponseView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -992,6 +1005,7 @@ impl<'a> ::buffa::MessageName for SignOutResponseView<'a> {
 }
 ::buffa::impl_default_view_instance!(SignOutResponseView);
 ::buffa::impl_view_reborrow!(SignOutResponseView);
+::buffa::unsafe_impl_view_lifetime_parametric!(SignOutResponseView);
 /** Self-contained, `'static` owned view of a `SignOutResponse` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`SignOutResponseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -1161,7 +1175,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for SignOutResponseView<'a>
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for SignOutResponseView<'a> {
@@ -1222,7 +1242,7 @@ impl<'a> ::buffa::MessageView<'a> for MessagePostedRequestView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1284,6 +1304,7 @@ impl<'a> ::buffa::MessageName for MessagePostedRequestView<'a> {
 }
 ::buffa::impl_default_view_instance!(MessagePostedRequestView);
 ::buffa::impl_view_reborrow!(MessagePostedRequestView);
+::buffa::unsafe_impl_view_lifetime_parametric!(MessagePostedRequestView);
 /** Self-contained, `'static` owned view of a `MessagePostedRequest` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`MessagePostedRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -1455,7 +1476,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for MessagePostedRequestVie
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for MessagePostedRequestView<'a> {
@@ -1516,7 +1543,7 @@ impl<'a> ::buffa::MessageView<'a> for MessagePostedResponseView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1578,6 +1605,7 @@ impl<'a> ::buffa::MessageName for MessagePostedResponseView<'a> {
 }
 ::buffa::impl_default_view_instance!(MessagePostedResponseView);
 ::buffa::impl_view_reborrow!(MessagePostedResponseView);
+::buffa::unsafe_impl_view_lifetime_parametric!(MessagePostedResponseView);
 /** Self-contained, `'static` owned view of a `MessagePostedResponse` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`MessagePostedResponseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -1749,7 +1777,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for MessagePostedResponseVi
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for MessagePostedResponseView<'a> {
@@ -1810,7 +1844,7 @@ impl<'a> ::buffa::MessageView<'a> for OrderChangedRequestView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1872,6 +1906,7 @@ impl<'a> ::buffa::MessageName for OrderChangedRequestView<'a> {
 }
 ::buffa::impl_default_view_instance!(OrderChangedRequestView);
 ::buffa::impl_view_reborrow!(OrderChangedRequestView);
+::buffa::unsafe_impl_view_lifetime_parametric!(OrderChangedRequestView);
 /** Self-contained, `'static` owned view of a `OrderChangedRequest` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`OrderChangedRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -2043,7 +2078,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for OrderChangedRequestView
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for OrderChangedRequestView<'a> {
@@ -2104,7 +2145,7 @@ impl<'a> ::buffa::MessageView<'a> for OrderChangedResponseView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -2166,6 +2207,7 @@ impl<'a> ::buffa::MessageName for OrderChangedResponseView<'a> {
 }
 ::buffa::impl_default_view_instance!(OrderChangedResponseView);
 ::buffa::impl_view_reborrow!(OrderChangedResponseView);
+::buffa::unsafe_impl_view_lifetime_parametric!(OrderChangedResponseView);
 /** Self-contained, `'static` owned view of a `OrderChangedResponse` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`OrderChangedResponseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -2337,7 +2379,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for OrderChangedResponseVie
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for OrderChangedResponseView<'a> {
@@ -2400,12 +2448,8 @@ impl<'a> ::buffa::MessageView<'a> for MessageView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.text = ::buffa::types::borrow_str(&mut cur)?;
             }
             _ => {
@@ -2470,6 +2514,7 @@ impl<'a> ::buffa::MessageName for MessageView<'a> {
 }
 ::buffa::impl_default_view_instance!(MessageView);
 ::buffa::impl_view_reborrow!(MessageView);
+::buffa::unsafe_impl_view_lifetime_parametric!(MessageView);
 /** Self-contained, `'static` owned view of a `Message` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`MessageView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -2642,7 +2687,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for MessageView<'a> {
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for MessageView<'a> {
@@ -2705,12 +2756,8 @@ impl<'a> ::buffa::MessageView<'a> for OrderView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.id = ::buffa::types::borrow_str(&mut cur)?;
             }
             _ => {
@@ -2775,6 +2822,7 @@ impl<'a> ::buffa::MessageName for OrderView<'a> {
 }
 ::buffa::impl_default_view_instance!(OrderView);
 ::buffa::impl_view_reborrow!(OrderView);
+::buffa::unsafe_impl_view_lifetime_parametric!(OrderView);
 /** Self-contained, `'static` owned view of a `Order` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`OrderView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -2942,7 +2990,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for OrderView<'a> {
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for OrderView<'a> {
