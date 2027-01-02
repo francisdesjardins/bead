@@ -99,10 +99,11 @@ The packages target .NET 10. Keep all the release's `.nupkg` files in one folder
 refer to each other at that version.
 
 NuGet restores from a feed or a folder. In a project from `beadc init`, an MSBuild target downloads
-the packages into `bead-release/` during restore. Commit the project's `packages.lock.json` to record the
-package hashes. For the manual setup below, place the packages in the local source named in
-`nuget.config` before restoring. To keep those packages in git, add `!bead-release-X.Y.Z/*.nupkg` to
-the end of the project's `.gitignore`.
+each Bead package referenced at one release into `bead-release/` during restore. Commit the project's
+`packages.lock.json` to record the package hashes. If you use a range, a floating version or Central
+Package Management, put the chosen packages in `bead-release/` before restoring. For the manual setup
+below, put the packages in the local source named in `nuget.config`. To keep those packages in git, add
+`!bead-release-X.Y.Z/*.nupkg` to the end of the project's `.gitignore`.
 
 Set `<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>` in your project, and commit the
 `packages.lock.json` it writes. It holds the sha512 of each package the first restore took, and a later one

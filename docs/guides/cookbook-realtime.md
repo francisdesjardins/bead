@@ -1101,14 +1101,15 @@ does on `pagehide` with `client.transport.disconnect()`.
 
 ## Follow a station in React or Solid
 
-Create the Bead client and the service client once in the page. Pass the service's
-`notifications.watch` as `subscribe` when it takes a station id and delivers string readings.
-Keep one component in charge of this procedure on the client.
+Create the Bead client and the `StationClient` once in the page, as in the reconnection recipe.
+Give the component an adapter for `notifications.watchTelemetry`. Keep one component in charge of
+this procedure on the client.
 
 A registration can arrive after the component releases it. Cleanup waits for that result and
 unregisters it. The next subscription waits for the leave to finish because two registrations
-for the same procedure can share one subscription even when their requests name different stations.
-The callback drops readings once cleanup starts.
+for the same procedure can share one subscription. Its first registration sends the request, so
+joining it can give the next component the previous station's samples. The callback drops readings
+once cleanup starts.
 
 `feed-props.ts`:
 
@@ -1121,6 +1122,21 @@ export interface IFeedProps {
   ) => Promise<{ unregister(): Promise<void> }>;
   onReading: (reading: string) => void;
   onError: (error: unknown) => void;
+}
+```
+
+`station-feed.ts`:
+
+```typescript
+import type { StationClient } from '../generated/station/v1/station_bead.ts';
+import type { IFeedProps } from './feed-props.ts';
+
+export function subscribeOf(service: StationClient): IFeedProps['subscribe'] {
+  return (station, receive) => {
+    return service.notifications.watchTelemetry({ stationId: station, samples: 20 }, (sample) => {
+      receive(`${sample.temperatureCelsius} °C`);
+    });
+  };
 }
 ```
 
@@ -1167,44 +1183,50 @@ export function ReactFeed({ station, subscribe, onReading, onError }: IFeedProps
 }
 ```
 
-In Solid, keep the cleanup promise in the component and register cleanup with `onCleanup`.
+In Solid 2, track the station id in the first argument to `createEffect`. The second argument
+starts the subscription and returns its cleanup function.
+[Solid's `createEffect` reference](https://docs.solidjs.com/reference/solid-js/reactivity/create-effect/)
 
 `solid-feed.ts`:
 
 ```typescript
-import { createEffect, onCleanup } from 'solid-js';
+import { createEffect } from 'solid-js';
 import type { IFeedProps } from './feed-props.ts';
 
 export function SolidFeed(props: IFeedProps) {
   let left = Promise.resolve();
 
-  createEffect(() => {
-    const station = props.station;
-    let active = true;
-    const joining = left
-      .then(() => {
-        if (active) {
-          return props.subscribe(station, (reading) => {
-            if (active) {
-              props.onReading(reading);
-            }
-          });
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          props.onError(error);
-        }
-      });
-    onCleanup(() => {
-      active = false;
-      left = joining
-        .then(async (registration) => {
-          await registration?.unregister();
+  createEffect(
+    () => {
+      return props.station;
+    },
+    (station) => {
+      let active = true;
+      const joining = left
+        .then(() => {
+          if (active) {
+            return props.subscribe(station, (reading) => {
+              if (active) {
+                props.onReading(reading);
+              }
+            });
+          }
         })
-        .catch(props.onError);
-    });
-  });
+        .catch((error) => {
+          if (active) {
+            props.onError(error);
+          }
+        });
+      return () => {
+        active = false;
+        left = joining
+          .then(async (registration) => {
+            await registration?.unregister();
+          })
+          .catch(props.onError);
+      };
+    }
+  );
   return null;
 }
 ```
