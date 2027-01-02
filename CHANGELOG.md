@@ -10,6 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** the Rust crates require Rust 1.101.0. Update your toolchain before building Bead.
+  Run Clippy with that toolchain if you deny its lints. For example, `unnecessary_lazy_evaluations` can
+  flag a `bool::then` closure. Use `then_some` when its argument is safe to evaluate eagerly, or an
+  `if` when the computation must stay conditional.
 - On the TypeScript side, two client sides generated from two versions of one contract, at one revision, each
   write and read by their own codec over one client, as on the C# and Rust sides. The second's request was
   written, and its answer and notifications read, by the first's codec, so a field its version adds was lost
@@ -56,9 +59,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for its `.csproj`.
 - The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
 - **Breaking:** the Rust side moves to Buffa 0.10.0, which its crates and the messages beadc writes require
-  exactly. Set `buffa`, `buffa-descriptor` and `buffa-types` to `=0.10.0` in your `Cargo.toml`, then run
-  `beadc generate` again with protoc-gen-buffa 0.10.0; a build script that writes its messages gets them at its
-  next build. Your uses of a field, a oneof's member or an enum value that protobuf deprecates now warn, as on the
+  exactly. Set each Buffa dependency you declare (`buffa`, `buffa-descriptor` or `buffa-types`) to
+  `=0.10.0` in `Cargo.toml`. Run `beadc generate` with protoc-gen-buffa 0.10.0 to rewrite checked-in
+  messages. A build script that generates its messages rewrites them at its next build. Your uses of a field, a oneof's member or an enum value that protobuf deprecates now warn, as on the
   other sides. An unset message field no longer equals one set to its default. A message or an enum named by a
   keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
   refuses every payload as before.
