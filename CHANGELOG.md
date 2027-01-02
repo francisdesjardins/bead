@@ -22,8 +22,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   heard that one.
 - **Breaking:** on the TypeScript side, `getNotification` reuses a handle when the serializer object is the
   same or both serializers are plain objects with matching members, and `validate`, `failFast` and
-  `unsubscribe` match. An omitted `failFast` matches `false`. The options of the subscribing side govern
-  request validation. A side that joins a subscription sends no request to validate.
+  `unsubscribe` match. It gave one handle a procedure, whatever you asked with. An omitted `failFast`
+  matches `false`. The options of the subscribing side govern request validation, where those of the side
+  built first did. A side that joins a subscription sends no request to validate.
   Move a serializer, a `validate` or an `unsubscribe` you write in place out of what asks. Otherwise each
   ask gives another notification: code that asks again, and subscribes again when what it is given changes,
   does so each time, and can miss what is sent meanwhile. Each serializer written in place also reads every
@@ -61,8 +62,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exactly. Set each Buffa dependency you declare (`buffa`, `buffa-descriptor` or `buffa-types`) to
   `=0.10.0` in `Cargo.toml`. Run `beadc generate` with protoc-gen-buffa 0.10.0 to rewrite checked-in
   messages. A build script that generates its messages rewrites them at its next build. Uses of a deprecated
-  protobuf field, oneof member or enum value warn on all three sides. An unset message field no longer equals one set to its default. A message or an enum named by a
-  keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
+  protobuf field, oneof member or enum value warn on all three sides. An unset message field no longer equals
+  one set to its default. A message or an enum named by a keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
   refuses every payload as before.
 
 ### Fixed
