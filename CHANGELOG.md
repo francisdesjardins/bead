@@ -10,6 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** the Rust crates require Rust 1.101.0. Update your toolchain before building Bead.
+  Run Clippy with that toolchain if you deny its lints. For example, `unnecessary_lazy_evaluations` can
+  flag a `bool::then` closure. Use `then_some` when its argument is safe to evaluate eagerly, or an
+  `if` when the computation must stay conditional.
 - On the TypeScript side, two client sides generated from two versions of one contract, at one revision, each
   write and read by their own codec over one client, as on the C# and Rust sides. The second's request was
   written, and its answer and notifications read, by the first's codec, so a field its version adds was lost
@@ -17,10 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   notification that one side's codec refuses now reaches the other, its failure reported once a codec. The
   first callback of a second side, registered while a notification is read, hears the next one, where it
   heard that one.
-- **Breaking:** on the TypeScript side, `getNotification` gives the same notification for the same serializer,
-  `validate`, `failFast` and `unsubscribe`, and another for any other. It gave one a procedure, whatever you
-  asked with. The options of the client side that subscribes now decide whether its request is judged, where
-  those of the side built first did. A side that joins a subscription sends no request, so nothing is judged.
+- **Breaking:** on the TypeScript side, `getNotification` reuses a handle when the serializer object is the
+  same or both serializers are plain objects with matching members, and `validate`, `failFast` and
+  `unsubscribe` match. It gave one handle a procedure, whatever you asked with. An omitted `failFast`
+  matches `false`. The options of the subscribing side govern request validation, where those of the side
+  built first did. A side that joins a subscription sends no request to validate.
   Move a serializer, a `validate` or an `unsubscribe` you write in place out of what asks. Otherwise each
   ask gives another notification: code that asks again, and subscribes again when what it is given changes,
   does so each time, and can miss what is sent meanwhile. Each serializer written in place also reads every
@@ -55,11 +59,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for its `.csproj`.
 - The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
 - **Breaking:** the Rust side moves to Buffa 0.10.0, which its crates and the messages beadc writes require
-  exactly. Set `buffa`, `buffa-descriptor` and `buffa-types` to `=0.10.0` in your `Cargo.toml`, then run
-  `beadc generate` again with protoc-gen-buffa 0.10.0; a build script that writes its messages gets them at its
-  next build. Your uses of a field, a oneof's member or an enum value that protobuf deprecates now warn, as on the
-  other sides. An unset message field no longer equals one set to its default. A message or an enum named by a
-  keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
+  exactly. Set each Buffa dependency you declare (`buffa`, `buffa-descriptor` or `buffa-types`) to
+  `=0.10.0` in `Cargo.toml`. Run `beadc generate` with protoc-gen-buffa 0.10.0 to rewrite checked-in
+  messages. A build script that generates its messages rewrites them at its next build. Uses of a deprecated
+  protobuf field, oneof member or enum value warn on all three sides. An unset message field no longer equals
+  one set to its default. A message or an enum named by a keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
   refuses every payload as before.
 
 ### Fixed
@@ -74,9 +78,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A registration that a drop finds waiting for the last callback to leave no longer subscribes either: it
   failed, and its subscription stayed at the server with nobody to hear it. On the TypeScript side, a callback
   that the `unsubscribe` of its notification registers before it waits for anything hears it as well. That
-  registration now waits for the leave, as on the C# and Rust sides, so an `unsubscribe` that awaits it never
-  settles, and neither does any registration made after. That wait is outside of a registration's timeout and
-  its signal, and a new connection does not end it.
+  registration waits for the leave, as on the C# and Rust sides. If `unsubscribe` awaits that registration,
+  the leave and all later registrations for the same notification stay pending. The wait outlasts a registration's
+  timeout, its signal and a new connection.
 - On the three sides, a callback registered while the last one leaves hears nothing of the subscription left. It
   heard what came until the leave ended, which another callback had asked for, before it was told that it was
   registered. A program that leaves and registers again for the same thing no longer hears what comes meanwhile.
@@ -90,10 +94,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and Rust sides, a notification that comes as the last callback leaves is dropped in silence. The router
   could report it on its `Error` or `on_error` as one that `should not have been triggered`, a programmer's error
   that the program had not made.
-- On the C# and Rust sides, a registration whose connection goes as it is about to ask fails as disconnected, with
-  a `DisconnectException` or a `CallError::Disconnected`. It could fail with a programmer's error, which says that
-  its router does not hold the notification. On the Rust side, its request also went on the next connection once
-  the notification was dropped, and the server kept a subscription that nobody held. It no longer goes.
+- On the C# and Rust sides, a service notification registration whose connection goes as it is about to ask fails
+  with `DisconnectException` or `CallError::Disconnected`. When you make the subscribing call directly on
+  the router and its turn comes after the close, C# still reports `InvalidOperationException`. Rust reports
+  `CallError::Disconnected` and sends nothing for the dropped registration on the next connection.
 - On every side, an HTTP gateway answers a stream 502 when its connection closes as it subscribes. It could answer
   500, and report a programmer's error that the program had not made.
 - The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
