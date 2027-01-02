@@ -32,7 +32,8 @@
 // - the C# side's packages, each project of `implementations/dotnet/src` packed, those
 //   the project names put in its `bead-release/`, where its restore then downloads none, into a NuGet
 //   folder of the run's own, so a released package of the same version never shadows them. The
-//   sha512 packages.lock.json then holds for each is the packed one's, or the row fails;
+//   sha512 packages.lock.json then holds for each is the packed one's, or the row fails. Row 2's
+//   clone downloads the same packages over HTTP and exercises the locked restore's refusals;
 // - the Rust crates by the release's git tag, from a bare repository of the run's own that holds one
 //   commit of the working tree under that tag. Git's `insteadOf` sends the tag's URL there for the
 //   run alone, so Bead is never fetched from the network. Cargo keeps what it fetched under that URL
@@ -74,11 +75,13 @@ import {
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { BEAD_RELEASES } from '../builder/src/init/versions.ts';
 import { drawPassword } from './broker-fixture.mjs';
 import { freePortOf, isPortTaken } from './free-port.mjs';
 import {
@@ -1061,6 +1064,125 @@ const packagesInto = (context, folder) => {
   return named;
 };
 
+// The release under development has no published assets. Redirect only the address in the clone
+// to a loopback HTTP server of the run's own, which serves the packages built from the checkout.
+export const restoreCSharpClone = async (context, folder) => {
+  const project = readdirSync(folder).find((name) => {
+    return name.endsWith('.csproj');
+  });
+  const manifest = readFileSync(join(folder, project), 'utf8');
+  const lock = nugetLockOf(folder);
+  const hashes = lockedPackagesOf(lock);
+  const named = packagesOf(manifest);
+  const archives = new Map(
+    named.map((name) => {
+      return [`/v${context.version}/${name}`, readFileSync(join(context.nupkg(), name))];
+    })
+  );
+  const first = named[0];
+  const target = `/v${context.version}/${first}`;
+  const id = first.slice(0, -`.${context.version}.nupkg`.length);
+  const seen = new Set();
+  let scenario = 'download';
+  const server = createHttpServer((request, response) => {
+    const bytes = archives.get(request.url);
+
+    seen.add(request.url);
+    if (bytes === undefined || (scenario === 'missing' && request.url === target)) {
+      response.writeHead(404).end();
+      return;
+    }
+    const body =
+      scenario === 'hash' && request.url === target
+        ? Buffer.concat([bytes, Buffer.from([0])])
+        : bytes;
+
+    response.writeHead(200, { 'content-length': body.length }).end(body);
+  });
+
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = `http://127.0.0.1:${String(server.address().port)}`;
+
+  const restore = async (name, place, diagnostic) => {
+    scenario = name;
+    seen.clear();
+    const noProxy = [process.env.no_proxy ?? process.env.NO_PROXY, '127.0.0.1']
+      .filter(Boolean)
+      .join(',');
+    const env = { ...csharpEnvOf(context.work), NO_PROXY: noProxy, no_proxy: noProxy };
+    const log = join(context.logs, `row-2-restore-${name}.log`);
+    const redirected = manifest.replace(`SourceUrl="${BEAD_RELEASES}/`, `SourceUrl="${address}/`);
+
+    if (redirected === manifest || existsSync(join(place, 'bead-release'))) {
+      throw new StepError('restore needs the generated release URL and an empty local source', log);
+    }
+    writeFileSync(join(place, project), redirected);
+    const descriptor = openSync(log, 'w');
+    let child;
+    try {
+      child = spawn('dotnet', ['restore', '--locked-mode', '--no-http-cache'], {
+        cwd: place,
+        env,
+        stdio: ['ignore', descriptor, descriptor],
+      });
+    } finally {
+      closeSync(descriptor);
+    }
+    const [status] = await once(child, 'close');
+    const output = readFileSync(log, 'utf8');
+    if (diagnostic === undefined) {
+      if (
+        status !== 0 ||
+        named.some((each) => {
+          const path = join(place, 'bead-release', each);
+          return (
+            !seen.has(`/v${context.version}/${each}`) ||
+            !existsSync(path) ||
+            integrityOf(readFileSync(path)) !== hashes.get(each)
+          );
+        })
+      ) {
+        throw new StepError('locked restore did not download each package at its locked hash', log);
+      }
+    } else if (
+      status === 0 ||
+      !output.split(/\r?\n/u).some((line) => {
+        return diagnostic.test(line) && line.includes(id);
+      }) ||
+      (name !== 'offline' && !seen.has(target))
+    ) {
+      throw new StepError(`expected ${diagnostic} for ${id}`, log);
+    }
+
+    return env;
+  };
+
+  const refusal = (name, code) => {
+    const place = join(context.work, `row-2-restore-${name}`);
+    mkdirSync(place);
+    cpSync(join(folder, 'nuget.config'), join(place, 'nuget.config'));
+    writeFileSync(join(place, 'packages.lock.json'), lock);
+
+    return restore(name, place, code);
+  };
+
+  try {
+    const env = await restore('download', folder);
+    writeFileSync(join(folder, project), manifest);
+    runTo(join(context.logs, 'row-2-clone.log'), 'dotnet', ['build', '--no-restore', '-nologo'], {
+      cwd: folder,
+      env,
+    });
+    await refusal('hash', /error NU1403:/u);
+    await refusal('missing', /error MSB3923:.*\b404\b/u);
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
+  await refusal('offline', /error MSB3923:/u);
+};
+
 // the project committed, in a repository of its own
 const committed = (folder) => {
   git(folder, ['-c', 'init.defaultBranch=main', 'init', '--quiet']);
@@ -1073,7 +1195,7 @@ const committed = (folder) => {
 
 // a row from an empty folder to a project its gates passed: init, generate --check, Bead's
 // libraries, the first resolution, the gates; row AGAIN inited a second time
-const prepare = (context, row, number) => {
+const prepare = async (context, row, number) => {
   const { root, work, version, logs } = context;
   const folder = join(work, `row-${String(number)}`);
   const cli = join(root, 'builder', 'src', 'cli.ts');
@@ -1233,17 +1355,20 @@ const prepare = (context, row, number) => {
     const clone = join(work, `row-${String(number)}-clone`);
     const place = { cwd: clone, env: context.freshEnvOf(row) };
 
-    timed('a clone, from an empty cache', () => {
-      git(work, ['clone', '--quiet', folder, clone]);
-      if (row.language === 'typescript') {
+    git(work, ['clone', '--quiet', folder, clone]);
+    if (row.language === 'typescript') {
+      timed('a clone, from an empty cache', () => {
         runTo(log('clone'), process.execPath, npmAt(context, ['ci']), place);
         runTo(log('clone-gates'), ...npmCommandOf(['run', 'check']), place);
-      } else {
-        nugetLockOf(clone);
-        packagesInto(context, clone);
-        runTo(log('clone'), 'dotnet', ['build', '-nologo', '-p:RestoreLockedMode=true'], place);
-      }
-    });
+      });
+    } else {
+      const started = Date.now();
+      await restoreCSharpClone(context, clone);
+      say(
+        'a clone downloads from HTTP into an empty cache and refuses a wrong hash, missing file or unreachable address',
+        started
+      );
+    }
   }
 
   return { row, number, folder, env, command: commandOf(row, folder) };
@@ -2092,7 +2217,7 @@ const main = async () => {
 
       console.log(`init: ${titleOf(row, number)}`);
       try {
-        projects.push(prepare(context, row, number));
+        projects.push(await prepare(context, row, number));
       } catch (error) {
         failures.push(`${titleOf(row, number)}: ${saidOf(error)}`);
       }

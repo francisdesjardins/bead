@@ -1344,8 +1344,10 @@ jobs:
   # Docker Compose from the compose.yaml of the run's first row holding it, whose .env grants the
   # other rows their own users. Bead's libraries come from the commit, the release's way: the
   # TypeScript tarball answered at its release's address by tools/release-address.mjs, the C# packages
-  # packed and copied into each project's bead-release/ for restore into a clean NuGet folder,
-  # its lock held to them, and the Rust crates by the release's tag on a local repository
+  # packed and copied into each project's bead-release/ for the first restore. Row 2's clone
+  # downloads those packages over loopback HTTP into an empty source and NuGet cache. Its locked
+  # restore refuses a different hash, a missing package and an unreachable address. The Rust
+  # crates come by the release's tag on a local repository
   # of the commit. On Linux and Node 26, the rows themselves first, a 2-way covering set, then every
   # row landed, the rows over a broker among them, by npm 12, whose default refuses a package by its
   # address, so that the .npmrc init writes is held; on Windows rows 1 to 3, where the harness ends a
