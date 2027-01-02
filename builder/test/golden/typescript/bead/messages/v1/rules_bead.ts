@@ -17,7 +17,7 @@ const Member$nickname$string_min_len = Object.freeze<IViolationRule>({ bounds: O
 const Member$age$int32_gte_lte = Object.freeze<IViolationRule>({ bounds: Object.freeze({ gte: 13, lte: 130 }), message: 'must be greater than or equal to 13 and less than or equal to 130', ruleId: 'int32.gte_lte' });
 const Member$score$double_gt_lt_exclusive = Object.freeze<IViolationRule>({ bounds: Object.freeze({ gt: 1, lt: -1 }), message: 'must be greater than 1 or less than -1', ruleId: 'double.gt_lt_exclusive' });
 const Member$level$enum_defined_only = Object.freeze<IViolationRule>({ message: 'value must be one of the defined enum values', ruleId: 'enum.defined_only' });
-const Level$defined = Object.freeze(new Set([0, 1, 2]));
+const Level$defined = Object.freeze(new Set([0, 1, 2, 3]));
 const Member$tags$repeated_min_items = Object.freeze<IViolationRule>({ bounds: Object.freeze({ min_items: '1' }), message: 'must contain at least 1 item(s)', ruleId: 'repeated.min_items' });
 const Member$tags$repeated_max_items = Object.freeze<IViolationRule>({ bounds: Object.freeze({ max_items: '5' }), message: 'must contain no more than 5 item(s)', ruleId: 'repeated.max_items' });
 const Member$tags$repeated_unique = Object.freeze<IViolationRule>({ message: 'repeated value must contain unique items', ruleId: 'repeated.unique' });
@@ -31,6 +31,8 @@ const Member$address$required = Object.freeze<IViolationRule>({ message: 'value 
 const Member$card$string_len = Object.freeze<IViolationRule>({ bounds: Object.freeze({ len: '16' }), message: 'must be 16 characters', ruleId: 'string.len' });
 const Member$account$uint64_gt = Object.freeze<IViolationRule>({ bounds: Object.freeze({ gt: '0' }), message: 'must be greater than 0', ruleId: 'uint64.gt' });
 const Member$motto$string_max_len = Object.freeze<IViolationRule>({ bounds: Object.freeze({ max_len: '140' }), message: 'must be at most 140 characters', ruleId: 'string.max_len' });
+const Member$handle$string_max_len = Object.freeze<IViolationRule>({ bounds: Object.freeze({ max_len: '32' }), message: 'must be at most 32 characters', ruleId: 'string.max_len' });
+const Member$cheque$string_min_len = Object.freeze<IViolationRule>({ bounds: Object.freeze({ min_len: '6' }), message: 'must be at least 6 characters', ruleId: 'string.min_len' });
 const Member$oneof0 = Object.freeze<IViolationRule>({ bounds: Object.freeze({ fields: Object.freeze(['email', 'phone']), required: true }), message: 'only one of email, phone can be set', ruleId: 'message.oneof' });
 const Member$oneof0$none = Object.freeze<IViolationRule>({ bounds: Object.freeze({ fields: Object.freeze(['email', 'phone']), required: true }), message: 'one of email, phone must be set', ruleId: 'message.oneof' });
 const Member$payment$required = Object.freeze<IViolationRule>({ message: 'exactly one field is required in oneof', ruleId: 'required' });
@@ -202,6 +204,28 @@ const rulesOfMember = (message: Member, sink: IViolationSink): boolean => {
     if (value !== undefined) {
       sink.enter('motto');
       if (codePointLength(value) > 140 && sink.add(Member$motto$string_max_len, value)) {
+        return true;
+      }
+      sink.leave();
+    }
+  }
+  // handle, 15
+  {
+    const value = message.handle;
+
+    sink.enter('handle');
+    if (codePointLength(value) > 32 && sink.add(Member$handle$string_max_len, value)) {
+      return true;
+    }
+    sink.leave();
+  }
+  // cheque, 16
+  {
+    if (message.payment.case === 'cheque') {
+      const value = message.payment.value;
+
+      sink.enter('cheque');
+      if (codePointLength(value) < 6 && sink.add(Member$cheque$string_min_len, value)) {
         return true;
       }
       sink.leave();

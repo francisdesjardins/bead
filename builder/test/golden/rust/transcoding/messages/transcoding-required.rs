@@ -81,8 +81,15 @@ impl ::core::fmt::Debug for Needs {
     }
 }
 impl Needs {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
+    /// Protobuf type URL for this message, the same as
+    /// [`::buffa::MessageName::TYPE_URL`].
+    ///
+    /// Most callers want `Any::pack_message`, which packs under this URL,
+    /// and `Any::unpack_message`, which matches the message's full name
+    /// under any prefix (`Any` is in `buffa_types`). `Any::pack` and
+    /// `Any::unpack_if` take a URL argument; `unpack_if` compares the
+    /// whole URL, prefix included, so it returns `Ok(None)` for this
+    /// message packed under another prefix.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/bead.transcoding.v1.Needs";
@@ -91,7 +98,7 @@ impl Needs {
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
     ///Sets [`Self::shade`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_shade(mut self, value: impl Into<Shade>) -> Self {
+    pub fn with_shade(mut self, value: impl ::core::convert::Into<Shade>) -> Self {
         self.shade = Some(value.into());
         self
     }
@@ -100,7 +107,7 @@ impl Needs {
     ///Sets [`Self::line_1`] to `Some(value)`, consuming and returning `self`.
     pub fn with_line_1(
         mut self,
-        value: impl Into<::buffa::alloc::string::String>,
+        value: impl ::core::convert::Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.line_1 = Some(value.into());
         self
@@ -139,7 +146,14 @@ impl ::buffa_descriptor::reflect::ReflectMessage for Needs {
             }
             5u32 => {
                 ::buffa_descriptor::reflect::ValueRef::EnumNumber(
-                    self.shade.map_or(0, |e| e.to_i32()),
+                    self
+                        .shade
+                        .map_or_else(
+                            || ::buffa::Enumeration::to_i32(
+                                &<Shade as ::core::default::Default>::default(),
+                            ),
+                            |e| e.to_i32(),
+                        ),
                 )
             }
             6u32 => {
@@ -157,10 +171,11 @@ impl ::buffa_descriptor::reflect::ReflectMessage for Needs {
             }
         }
     }
+    #[allow(clippy::match_like_matches_macro)]
     fn has(&self, field: &::buffa_descriptor::FieldDescriptor) -> bool {
         match field.number() {
-            1u32 => !self.name.is_empty(),
-            2u32 => self.count != 0,
+            1u32 => true,
+            2u32 => true,
             3u32 => self.child.is_set(),
             4u32 => self.delimited.is_set(),
             5u32 => self.shade.is_some(),
@@ -244,16 +259,16 @@ impl ::buffa::Message for Needs {
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         size += 1u64 + ::buffa::types::int32_encoded_len(self.count) as u64;
-        if self.child.is_set() {
+        if let ::core::option::Option::Some(__v) = self.child.as_option() {
             let __slot = __cache.reserve();
-            let inner_size = self.child.compute_size(__cache);
+            let inner_size = __v.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        if self.delimited.is_set() {
-            let inner_size = self.delimited.compute_size(__cache);
+        if let ::core::option::Option::Some(__v) = self.delimited.as_option() {
+            let inner_size = __v.compute_size(__cache);
             size += 1u64 + inner_size as u64 + 1u64;
         }
         if let Some(ref v) = self.shade {
@@ -274,17 +289,17 @@ impl ::buffa::Message for Needs {
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.name, buf);
         ::buffa::types::put_int32_field(2u32, self.count, buf);
-        if self.child.is_set() {
+        if let ::core::option::Option::Some(__v) = self.child.as_option() {
             ::buffa::types::put_len_delimited_header(
                 3u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.child.write_to(__cache, buf);
+            __v.write_to(__cache, buf);
         }
-        if self.delimited.is_set() {
+        if let ::core::option::Option::Some(__v) = self.delimited.as_option() {
             ::buffa::types::put_group_start(4u32, buf);
-            self.delimited.write_to(__cache, buf);
+            __v.write_to(__cache, buf);
             ::buffa::types::put_group_end(4u32, buf);
         }
         if let Some(ref v) = self.shade {
@@ -305,25 +320,16 @@ impl ::buffa::Message for Needs {
         use ::buffa::bytes::Buf as _;
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 ::buffa::types::merge_string(&mut self.name, buf)?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
+            (2u32, ::buffa::encoding::WireType::Varint) => {
                 self.count = ::buffa::types::decode_int32(buf)?;
             }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
+            (3u32, ::buffa::encoding::WireType::LengthDelimited) => {
+                ctx.register_boxed_message(
+                    ::buffa::__private::boxed_message_footprint(&self.child),
                 )?;
                 ::buffa::Message::merge_length_delimited(
                     self.child.get_or_insert_default(),
@@ -331,10 +337,9 @@ impl ::buffa::Message for Needs {
                     ctx,
                 )?;
             }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::StartGroup,
+            (4u32, ::buffa::encoding::WireType::StartGroup) => {
+                ctx.register_boxed_message(
+                    ::buffa::__private::boxed_message_footprint(&self.delimited),
                 )?;
                 ::buffa::Message::merge_group(
                     self.delimited.get_or_insert_default(),
@@ -343,11 +348,7 @@ impl ::buffa::Message for Needs {
                     4u32,
                 )?;
             }
-            5u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
+            (5u32, ::buffa::encoding::WireType::Varint) => {
                 let __raw = ::buffa::types::decode_int32(buf)?;
                 if let ::core::option::Option::Some(__v) = ::buffa::Enumeration::from_i32(
                     __raw,
@@ -362,11 +363,7 @@ impl ::buffa::Message for Needs {
                         });
                 }
             }
-            6u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (6u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 ::buffa::types::merge_string(
                     self.line_1.get_or_insert_with(::buffa::alloc::string::String::new),
                     buf,
@@ -420,8 +417,15 @@ impl ::core::fmt::Debug for NeedsUpdate {
     }
 }
 impl NeedsUpdate {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
+    /// Protobuf type URL for this message, the same as
+    /// [`::buffa::MessageName::TYPE_URL`].
+    ///
+    /// Most callers want `Any::pack_message`, which packs under this URL,
+    /// and `Any::unpack_message`, which matches the message's full name
+    /// under any prefix (`Any` is in `buffa_types`). `Any::pack` and
+    /// `Any::unpack_if` take a URL argument; `unpack_if` compares the
+    /// whole URL, prefix included, so it returns `Ok(None)` for this
+    /// message packed under another prefix.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/bead.transcoding.v1.NeedsUpdate";
@@ -546,17 +550,17 @@ impl ::buffa::Message for NeedsUpdate {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if self.needs.is_set() {
+        if let ::core::option::Option::Some(__v) = self.needs.as_option() {
             let __slot = __cache.reserve();
-            let inner_size = self.needs.compute_size(__cache);
+            let inner_size = __v.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        if self.update_mask.is_set() {
+        if let ::core::option::Option::Some(__v) = self.update_mask.as_option() {
             let __slot = __cache.reserve();
-            let inner_size = self.update_mask.compute_size(__cache);
+            let inner_size = __v.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -572,21 +576,21 @@ impl ::buffa::Message for NeedsUpdate {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if self.needs.is_set() {
+        if let ::core::option::Option::Some(__v) = self.needs.as_option() {
             ::buffa::types::put_len_delimited_header(
                 1u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.needs.write_to(__cache, buf);
+            __v.write_to(__cache, buf);
         }
-        if self.update_mask.is_set() {
+        if let ::core::option::Option::Some(__v) = self.update_mask.as_option() {
             ::buffa::types::put_len_delimited_header(
                 2u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.update_mask.write_to(__cache, buf);
+            __v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -600,23 +604,15 @@ impl ::buffa::Message for NeedsUpdate {
         use ::buffa::bytes::Buf as _;
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 ::buffa::Message::merge_length_delimited(
                     self.needs.get_or_insert_default(),
                     buf,
                     ctx,
                 )?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (2u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 ::buffa::Message::merge_length_delimited(
                     self.update_mask.get_or_insert_default(),
                     buf,

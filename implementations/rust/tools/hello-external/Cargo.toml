@@ -19,8 +19,8 @@ path = ".work/src/main.rs"
 bead = { package = "francisdesjardins-bead", path = "../../crates/bead", features = ["websocket", "gateway"] }
 bead-protobuf = { package = "francisdesjardins-bead-protobuf", path = "../../crates/bead-protobuf", features = ["transcoding"] }
 # hello's own: the one Buffa the generated code is for
-buffa = { version = "=0.9.2", default-features = false, features = ["std"] }
-buffa-descriptor = { version = "=0.9.2", default-features = false, features = ["std", "reflect"] }
+buffa = { version = "=0.10.0", default-features = false, features = ["std"] }
+buffa-descriptor = { version = "=0.10.0", default-features = false, features = ["std", "reflect"] }
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt-multi-thread", "signal", "sync"] }
 
 [build-dependencies]

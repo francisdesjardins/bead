@@ -2236,7 +2236,7 @@ impl Inner {
         request.on_sent = Some(Box::new(move |is_handed| {
             handed.is_handed.store(is_handed, Ordering::SeqCst);
         }));
-        request.subscribes = subscribed
+        let registered = subscribed
             .as_ref()
             .map(|notification| -> Arc<dyn NotificationLike> {
                 let held: Arc<Subscribed> = Arc::clone(notification);
@@ -2244,8 +2244,20 @@ impl Inner {
                 held
             });
 
+        request.subscribes.clone_from(&registered);
+
         let outcome = match connection.client.router().request(payload, request) {
             Ok(call) => call.await,
+            // ! a router refuses as a programmer's error the call for a notification it holds no more:
+            // registered right ahead of it, this one went with its connection
+            Err(_)
+                if registered
+                    .is_some_and(|held| !connection.client.router().has_notification(&held)) =>
+            {
+                Err(CallError::Disconnected(
+                    "the connection closed before the answer".to_owned(),
+                ))
+            }
             Err(error) => Err(CallError::Refused(error)),
         };
         let written = outcome

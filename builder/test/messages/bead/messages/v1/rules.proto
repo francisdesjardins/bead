@@ -31,6 +31,8 @@ enum Level {
   LEVEL_UNSPECIFIED = 0;
   LEVEL_BASIC = 1;
   LEVEL_GOLD = 2;
+  // A level no longer given, which protobuf deprecates: the rule still takes it.
+  LEVEL_SILVER = 3 [deprecated = true];
 }
 
 // A member, each of its fields held to a rule of the first set.
@@ -98,9 +100,19 @@ message Member {
     string card = 12 [(buf.validate.field).string.len = 16];
     // An account's number, positive.
     uint64 account = 13 [(buf.validate.field).uint64.gt = 0];
+    // A cheque's number, which protobuf deprecates: its rule still judges it.
+    string cheque = 16 [
+      deprecated = true,
+      (buf.validate.field).string.min_len = 6
+    ];
   }
   // A motto, set or not, of 140 characters at most once set.
   optional string motto = 14 [(buf.validate.field).string.max_len = 140];
+  // A handle it went by, which protobuf deprecates: its rule still judges it.
+  string handle = 15 [
+    deprecated = true,
+    (buf.validate.field).string.max_len = 32
+  ];
 }
 
 // An address, its country two letters.

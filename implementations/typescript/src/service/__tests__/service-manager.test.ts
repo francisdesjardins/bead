@@ -1023,16 +1023,347 @@ test.describe('createServiceManager', () => {
       control.unregisterGate = gate.promise;
 
       const left = leaving.unregister();
-      const joining = notification({ text: 's' }, ({ text }) => {
+      const joining = notification({ text: 'joining' }, ({ text }) => {
         heard.push(text);
       });
 
       gate.resolve(undefined);
       await left;
-      await joining;
+
+      const after = notification({ text: 'after' }, () => {
+        return undefined;
+      });
+
+      await Promise.all([joining, after]);
       deliver(echo, { text: 'news' });
 
       expect(calls.registerNotification).toEqual(['echo', 'echo']);
+      // the first to register asks for both, though the other came as soon as the last had left
+      expect(
+        calls.request.map(({ payload }) => {
+          return payload.text;
+        })
+      ).toEqual(['s', 'joining']);
+      expect(heard).toEqual(['news']);
+    });
+
+    test('a callback registered while the last one is leaving hears nothing of the subscription left', async () => {
+      const { control, deliver, router } = createFakeRouter('client');
+      const notification = createServiceManager(router).getNotification(echo, { serializer });
+      const gate = Promise.withResolvers<undefined>();
+      const heard: string[] = [];
+      const last = await notification({ text: 's' }, () => {
+        return undefined;
+      });
+
+      control.unregisterGate = gate.promise;
+
+      const left = last.unregister();
+      const joining = notification({ text: 'joining' }, ({ text }) => {
+        heard.push(text);
+      });
+
+      deliver(echo, { text: 'of the one left' });
+      gate.resolve(undefined);
+      await left;
+      await joining;
+      deliver(echo, { text: 'news' });
+
+      expect(heard).toEqual(['news']);
+    });
+
+    test('a registration its unsubscribe makes waits for the last one to leave, then registers anew', async () => {
+      const { calls, deliver, router } = createFakeRouter('client');
+      const heard: string[] = [];
+      const made: Promise<unknown>[] = [];
+      const notification = createServiceManager(router).getNotification(echo, {
+        serializer,
+        unsubscribe: () => {
+          // before it gives its promise
+          made.push(
+            notification({ text: 'again' }, ({ text }) => {
+              heard.push(text);
+            })
+          );
+
+          return Promise.resolve();
+        },
+      });
+      const last = await notification({ text: 's' }, () => {
+        return undefined;
+      });
+
+      await last.unregister();
+      await Promise.all(made);
+      deliver(echo, { text: 'news' });
+
+      expect(made).toHaveLength(1);
+      expect(calls.registerNotification).toEqual(['echo', 'echo']);
+      expect(heard).toEqual(['news']);
+    });
+
+    test('a registration dropped while the last one is leaving asks for nothing, and the next asks for itself', async () => {
+      const { calls, control, deliver, drop, router } = createFakeRouter('client');
+      const notification = createServiceManager(router).getNotification(echo, { serializer });
+      const gate = Promise.withResolvers<undefined>();
+      const heard: string[] = [];
+      const unheard = () => {
+        return undefined;
+      };
+      const last = await notification({ text: 's' }, unheard);
+
+      control.unregisterGate = gate.promise;
+
+      const left = last.unregister();
+      const waiting = notification({ text: 'waiting' }, unheard);
+
+      drop();
+      gate.resolve(undefined);
+      await left;
+
+      // as soon as the last one left
+      const next = notification({ text: 'next' }, ({ text }) => {
+        heard.push(text);
+      });
+
+      await expect(waiting).rejects.toBeInstanceOf(DisconnectError);
+      await next;
+      deliver(echo, { text: 'news' });
+
+      expect(
+        calls.request.map(({ payload }) => {
+          return payload.text;
+        })
+      ).toEqual(['s', 'next']);
+      expect(heard).toEqual(['news']);
+    });
+
+    test('a registration made as its connection closes is kept, though the request under way fails after', async () => {
+      const { control, deliver, drop, router } = createFakeRouter('client');
+      const manager = createServiceManager(router);
+      const notification = manager.getNotification(echo, { serializer });
+      const answered = Promise.withResolvers<IRouterResult>();
+      const requested = Promise.withResolvers<undefined>();
+      const answer = control.answer;
+      const closed = new DisconnectError('the connection closed before the answer');
+      const heard: string[] = [];
+      const made: Promise<unknown>[] = [];
+
+      control.answer = () => {
+        control.answer = answer;
+        requested.resolve(undefined);
+
+        return answered.promise;
+      };
+      manager.on('dropped', () => {
+        made.push(
+          notification({ text: 'again' }, ({ text }) => {
+            heard.push(text);
+          })
+        );
+      });
+
+      const before = notification({ text: 's' }, () => {
+        return undefined;
+      });
+
+      await requested.promise;
+      drop();
+      answered.reject(closed);
+
+      await expect(before).rejects.toBe(closed);
+      await Promise.all(made);
+      deliver(echo, { text: 'news' });
+
+      expect(heard).toEqual(['news']);
+    });
+
+    test('a registration made as its notification is dropped asks anew, whatever was under way', async () => {
+      const { calls, control, deliver, drop, router } = createFakeRouter('client');
+      const manager = createServiceManager(router);
+      const notification = manager.getNotification(echo, { serializer });
+      const answered = Promise.withResolvers<IRouterResult>();
+      const requested = Promise.withResolvers<undefined>();
+      const answer = control.answer;
+      const heard: string[] = [];
+      const made: Promise<unknown>[] = [];
+      const unheard = () => {
+        return undefined;
+      };
+
+      control.answer = () => {
+        control.answer = answer;
+        requested.resolve(undefined);
+
+        return answered.promise;
+      };
+      manager.on('dropped', () => {
+        made.push(
+          notification({ text: 'again' }, ({ text }) => {
+            heard.push(text);
+          })
+        );
+      });
+
+      const outcomes = Promise.allSettled([
+        notification({ text: 's' }, unheard),
+        notification({ text: 'beside' }, unheard),
+      ]);
+
+      await requested.promise;
+      drop();
+      answered.resolve(answerOf(encode({ text: 'ok' })));
+
+      // those of before the drop fail with it, and the one after it asks for itself
+      expect(
+        (await outcomes).map((outcome) => {
+          return outcome.status === 'rejected' && outcome.reason instanceof DisconnectError;
+        })
+      ).toEqual([true, true]);
+      await Promise.all(made);
+      deliver(echo, { text: 'news' });
+
+      expect(
+        calls.request.map(({ payload }) => {
+          return payload.text;
+        })
+      ).toEqual(['s', 'again']);
+      expect(heard).toEqual(['news']);
+    });
+
+    test('a drop told once its notification is registered again has the router let go, and the next register it', async () => {
+      const { control, deliver, router } = createFakeRouter('client');
+      const manager = createServiceManager(router);
+      const notification = manager.getNotification(echo, { serializer });
+      const answered = Promise.withResolvers<IRouterResult>();
+      const requested = Promise.withResolvers<undefined>();
+      const answer = control.answer;
+      const heard: string[] = [];
+      const made: Promise<unknown>[] = [];
+      const unheard = () => {
+        return undefined;
+      };
+
+      await notification({ text: 's' }, unheard);
+      control.answer = () => {
+        control.answer = answer;
+        requested.resolve(undefined);
+
+        return answered.promise;
+      };
+      manager.on('dropped', () => {
+        made.push(
+          notification({ text: 'again' }, ({ text }) => {
+            heard.push(text);
+          })
+        );
+      });
+
+      // let go of, registered again, and only then told
+      await router.unregisterNotification(notification);
+
+      const between = notification({ text: 'between' }, unheard);
+
+      await requested.promise;
+      notification.drop?.();
+      answered.resolve(answerOf(encode({ text: 'ok' })));
+
+      await expect(between).rejects.toBeInstanceOf(DisconnectError);
+      await Promise.all(made);
+      deliver(echo, { text: 'news' });
+
+      expect(heard).toEqual(['news']);
+    });
+
+    test('a registration dropped as it asks fails as disconnected, unless its server refused it', async () => {
+      const { control, drop, router } = createFakeRouter('client');
+      const notification = createServiceManager(router).getNotification(echo, { serializer });
+      const refused = new FailureError({ code: 1, scope: FailureScope.APPLICATION });
+      const registering = () => {
+        return notification({ text: 's' }, () => {
+          return undefined;
+        });
+      };
+      const answeringWith = (reason: Error) => {
+        control.answer = () => {
+          drop();
+
+          return Promise.reject(reason);
+        };
+      };
+
+      // a router's own refusal, for a notification it holds no more
+      answeringWith(new ProgrammerError('not the notification this router holds'));
+      await expect(registering()).rejects.toBeInstanceOf(DisconnectError);
+
+      answeringWith(refused);
+      await expect(registering()).rejects.toBe(refused);
+
+      // a programmer's error with nothing dropped
+      control.answer = () => {
+        return Promise.reject(new ProgrammerError('a call never made'));
+      };
+      await expect(registering()).rejects.toThrow('a call never made');
+    });
+
+    test('a second drop has the next wait for the registration it found under way, though an older one settles meanwhile', async () => {
+      const { calls, control, deliver, drop, router } = createFakeRouter('client');
+      const notification = createServiceManager(router).getNotification(echo, { serializer });
+      const left = Promise.withResolvers<undefined>();
+      const older = Promise.withResolvers<undefined>();
+      const newer = Promise.withResolvers<undefined>();
+      const held = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+      const gates = [older, newer];
+      const heard: string[] = [];
+      const unheard = () => {
+        return undefined;
+      };
+      const last = await notification({ text: 's' }, unheard);
+      const registerNotification = router.registerNotification;
+
+      // each of the next two registrations is held by the router, then waits there
+      router.registerNotification = (given) => {
+        control.subscribeGate = gates.shift()?.promise ?? Promise.resolve(undefined);
+
+        const registering = registerNotification(given);
+
+        held.shift()?.resolve(undefined);
+
+        return registering;
+      };
+      control.unregisterGate = left.promise;
+
+      const [olderHeld, newerHeld] = held;
+      const leaving = last.unregister();
+      const before = notification({ text: 'before' }, unheard);
+
+      drop();
+
+      const between = notification({ text: 'between' }, unheard);
+
+      left.resolve(undefined);
+      await leaving;
+      await olderHeld?.promise;
+      drop();
+      older.resolve(undefined);
+      await expect(before).rejects.toBeInstanceOf(DisconnectError);
+      await newerHeld?.promise;
+
+      // the router holds the one between, about to let go of it
+      const after = notification({ text: 'after' }, ({ text }) => {
+        heard.push(text);
+      });
+
+      newer.resolve(undefined);
+      await expect(between).rejects.toBeInstanceOf(DisconnectError);
+      await after;
+      deliver(echo, { text: 'news' });
+
+      expect(
+        calls.request.map(({ payload }) => {
+          return payload.text;
+        })
+      ).toEqual(['s', 'after']);
       expect(heard).toEqual(['news']);
     });
 
@@ -1325,10 +1656,14 @@ test.describe('createServiceManager', () => {
       ).getMessage('google.protobuf.Timestamp') as DescMessage;
 
       expect(again).not.toBe(TimestampSchema);
-      expect(askWith(1, protoCodecOf(TimestampSchema))).toBe(askWith(1, protoCodecOf(again)));
-      expect(askWith(1, protoCodecOf(TimestampSchema))).toBe(
-        askWith(1, protoCodecOf(TimestampSchema))
-      );
+
+      const [first, second] = [protoCodecOf(TimestampSchema), protoCodecOf(again)];
+
+      expect(askWith(1, first)).not.toBe(askWith(1, second));
+      expect(askWith(1, first)).toBe(askWith(1, first));
+      // * a codec made at each ask, of one schema
+      expect(askWith(1, protoCodecOf(TimestampSchema))).toBe(askWith(1, first));
+      expect(askWith(1, second)).toBe(askWith(1, second));
       expect(() => {
         askWith(1, protoCodecOf(DurationSchema));
       }).toThrow(new ProgrammerError('2/1 is already a notification of other payloads'));
@@ -1336,9 +1671,20 @@ test.describe('createServiceManager', () => {
         askWith(1, PAYLOAD_CODECS.raw);
       }).toThrow(new ProgrammerError('2/1 is already a notification of other payloads'));
 
-      // * a serializer written in place, new at each ask of one component
-      expect(askWith(9, own())).toBe(askWith(9, own()));
-      expect(askWith(9, own())).toBe(askWith(9, PAYLOAD_CODECS.json));
+      // * an application's own codec names no payload, so none is refused: each has its copy
+      const mine = own();
+
+      expect(askWith(9, mine)).toBe(askWith(9, mine));
+      expect(askWith(9, mine)).not.toBe(askWith(9, own()));
+      expect(askWith(9, mine)).not.toBe(askWith(9, PAYLOAD_CODECS.json));
+
+      // * the first that names it does so for the asks after it, whichever came before
+      askWith(10, own());
+      askWith(10, protoCodecOf(TimestampSchema));
+      askWith(10, own());
+      expect(() => {
+        askWith(10, protoCodecOf(DurationSchema));
+      }).toThrow(new ProgrammerError('2/10 is already a notification of other payloads'));
     });
 
     test("refuses a procedure off section 16 before its own reason, a notification's asked for otherwise", () => {

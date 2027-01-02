@@ -1,9 +1,1 @@
 # Advisories CI's scan leaves out, each with its reason and the date it is read again.
-
-# tar's packing on Windows keeps a drive's root in an archive's path, fixed in 8.2.1, whose minor
-# waits out its cooldown: tar comes in only through node-gyp and cmake-js, which extract Node's
-# headers and pack nothing.
-[[IgnoredVulns]]
-id = "GHSA-q375-c72j-q2hj"
-ignoreUntil = 2027-01-02T00:00:00Z
-reason = "node-gyp and cmake-js pack nothing; tar 8.2 taken once its cooldown ends"

@@ -191,6 +191,13 @@ fn key_of(notification: &dyn NotificationLike) -> (u16, u16) {
     (procedure.service_id, procedure.procedure_id)
 }
 
+// whether it is the one held for its procedure
+fn holds(notifications: &Registered, notification: &Arc<dyn NotificationLike>) -> bool {
+    locked(notifications)
+        .get(&key_of(notification.as_ref()))
+        .is_some_and(|held| Arc::ptr_eq(held, notification))
+}
+
 /// What a client's router holds, in its owner.
 pub(crate) struct ClientState {
     pub(crate) core: Core<Self>,
@@ -430,6 +437,14 @@ impl Side for ClientState {
         }));
         let settling = match triggered {
             Ok(Ok(settling)) => Some(settling),
+            // ! let go of as it is left, its call unbound in a turn after: what comes between the two is
+            // refused as a programmer's error, and is dropped in silence
+            Ok(Err(RouterError::Other(refused)))
+                if refused.is::<ProgrammerError>()
+                    && !holds(&self.notifications, &notification) =>
+            {
+                None
+            }
             Ok(Err(error)) => {
                 self.report_error(&error);
 
@@ -1136,9 +1151,7 @@ impl RouterClient {
     /// Whether `notification` is the one it holds for its procedure.
     #[must_use]
     pub fn has_notification(&self, notification: &Arc<dyn NotificationLike>) -> bool {
-        locked(&self.shared.notifications)
-            .get(&key_of(notification.as_ref()))
-            .is_some_and(|held| Arc::ptr_eq(held, notification))
+        holds(&self.shared.notifications, notification)
     }
 
     /// Registers `notification`, declared to its metrics as it is.
@@ -1239,7 +1252,8 @@ impl RouterClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`] for a notification it subscribes that its router does not hold, or a
-    /// credential asked of the wrong shape.
+    /// credential asked of the wrong shape. A notification let go of before the call has its turn,
+    /// with its connection say, settles it with [`CallError::Disconnected`], and nothing goes.
     #[expect(
         clippy::too_many_lines,
         reason = "a call held to its credential, its subscription and its refusals, as the other sides hold it"
@@ -1360,6 +1374,21 @@ impl RouterClient {
         let posted = shared.owner.post(Box::new(move |state: &mut ClientState| {
             let mut credential = presented.credential;
             let mut refusal = judged.or(refusal);
+
+            // ! read again in its turn: let go of by a turn before it, with its connection say, it would
+            // open a subscription that nothing here holds and nobody leaves. It was held as its call was
+            // made: one race with a close, which fails and counts as one (debugging 9.7)
+            if let Some(notification) = &subscribing
+                && !holds(&state.notifications, notification)
+            {
+                refusal = refusal.or_else(|| {
+                    Some(CallError::Disconnected(format!(
+                        "{} was let go of before its request went",
+                        notification.procedure().procedure_name
+                    )))
+                });
+            }
+
             let mut waits: Option<Waits<ClientState>> = None;
             // the session it presents, should it present one
             let presents = Arc::new(Mutex::new(*locked(&state.session_token)));

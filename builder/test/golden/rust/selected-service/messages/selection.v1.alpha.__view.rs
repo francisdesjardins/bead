@@ -37,12 +37,8 @@ impl<'a> ::buffa::MessageView<'a> for ReadRecordRequestView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
                 match view.record.as_mut() {
@@ -101,9 +97,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ReadRecordRequestView<'a> {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if self.record.is_set() {
+        if let ::core::option::Option::Some(__v) = self.record.as_option() {
             let __slot = __cache.reserve();
-            let inner_size = self.record.compute_size(__cache);
+            let inner_size = __v.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -120,13 +116,13 @@ impl<'a> ::buffa::ViewEncode<'a> for ReadRecordRequestView<'a> {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if self.record.is_set() {
+        if let ::core::option::Option::Some(__v) = self.record.as_option() {
             ::buffa::types::put_len_delimited_header(
                 1u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.record.write_to(__cache, buf);
+            __v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -139,6 +135,7 @@ impl<'a> ::buffa::MessageName for ReadRecordRequestView<'a> {
 }
 ::buffa::impl_default_view_instance!(ReadRecordRequestView);
 ::buffa::impl_view_reborrow!(ReadRecordRequestView);
+::buffa::unsafe_impl_view_lifetime_parametric!(ReadRecordRequestView);
 /** Self-contained, `'static` owned view of a `ReadRecordRequest` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`ReadRecordRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -323,7 +320,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for ReadRecordRequestView<'
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for ReadRecordRequestView<'a> {
@@ -387,12 +390,8 @@ impl<'a> ::buffa::MessageView<'a> for WatchRequestView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.name = ::buffa::types::borrow_str(&mut cur)?;
             }
             _ => {
@@ -457,6 +456,7 @@ impl<'a> ::buffa::MessageName for WatchRequestView<'a> {
 }
 ::buffa::impl_default_view_instance!(WatchRequestView);
 ::buffa::impl_view_reborrow!(WatchRequestView);
+::buffa::unsafe_impl_view_lifetime_parametric!(WatchRequestView);
 /** Self-contained, `'static` owned view of a `WatchRequest` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`WatchRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -631,7 +631,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for WatchRequestView<'a> {
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for WatchRequestView<'a> {

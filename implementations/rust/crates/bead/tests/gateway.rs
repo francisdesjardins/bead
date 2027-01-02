@@ -8130,6 +8130,11 @@ impl Beating {
         locked(&self.live).len()
     }
 
+    // whether the heartbeat live is the one its `writes`th write armed
+    fn beats_since(&self, writes: usize) -> bool {
+        self.armed.load(Ordering::SeqCst) == writes && self.live() == 1
+    }
+
     // fires each timer live, once
     fn fire(&self) {
         let live: Vec<(usize, bead::TimerCallback)> = core::mem::take(&mut *locked(&self.live));
@@ -8911,9 +8916,10 @@ async fn writes_its_comment_a_heartbeat_after_its_last_write_and_none_while_writ
     assert_eq!(text_of_slice(&frame_of(&mut body).await), RESULT_EVENT);
 
     // * each write arms its heartbeat again, the one before it taken away: one live at a time,
-    // a heartbeat after the last write
-    for remaining in [2, 1] {
-        until(|| clock.live() == 1).await;
+    // a heartbeat after the last write. ! A write is read before it arms: until then, the one live is
+    // the one before it, about to be taken away
+    for (written, remaining) in [(1, 2), (2, 1)] {
+        until(|| clock.beats_since(written)).await;
         fixture.watched(remaining).await;
         assert_eq!(
             text_of_slice(&frame_of(&mut body).await),
@@ -8924,7 +8930,7 @@ async fn writes_its_comment_a_heartbeat_after_its_last_write_and_none_while_writ
         );
     }
 
-    until(|| clock.live() == 1).await;
+    until(|| clock.beats_since(3)).await;
     assert_eq!(frame_now(&mut body), None, "no comment while writes go");
     clock.fire();
     assert_eq!(text_of_slice(&frame_of(&mut body).await), ":\n");
