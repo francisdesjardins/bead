@@ -173,9 +173,9 @@ git add --chmod=+x beadc.sh
 
 The steps are the same, each project in a folder of its own, and its `BEADC-TODO.md` gives its commands.
 
-- C#: `--language csharp`, with the .NET 10 SDK. NuGet cannot install from a release's address, so
-  `BEADC-TODO.md` has you download three packages into `bead-release/` and check them first. Commit that
-  folder and `packages.lock.json`.
+- C#: `--language csharp`, with the .NET 10 SDK. `dotnet restore` downloads the Bead packages named at
+  one release into `bead-release/`. Commit `packages.lock.json`, which records the packages' hashes.
+  The project ignores `bead-release/`.
 - Rust: `--language rust`, with Rust 1.99.1 or later. Cargo downloads Bead for you, by its release's Git tag.
   Commit `Cargo.lock`.
 

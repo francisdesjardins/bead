@@ -1111,6 +1111,10 @@ for the same procedure can share one subscription. Its first registration sends 
 joining it can give the next component the previous station's samples. The callback drops readings
 once cleanup starts.
 
+When two generated client sides share that subscription, the side that sends the request applies
+its own validation rules. Each side reads notifications with its own codec. If you supply a codec,
+it must read the wire format the server sends for the first registration or refuse that payload.
+
 `feed-props.ts`:
 
 ```typescript
