@@ -42,7 +42,7 @@ export const CSHARP_VERSIONS = Object.freeze({
 /** The Rust side's floors. */
 export const RUST_VERSIONS = Object.freeze({
   /** The workspace's `rust-version`. */
-  rustVersion: '1.99.1',
+  rustVersion: '1.101.0',
   /** The edition every crate of the side is written in. */
   edition: '2024',
   /** tokio's major, the workspace's. */

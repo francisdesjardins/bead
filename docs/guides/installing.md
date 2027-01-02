@@ -168,7 +168,7 @@ A package already in your machine's global packages folder is used from there, w
 
 ## Rust
 
-You need Rust 1.99.1 or later and edition 2024. There is no archive to download: Cargo takes the crate
+You need Rust 1.101.0 or later and edition 2024. There is no archive to download: Cargo takes the crate
 from the repository, at the release's tag. In your `Cargo.toml`:
 
 ```toml

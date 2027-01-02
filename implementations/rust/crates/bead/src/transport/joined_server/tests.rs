@@ -247,7 +247,7 @@ impl ServerTransport for Paired {
     fn transport_type(&self) -> Option<&str> {
         self.read_kind
             .as_ref()
-            .map_or_else(|| Some(self.kind), |read_kind| read_kind())
+            .map_or(Some(self.kind), |read_kind| read_kind())
     }
 }
 

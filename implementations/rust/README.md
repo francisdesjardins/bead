@@ -12,7 +12,7 @@ specification](../../spec/spec.md), and what each side has is in the [support ma
 ## Install
 
 Cargo takes the crates from this repository, at a release's tag. [Installing
-Bead](../../docs/guides/installing.md#rust) gives the line to add to your `Cargo.toml`. You need Rust 1.99.1
+Bead](../../docs/guides/installing.md#rust) gives the line to add to your `Cargo.toml`. You need Rust 1.101.0
 or later.
 
 | To                                             | Depend on                               | Library               |

@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** the Rust crates require Rust 1.101.0. Update your toolchain before building Bead.
 - On the TypeScript side, two client sides generated from two versions of one contract, at one revision, each
   write and read by their own codec over one client, as on the C# and Rust sides. The second's request was
   written, and its answer and notifications read, by the first's codec, so a field its version adds was lost

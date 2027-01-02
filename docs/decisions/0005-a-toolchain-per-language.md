@@ -51,7 +51,7 @@ judges every file, and a version is held once.
   restore that would change one fails, as Yarn's immutable install does; `nuget.config` clears every
   source but nuget.org and maps every package to it, so every package comes from where CI takes it,
   whatever the machine's own configuration adds.
-- **Rust**, in `implementations/rust`: Rust 1.99.1 and edition 2024, as `rust-toolchain.toml` pins
+- **Rust**, in `implementations/rust`: Rust 1.101.0 and edition 2024, as `rust-toolchain.toml` pins
   them with clippy, rustfmt and llvm-tools, the toolchain's own components, and `rust-version` the
   floor at the pin; a virtual workspace of crates, one `Cargo.lock`, every build `--locked`; clippy
   and rustc's lints in the workspace's `[lints]` table, every crate inheriting it, and Cargo's own

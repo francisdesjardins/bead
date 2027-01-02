@@ -55,7 +55,7 @@ With `CI=true`, a restore that would change a `packages.lock.json` fails. The co
 
 ## Rust
 
-In `implementations/rust`. `rust-toolchain.toml` pins Rust 1.99.1, and rustup installs it with the
+In `implementations/rust`. `rust-toolchain.toml` pins Rust 1.101.0, and rustup installs it with the
 components and the browser target the checks use. On Windows you also need the MSVC build tools, or the GNU
 host with MinGW-w64's `dlltool` on the `PATH`. The core is pure Rust, but the sockets' TLS is aws-lc-rs, which
 a C compiler builds.
