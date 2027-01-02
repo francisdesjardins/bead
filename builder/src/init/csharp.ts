@@ -268,6 +268,8 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '',
       "  <!-- Fill NuGet's local Bead source before it collects package references. -->",
       '  <Target Name="FetchBeadRelease" BeforeTargets="Restore;CollectPackageReferences">',
+      '    <!-- The download needs one release. For a version range, a floating version or Central',
+      '         Package Management, put the chosen Bead packages in bead-release/ before restoring. -->',
       '    <ItemGroup>',
       // ! one release alone has an address: a floating version, a range or none, as under central
       // package management, is left to the restore, which says what the folder lacks
