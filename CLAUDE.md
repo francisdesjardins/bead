@@ -84,7 +84,9 @@ every change to what every language's tests answer to — the spec, its conforma
 shape and their tooling, the gates the implementations share; not CI's mechanics — when the others
 agree, one agent is bound to disagree, at **xhigh** effort. It argues that the consensus is wrong. Each of its
 objections is checked, then answered before the user decides: accepted, accepted in part, refused
-with the passage its reason rests on, or not checked where it cannot be. Not ten opinions: as many
+with the passage its reason rests on, or not checked where it cannot be. A loss or a wrong result
+that nothing reports is mended, refused with an error or put to the user, never settled by
+documenting it. Not ten opinions: as many
 as the change needs, plus the one that dissents.
 
 Every round goes through the `bead-tenth-man-round` workflow, never through an agent launched by

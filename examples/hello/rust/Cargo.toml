@@ -22,8 +22,8 @@ bead = { package = "francisdesjardins-bead", path = "../../../implementations/ru
 bead-protobuf = { package = "francisdesjardins-bead-protobuf", path = "../../../implementations/rust/crates/bead-protobuf", features = ["transcoding"] }
 # Buffa's runtime and descriptors, which the generated messages name: the one Buffa the generated
 # code is for, as bead-protobuf requires it
-buffa = { version = "=0.9.2", default-features = false, features = ["std"] }
-buffa-descriptor = { version = "=0.9.2", default-features = false, features = ["std", "reflect"] }
+buffa = { version = "=0.10.0", default-features = false, features = ["std"] }
+buffa-descriptor = { version = "=0.10.0", default-features = false, features = ["std", "reflect"] }
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt-multi-thread", "signal", "sync"] }
 
 # ── Lints ─────────────────────────────────────────────────────────────────────

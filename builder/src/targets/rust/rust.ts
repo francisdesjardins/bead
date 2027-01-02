@@ -63,9 +63,11 @@ import {
   childSegmentsOf,
   identifierOf,
   nestedModulesOf,
+  packageScopeOf,
   packageToFilename,
   SENTINEL_MOD,
   toSnakeCase,
+  typeNameOf,
 } from './names.ts';
 import { EXTERNAL_INCLUDE_FILE, type IRustOptions } from './options.ts';
 import { HTTP_FILE, HTTP_MODULE, printRustHttp } from './http.ts';
@@ -131,7 +133,7 @@ const SERVICES_ALLOW = [
   `${INDENT}unreachable_pub,`,
   `${INDENT}clippy::struct_field_names,`,
   `${INDENT}clippy::type_complexity,`,
-  `${INDENT}reason = "an application uses the classes of its own side alone and mounts them where it will, beadc's code names what it marks deprecated, a record's fields are its procedures' names, and a descriptor's type names each of its codecs by its whole path"`,
+  `${INDENT}reason = "an application uses the classes of its own side alone and mounts them where it will, beadc's code names what it or Buffa marks deprecated, a record's fields are its procedures' names, and a descriptor's type names each of its codecs by its whole path"`,
   ')]',
 ];
 const HTTP_ALLOW = [
@@ -179,37 +181,53 @@ const contractOf = (services: readonly IServiceEntry[]): readonly string[] => {
   ];
 };
 
+/** Each message of a set, by its full name: its type's path, and the module of its nested types. */
+export interface IMessagePlaces {
+  /** Its type's path under `messages`, or buffa-types' for a well-known type. */
+  readonly paths: ReadonlyMap<string, string>;
+  /** The module its nested types live in, and its oneofs' under `__buffa`, unescaped. */
+  readonly modules: ReadonlyMap<string, string>;
+}
+
 /**
- * Each message of the set, by its full name, as its path under `messages` names it, or
- * buffa-types' for a well-known type, as Buffa's context maps them: a package's segments, then the
- * module of its nested types, its top-level message's deconflicted against the package's
- * sub-packages.
+ * Each message of the set, by its full name, as Buffa's context maps it: its path under
+ * `messages`, a package's segments, then the module of each message it is nested in, then its
+ * type; or buffa-types' for a well-known type. Each module is deconflicted in its scope, a
+ * package's or a message's, against what that scope holds.
  */
-export const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<string, string> => {
+export const messagePlacesOf = (files: readonly FileDescriptorProto[]): IMessagePlaces => {
   const packages = new Set(
     files.map((file) => {
       return file.package;
     })
   );
-  const topLevel = new Map<string, string[]>();
+  const topLevel = new Map<string, { messages: string[]; types: string[] }>();
 
   for (const file of files) {
     if (!file.name.startsWith(WELL_KNOWN)) {
-      topLevel.set(file.package, [
-        ...(topLevel.get(file.package) ?? []),
-        ...file.messageType.map((message) => {
-          return message.name;
-        }),
-      ]);
+      const scope = topLevel.get(file.package) ?? { messages: [], types: [] };
+      const messages = file.messageType.map((message) => {
+        return message.name;
+      });
+      const enums = file.enumType.map((each) => {
+        return each.name;
+      });
+
+      scope.messages.push(...messages);
+      scope.types.push(...[...messages, ...enums].map(typeNameOf));
+      topLevel.set(file.package, scope);
     }
   }
 
   const modules = new Map<string, string>();
 
-  for (const [packageName, names] of topLevel) {
-    const deconflicted = nestedModulesOf(names, childSegmentsOf(packageName, packages));
+  for (const [packageName, scope] of topLevel) {
+    const deconflicted = nestedModulesOf(
+      scope.messages,
+      packageScopeOf(childSegmentsOf(packageName, packages), scope.types)
+    );
 
-    names.forEach((name, at) => {
+    scope.messages.forEach((name, at) => {
       modules.set(
         packageName === '' ? name : `${packageName}.${name}`,
         deconflicted[at] ?? toSnakeCase(name)
@@ -230,9 +248,31 @@ export const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<strin
       message: DescriptorProto,
       place: { readonly fullName: string; readonly path: string }
     ) => {
-      paths.set(place.fullName, `${place.path}::${message.name}`);
+      paths.set(place.fullName, `${place.path}::${typeNameOf(message.name)}`);
 
       const module = modules.get(place.fullName) ?? toSnakeCase(message.name);
+      // * a message's nested messages share its module's scope with its nested types, a map's
+      // entry declaring neither a type nor a module
+      const local = message.nestedType.filter((nested) => {
+        return nested.options?.mapEntry !== true;
+      });
+      const deconflicted = nestedModulesOf(
+        local.map((nested) => {
+          return nested.name;
+        }),
+        new Set(
+          [...local, ...message.enumType].map((each) => {
+            return typeNameOf(each.name);
+          })
+        )
+      );
+
+      local.forEach((nested, at) => {
+        modules.set(
+          `${place.fullName}.${nested.name}`,
+          deconflicted[at] ?? toSnakeCase(nested.name)
+        );
+      });
 
       for (const nested of message.nestedType) {
         walk(nested, {
@@ -250,7 +290,14 @@ export const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<strin
     }
   }
 
-  return paths;
+  return { paths, modules };
+};
+
+/** Each message of the set, by its full name, as its path under `messages` names it. */
+export const messagePathsOf = (
+  files: readonly FileDescriptorProto[]
+): ReadonlyMap<string, string> => {
+  return messagePlacesOf(files).paths;
 };
 
 /** The package a service's module is, its `.proto` file's; none for a blueprint's alone. */
@@ -296,7 +343,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         ? input.blueprint.services.some(bindsMessages) && hasOwnMessages(input.blueprint)
         : request !== undefined;
     const read = request === undefined ? set : fromBinary(FileDescriptorSetSchema, request.set);
-    const paths = messagePathsOf(read?.file ?? []);
+    const { paths, modules } = messagePlacesOf(read?.file ?? []);
     const registry = set === undefined ? undefined : createFileRegistry(set);
     const rules = judgedMessagesOf(blueprint);
     const packages = new Map(
@@ -362,11 +409,12 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
           ? { messages: buffaMessagesOf() }
           : {}),
       });
-      // a oneof's enum, as Buffa lays its ancillary tree: its package's `__buffa::oneof`, then each
-      // message of its path in snake case, then the oneof in Pascal case
+      // a oneof's enum, as Buffa lays its ancillary tree: its package's `__buffa::oneof`, then the
+      // module of each message of its path, as its own nested types', then the oneof in Pascal case
       const oneofOf = (fullName: string, oneof: string): string => {
         const desc = descOf(fullName);
         const owner = desc.file.proto.package;
+        const segments = localNameOf(desc).split('.');
 
         return fromDepth(
           [
@@ -374,12 +422,14 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
             ...(owner === '' ? [] : owner.split('.').map(identifierOf)),
             SENTINEL_MOD,
             'oneof',
-            ...localNameOf(desc)
-              .split('.')
-              .map((segment) => {
-                return identifierOf(toSnakeCase(segment));
-              }),
-            pascalOfSnake(oneof),
+            ...segments.map((segment, at) => {
+              const name = [...(owner === '' ? [] : [owner]), ...segments.slice(0, at + 1)].join(
+                '.'
+              );
+
+              return identifierOf(modules.get(name) ?? toSnakeCase(segment));
+            }),
+            identifierOf(pascalOfSnake(oneof)),
           ].join('::'),
           depth
         );

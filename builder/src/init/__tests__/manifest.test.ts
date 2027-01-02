@@ -97,8 +97,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
         `-bead = { package = "francisdesjardins-bead", git = "${BEAD}", tag = "v0.20.0", features = ["websocket"] }`,
         `+bead = { package = "francisdesjardins-bead", git = "${BEAD}", tag = "v${version}", features = ["http", "websocket"] }`,
         `+bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD}", tag = "v${version}" }`,
-        '+buffa = { version = "=0.9.2", default-features = false, features = ["std"] }',
-        '+buffa-types = { version = "=0.9.2", default-features = false, features = ["std", "reflect"] }',
+        '+buffa = { version = "=0.10.0", default-features = false, features = ["std"] }',
+        '+buffa-types = { version = "=0.10.0", default-features = false, features = ["std", "reflect"] }',
       ];
     },
   },
@@ -207,11 +207,11 @@ const WRITTEN = [
   {
     // * a workspace's root that is a package too
     manifest: 'Cargo.toml',
-    planned: `[dependencies]\nbead = { git = "${BEAD}", tag = "v2.0.0", features = ["http"] }\nbuffa = { version = "=0.9.2" }`,
-    after: `[dependencies]\nbead = { git = "${BEAD}", tag = "v2.0.0", features = ["http"] }\nbuffa = { version = "=0.9.2" }`,
+    planned: `[dependencies]\nbead = { git = "${BEAD}", tag = "v2.0.0", features = ["http"] }\nbuffa = { version = "=0.10.0" }`,
+    after: `[dependencies]\nbead = { git = "${BEAD}", tag = "v2.0.0", features = ["http"] }\nbuffa = { version = "=0.10.0" }`,
     held: `[workspace.dependencies]\nbead = { git = "${BEAD}", tag = "v1.0.0", features = ["http"] }\nbuffa = "0.9"\n\n[dependencies]\nbead.workspace = true`,
     was: '[dependencies]',
-    is: '[dependencies]\nbuffa = { version = "=0.9.2" }',
+    is: '[dependencies]\nbuffa = { version = "=0.10.0" }',
     unread: [
       '[workspace.dependencies]',
       `bead = { git = "${BEAD}", tag = "v2.0.0", features = ["http"] }`,
@@ -378,11 +378,11 @@ test('a dependency its manifest writes another way is not taken for one it lacks
   );
   expect(heldOf('<PackageReference Include="Google.Protobuf.Tools" Version="3.36.2" />')).toBe('');
 
-  const crate = 'buffa = { version = "=0.9.2" }';
+  const crate = 'buffa = { version = "=0.10.0" }';
   const crateOf = (held: string): string => {
     return manifestHeldOf(crate, { path: 'Cargo.toml', held, after: crate }).was;
   };
 
-  expect(crateOf('[dependencies.buffa]\nversion = "=0.9.2"')).toBe(crate);
-  expect(crateOf('buffa-types = { version = "=0.9.2" }')).toBe('');
+  expect(crateOf('[dependencies.buffa]\nversion = "=0.10.0"')).toBe(crate);
+  expect(crateOf('buffa-types = { version = "=0.10.0" }')).toBe('');
 });

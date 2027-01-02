@@ -32,12 +32,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   side built first did, and the later ones went nowhere, with no error. On the C# side, `GetNotification` gives another
   object for other rules or another `Unsubscribe`, where it gave one for each set of types. Keep an `Unsubscribe`
   outside of what asks if your code compares what it is given.
+- **Breaking:** on the C# and Rust sides, as on the TypeScript side, a codec or a serializer that you write yourself
+  works for the ask that gave it. When one client asked twice for a notification with the same types, the first
+  codec wrote and read for both, and the second never ran, with no error. The codec of the ask that subscribes now
+  writes the request, and each ask reads the notifications by its own. A server can notify in the form it was asked
+  in, so an ask that joins gets the other's form until the subscription ends, also once the ask that opened it has
+  left. What its codec refuses, its callback does not get, and the router reports a `PAYLOAD_UNDECODABLE` on `Error`
+  or `on_error`. What its codec misreads, degrees of another unit, say, its callback gets as a wrong value, with no
+  error. Both callbacks got the first codec's value before. Have each codec refuse the other's form or read both, or
+  give each a client. On the C# side, `GetNotification` gives another object for another serializer, and each one
+  that a callback listens by reads every notification: keep yours outside of what asks, and make it a class, since a
+  struct is another object each time you give it. On the Rust side, a clone is another codec, and each client side of a
+  descriptor that you write has a clone. To have one read for every ask, hold each of yours, the codecs of the request
+  and of its answer too, in an `Arc`, now a `PayloadCodec`, and clone that. The Rust side also takes two types of
+  codec for one type of value, one of them yours, where it refused the second. The codecs that beadc writes, and
+  Bead's own, work as before.
 - A C# project from `beadc init` downloads Bead's packages into `bead-release/` when you restore or build
   it, and its `.gitignore` leaves that folder out, where 0.22.0 had you download and commit them. Commit
   `packages.lock.json`, which holds the SHA-512 of each package. The first build of a clone now reaches
   github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
   for its `.csproj`.
 - The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
+- **Breaking:** the Rust side moves to Buffa 0.10.0, which its crates and the messages beadc writes require
+  exactly. Set `buffa`, `buffa-descriptor` and `buffa-types` to `=0.10.0` in your `Cargo.toml`, then run
+  `beadc generate` again with protoc-gen-buffa 0.10.0; a build script that writes its messages gets them at its
+  next build. Your uses of a field, a oneof's member or an enum value that protobuf deprecates now warn, as on the
+  other sides. An unset message field no longer equals one set to its default. A message or an enum named by a
+  keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
+  refuses every payload as before.
 
 ### Fixed
 

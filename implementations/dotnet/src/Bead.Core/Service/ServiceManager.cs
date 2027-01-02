@@ -711,7 +711,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     private readonly ServiceResolver _resolver;
 
     // the notifications this manager made, one per procedure, kept for its life: asked for again,
-    // the same one is given, or its copy of the types asked for
+    // the same one is given, or its copy of the codecs asked for
     private readonly Dictionary<ProcedureAddress, NotificationShared> _notifications = [];
 
     /// <summary>
@@ -839,7 +839,11 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     /// router's alone: the first registration subscribes, by a request that opens a subscription —
     /// paced, with a window — and the last one taken away unsubscribes. The same procedure asked for
     /// again, at the same window or at none twice, gives a handle of the same notification, typed by
-    /// the types it is asked for with: the same one for the same rules and an equal <c>Unsubscribe</c>.
+    /// the types it is asked for with: the same one for the same serializer, the same rules and an equal
+    /// <c>Unsubscribe</c>. A serializer written in place is another at each ask: keep it outside of what
+    /// asks more than once, and make it a class, since a struct is boxed into another each time it is
+    /// given. Each one writes its own request, where its ask subscribes, and reads for its
+    /// own callbacks. A notification it does not read is reported by the router, and they do not hear it.
     /// Two types generated from one protobuf message are one payload, told by the
     /// message's full name when a service client asks by its descriptors, whose codecs name it: their
     /// callbacks share one subscription, and each hears what its own copy reads. A serializer given
@@ -924,13 +928,21 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         }
     }
 
-    // the handle of an ask, of the copy its types name, which writes and reads by the serializer that asked first
+    // the handle of an ask, of the copy of its codecs
     private Notification<TRequest, TResponse, TNotification> HandleOf<TRequest, TResponse, TNotification>(
         NotificationShared shared,
         NotificationDependencies<TRequest, TResponse, TNotification> dependencies)
     {
-        var copy = shared.CopyOf<NotificationCopy<TRequest, TResponse, TNotification>>()
-            ?? shared.Add(new NotificationCopy<TRequest, TResponse, TNotification>(shared, dependencies.Serializer));
+        var copy = shared.CopyOf<NotificationCopy<TRequest, TResponse, TNotification>>((known) =>
+        {
+            return known.IsOf(dependencies.Serializer);
+        });
+
+        if (copy is null)
+        {
+            copy = new NotificationCopy<TRequest, TResponse, TNotification>(shared, dependencies.Serializer);
+            shared.Add(copy, NotificationPayloads.Of(dependencies.Serializer));
+        }
 
         return copy.HandleOf(dependencies, () =>
         {
@@ -946,7 +958,9 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         var shared = copy.Shared;
         var procedure = shared.Procedure;
         var series = _router.DeclareRequester(procedure);
-        var serializer = copy.JudgedBy(Notification<TRequest, TResponse, TNotification>.RulesOf(dependencies));
+        // ! its own ask's: the codecs its copy reads the notifications by, with the rules of this ask. A server
+        // writes both in the form it was asked in
+        var serializer = dependencies.Serializer;
 
         return new Notification<TRequest, TResponse, TNotification>(copy, (dependencies, Subscribe));
 

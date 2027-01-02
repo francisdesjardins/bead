@@ -1466,7 +1466,14 @@ var builder = WebApplication.CreateSlimBuilder();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 // its first line on the standard output is the ports', not the host's log
 builder.Logging.ClearProviders();
-builder.Services.AddSingleton<IHostLifetime, QuietLifetime>();
+builder.Services.AddHostedService(_ =>
+{
+    return new StationSocket(server.Transport, new TransportServerStartOptions
+    {
+        Address = "127.0.0.1",
+        FindOpenPort = true,
+    });
+});
 
 var application = builder.Build();
 
@@ -1478,15 +1485,15 @@ application.MapGet("/metrics", () =>
 });
 ```
 
-It starts that application by `await application.StartAsync()`, once Bead's server listens. `QuietLifetime` is
-[that project's own class](getting-started.md#the-host): ASP.NET Core's host takes SIGINT and SIGTERM for
-itself, and the project hears them in its `main`. An ASP.NET Core application you already have maps `/metrics`
-on itself and needs none of this.
+Register [the walkthrough's hosted service](getting-started.md#the-host) with the app. ASP.NET Core
+starts and stops the Bead listener with the host. Call `await application.StartAsync()` to start both
+listeners before printing their ports, then `await application.WaitForShutdownAsync()` to let the host
+handle shutdown. In an ASP.NET Core app you already have, map `/metrics` on that app.
 
 ASP.NET Core comes with the `FrancisDesjardins.Bead.Transport.WebSockets` package, which references
 its framework, so a `Microsoft.NET.Sdk` project needs no package for it. Such a project writes its `using`
 lines itself: `Microsoft.AspNetCore.Builder`, `.Hosting` and `.Http`, `Microsoft.Extensions.Logging` for
-`ClearProviders`, and `Microsoft.Extensions.DependencyInjection` and `.Hosting` for the lifetime.
+`ClearProviders`, and `Microsoft.Extensions.DependencyInjection` and `.Hosting` for the hosted service.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
 `text/plain; version=0.0.4; charset=utf-8`, which a Prometheus 3 scrape requires. The walkthrough's

@@ -73,8 +73,15 @@ impl ::core::fmt::Debug for Record {
     }
 }
 impl Record {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
+    /// Protobuf type URL for this message, the same as
+    /// [`::buffa::MessageName::TYPE_URL`].
+    ///
+    /// Most callers want `Any::pack_message`, which packs under this URL,
+    /// and `Any::unpack_message`, which matches the message's full name
+    /// under any prefix (`Any` is in `buffa_types`). `Any::pack` and
+    /// `Any::unpack_if` take a URL argument; `unpack_if` compares the
+    /// whole URL, prefix included, so it returns `Ok(None)` for this
+    /// message packed under another prefix.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/selection.v1.Record";
@@ -112,7 +119,13 @@ impl ::buffa_descriptor::reflect::ReflectMessage for Record {
                     ::core::option::Option::Some(
                         __buffa::oneof::record::Source::Kind(v),
                     ) => ::buffa_descriptor::reflect::ValueRef::EnumNumber(v.to_i32()),
-                    _ => ::buffa_descriptor::reflect::ValueRef::EnumNumber(0),
+                    _ => {
+                        ::buffa_descriptor::reflect::ValueRef::EnumNumber(
+                            ::buffa::Enumeration::to_i32(
+                                &<Kind as ::core::default::Default>::default(),
+                            ),
+                        )
+                    }
                 }
             }
             _ => {
@@ -270,34 +283,22 @@ impl ::buffa::Message for Record {
         use ::buffa::bytes::Buf as _;
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 self.source = ::core::option::Option::Some(
                     __buffa::oneof::record::Source::Label(
                         ::buffa::types::decode_string(buf)?,
                     ),
                 );
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
+            (2u32, ::buffa::encoding::WireType::Varint) => {
                 self.source = ::core::option::Option::Some(
                     __buffa::oneof::record::Source::Kind(
                         ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
                     ),
                 );
             }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (3u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 ::buffa::map_codec::merge_entry::<
                     ::buffa::map_codec::Str,
                     ::buffa::map_codec::Msg<_>,
@@ -326,6 +327,7 @@ impl ::buffa::ExtensionSet for Record {
         &mut self.__buffa_unknown_fields
     }
 }
+#[allow(rustdoc::redundant_explicit_links)]
 pub mod record {
     #[allow(unused_imports)]
     use super::*;
@@ -346,8 +348,15 @@ impl ::core::fmt::Debug for Container {
     }
 }
 impl Container {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
+    /// Protobuf type URL for this message, the same as
+    /// [`::buffa::MessageName::TYPE_URL`].
+    ///
+    /// Most callers want `Any::pack_message`, which packs under this URL,
+    /// and `Any::unpack_message`, which matches the message's full name
+    /// under any prefix (`Any` is in `buffa_types`). `Any::pack` and
+    /// `Any::unpack_if` take a URL argument; `unpack_if` compares the
+    /// whole URL, prefix included, so it returns `Ok(None)` for this
+    /// message packed under another prefix.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/selection.v1.Container";
@@ -482,7 +491,7 @@ impl ::buffa::Message for Container {
         use ::buffa::bytes::Buf as _;
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        match tag.field_number() {
+        match (tag.field_number(), tag.wire_type()) {
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -503,6 +512,7 @@ impl ::buffa::ExtensionSet for Container {
         &mut self.__buffa_unknown_fields
     }
 }
+#[allow(rustdoc::redundant_explicit_links)]
 pub mod container {
     #[allow(unused_imports)]
     use super::*;
@@ -520,8 +530,15 @@ pub mod container {
         }
     }
     impl Value {
-        /// Protobuf type URL for this message, for use with `Any::pack` and
-        /// `Any::unpack_if`.
+        /// Protobuf type URL for this message, the same as
+        /// [`::buffa::MessageName::TYPE_URL`].
+        ///
+        /// Most callers want `Any::pack_message`, which packs under this URL,
+        /// and `Any::unpack_message`, which matches the message's full name
+        /// under any prefix (`Any` is in `buffa_types`). `Any::pack` and
+        /// `Any::unpack_if` take a URL argument; `unpack_if` compares the
+        /// whole URL, prefix included, so it returns `Ok(None)` for this
+        /// message packed under another prefix.
         ///
         /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
         pub const TYPE_URL: &'static str = "type.googleapis.com/selection.v1.Container.Value";
@@ -668,12 +685,8 @@ pub mod container {
             use ::buffa::bytes::Buf as _;
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
-            match tag.field_number() {
-                1u32 => {
-                    ::buffa::encoding::check_wire_type(
-                        tag,
-                        ::buffa::encoding::WireType::LengthDelimited,
-                    )?;
+            match (tag.field_number(), tag.wire_type()) {
+                (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                     ::buffa::types::merge_string(&mut self.name, buf)?;
                 }
                 _ => {

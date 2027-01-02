@@ -43,6 +43,9 @@ const WORKSPACE = new URL('../../../../../implementations/rust/Cargo.toml', impo
 const COMMENTS_PROTO = 'bead/comments/v1/comments.proto';
 const MESSAGES_PROTO = 'bead/messages/v1/messages.proto';
 const RULES_PROTO = 'bead/messages/v1/rules.proto';
+// messages whose Rust names Buffa escapes or deconflicts, a golden folder of its own
+const NAMES = fileURLToPath(new URL('../../../../test/message-names/', import.meta.url));
+const NAMES_PROTO = 'bead/names/v1/names.proto';
 // spec/transcoding.proto's output with a gateway, a golden folder of its own, its document the one
 // the other targets embed
 const SPEC = fileURLToPath(new URL('../../../../../spec/', import.meta.url));
@@ -299,6 +302,48 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
     written: rustTarget.generate(validations, { messages: Messages.EXTERNAL }),
     specVersion: validations.blueprint.specVersion,
     set: validations.set,
+  });
+});
+
+test("names Buffa's messages as Buffa names them: a keyword's type with _, a reserved module deconflicted in every scope, a oneof's enum escaped", () => {
+  const input = fixtureInput(NAMES, [NAMES_PROTO]);
+
+  if (input.set === undefined) {
+    throw new Error('the names fixture compiles to a set');
+  }
+
+  const services = contentOf(rustTarget.generate(input, DEFAULTS), 'services/bead.names.v1.rs');
+
+  // * each message by its type, in the modules of the messages it is nested in
+  expect(services).toContain('messages::bead::names::v1::Self_');
+  expect(services).toContain('messages::bead::names::v1::oneof_::Inner');
+  expect(services).toContain('messages::bead::names::v1::arbitrary_::arbitrary_::Leaf');
+  // * each oneof's enum under `__buffa::oneof`, through the same modules
+  expect(services).toContain('__buffa::oneof::self_::Self_::Text');
+  expect(services).toContain('__buffa::oneof::oneof_::inner::Kind::Text');
+  expect(services).toContain('__buffa::oneof::arbitrary_::arbitrary_::leaf::Kind::Text');
+
+  // * Buffa's files beside beadc's where the pinned plugin runs, which bead-goldens compiles
+  // beadc's paths against
+  if (!hasPinnedBuffa()) {
+    test.info().annotations.push({
+      type: 'protoc-gen-buffa',
+      description: `no protoc-gen-buffa ${buffaPin().version}: the names fixture's golden left uncompared`,
+    });
+
+    return;
+  }
+
+  const request = buffaRequestOf(input.set, { blueprint: input.blueprint });
+
+  holdGolden({
+    folder: 'message-names/',
+    written: [
+      ...generateRustMessages(input.set, { blueprint: input.blueprint }),
+      ...rustTarget.generate(input, DEFAULTS),
+    ],
+    specVersion: input.blueprint.specVersion,
+    ...(request === undefined ? {} : { set: request.set }),
   });
 });
 
@@ -943,7 +988,7 @@ test("an external output is generate's line for line, but for the line that name
 
 test("writes the messages' root as buffa-build writes its include file: a module a package segment, each under Buffa's allow", () => {
   const allow =
-    '#[allow(non_camel_case_types, dead_code, unused_imports, unused_qualifications, clippy::derivable_impls, clippy::match_single_binding, clippy::uninlined_format_args, clippy::doc_lazy_continuation, clippy::module_inception)]';
+    '#[allow(non_camel_case_types, dead_code, unused_imports, unused_qualifications, clippy::derivable_impls, clippy::match_single_binding, clippy::uninlined_format_args, clippy::doc_lazy_continuation, clippy::module_inception, rustdoc::redundant_explicit_links)]';
 
   expect(messagesRootOf(['hello.v1'])).toBe(
     [
@@ -1207,7 +1252,7 @@ test("silences its own uses as its generator's form says", () => {
         '    unreachable_pub,',
         '    clippy::struct_field_names,',
         '    clippy::type_complexity,',
-        `    reason = "an application uses the classes of its own side alone and mounts them where it will, beadc's code names what it marks deprecated, a record's fields are its procedures' names, and a descriptor's type names each of its codecs by its whole path"`,
+        `    reason = "an application uses the classes of its own side alone and mounts them where it will, beadc's code names what it or Buffa marks deprecated, a record's fields are its procedures' names, and a descriptor's type names each of its codecs by its whole path"`,
         ')]',
         'pub mod services {',
       ].join('\n')

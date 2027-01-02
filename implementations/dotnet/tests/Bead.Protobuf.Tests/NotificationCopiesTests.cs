@@ -97,6 +97,63 @@ public sealed class NotificationCopiesTests
         }).Message);
     }
 
+    // the codecs of each are made anew, and are one: what they do not read is told once
+    [Fact]
+    public async Task Two_client_sides_of_one_generated_descriptor_read_a_notification_once()
+    {
+        await using var transport = new MemoryTransportServer();
+        await using var server = new Server<string>(transport);
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient());
+        var told = Channel.CreateUnbounded<string>();
+        var raw = new RequestProcedure<News, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, NoFailure>(
+            Described<Toned>().Procedure,
+            new ProcedureBindings<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>>
+            {
+                Admission = AdmissionRule.None,
+                Notification = PayloadCodecs.Raw,
+                Request = PayloadCodecs.Raw,
+                Result = PayloadCodecs.Raw,
+            });
+        var served = new ServiceServer<News>([raw]);
+
+        client.Router.Error += (error) =>
+        {
+            Assert.True(told.Writer.TryWrite($"{Assert.IsType<FailureException>(error).Code}"));
+        };
+        served.On(raw, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        served.Offer(server);
+        await transport.Start();
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = transport, CancellationToken = Cancelled });
+
+        await using var first = await Hearing("first");
+        await using var second = await Hearing("second");
+
+        await served.NotifierOf(raw)(new byte[] { 0xff }).WaitAsync(Patience, Cancelled);
+        Assert.Equal($"{(ushort)ProtocolCode.PayloadUndecodable}", await Told());
+
+        // ! sent once the first is reported: its reports are told in one turn, so a second would be in front of this one
+        await served.NotifierOf(raw)(new Toned { Word = "news" }.ToByteArray()).WaitAsync(Patience, Cancelled);
+        Assert.Equal(["first news", "second news"], new[] { await Told(), await Told() });
+
+        async Task<string> Told()
+        {
+            return await told.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+        }
+
+        Task<INotificationRegistration> Hearing(string name)
+        {
+            var described = Described<Toned>();
+
+            return new ServiceClient<News>([described], client).NotificationOf(described).Register(new Toned(), async (toned) =>
+            {
+                await told.Writer.WriteAsync($"{name} {toned.Word}", Cancelled);
+            }).WaitAsync(Patience, Cancelled);
+        }
+    }
+
     // the matrix's open row: asked by a serializer, which hides its codecs, each copy is told by its type
     [Fact]
     public async Task The_service_manager_refuses_a_second_copy_asked_for_by_a_serializer()
@@ -111,7 +168,8 @@ public sealed class NotificationCopiesTests
                 new NotificationDependencies<T, T, T> { Serializer = new Written<T>() });
         }
 
-        Assert.Same(Asked<Toned>(), Asked<Toned>());
+        // two of one type are taken, each a copy of its own
+        Assert.NotSame(Asked<Toned>(), Asked<Toned>());
         Assert.Equal("2/1 is already a notification of other payloads", Assert.Throws<InvalidOperationException>(() =>
         {
             return Asked<Copied>();

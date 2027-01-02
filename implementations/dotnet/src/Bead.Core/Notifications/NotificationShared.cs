@@ -9,6 +9,9 @@ internal interface INotificationHandle : INotificationLike
     /// <summary>The one its router holds for every handle: the first given.</summary>
     INotificationLike Held { get; }
 
+    /// <summary>The copy it is of, which reads for its callbacks.</summary>
+    INotificationCopy Copy { get; }
+
     /// <summary>What triggers the subscription asked for now, and no other: its router binds its call to it.</summary>
     Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Binding { get; }
 }
@@ -16,9 +19,6 @@ internal interface INotificationHandle : INotificationLike
 /// <summary>One copy of a notification as what it shares sees it, its types set aside.</summary>
 internal interface INotificationCopy
 {
-    /// <summary>Its three payloads, by which another asked for is one of its copies or is refused.</summary>
-    NotificationPayloads Payloads { get; }
-
     /// <summary>Reads a notification by its own codec, for every callback registered on it; one it does not read throws.</summary>
     INotificationReading Read(ReadOnlyMemory<byte> payload);
 }
@@ -89,7 +89,7 @@ internal sealed record NotificationSharing
 }
 
 /// <summary>
-/// What the copies of one procedure's notification share, one for each set of types it was asked for
+/// What the copies of one procedure's notification share, one for each set of codecs it was asked for
 /// with: its copies, and its subscriptions, the one a callback joins and the one whose request went
 /// last, guarded by one lock, since callbacks register from any thread.
 /// </summary>
@@ -97,8 +97,12 @@ internal sealed class NotificationShared
 {
     private readonly NotificationSharing _sharing;
     private readonly Lock _gate = new();
-    private volatile INotificationCopy[] _copies = [];
-    private volatile INotificationLike? _held;
+    // ! held weakly, by their handles, their callbacks and their subscription alone: a serializer written in
+    // place is a copy at each ask. Read and written under the manager's lock, as the payloads are
+    private readonly List<WeakReference<INotificationCopy>> _copies = [];
+    // each set of payloads it was asked for with, kept: what is refused never waits on the collector
+    private readonly List<NotificationPayloads> _payloads = [];
+    private volatile INotificationHandle? _held;
     // * one that ends is replaced as it does, by one that waits for what it has under way
     private volatile Subscription _current;
     private volatile Subscription _asked;
@@ -121,7 +125,7 @@ internal sealed class NotificationShared
     }
 
     // * what its router holds: the first handle, so a notification asked for once is held as it is given
-    public INotificationLike Held
+    public INotificationHandle Held
     {
         get
         {
@@ -154,27 +158,41 @@ internal sealed class NotificationShared
         }
     }
 
-    // whether one of its copies reads and writes `payloads`
+    // whether one of its asks was for `payloads`
     public bool IsOf(NotificationPayloads payloads)
     {
-        return Array.Exists(_copies, (copy) =>
+        return _payloads.Exists(payloads.AreSameAs);
+    }
+
+    // the copy `isAsked` takes, and none that nothing holds any more left in the list
+    public T? CopyOf<T>(Func<T, bool> isAsked)
+        where T : class, INotificationCopy
+    {
+        T? known = null;
+
+        _copies.RemoveAll((reference) =>
         {
-            return copy.Payloads.AreSameAs(payloads);
+            if (!reference.TryGetTarget(out var held))
+            {
+                return true;
+            }
+
+            known ??= held is T copy && isAsked(copy) ? copy : null;
+
+            return false;
         });
+
+        return known;
     }
 
-    public T? CopyOf<T>()
-        where T : class, INotificationCopy
+    public void Add(INotificationCopy copy, NotificationPayloads payloads)
     {
-        return _copies.OfType<T>().FirstOrDefault();
-    }
+        _copies.Add(new WeakReference<INotificationCopy>(copy));
 
-    public T Add<T>(T copy)
-        where T : class, INotificationCopy
-    {
-        _copies = [.. _copies, copy];
-
-        return copy;
+        if (!_payloads.Contains(payloads))
+        {
+            _payloads.Add(payloads);
+        }
     }
 
     public Func<ReadOnlyMemory<byte>, Task<IReadOnlyList<Exception>>> Binding
@@ -267,33 +285,33 @@ internal sealed class NotificationShared
     private List<Task> Hear(Subscription subscription, ReadOnlyMemory<byte> payload)
     {
         INotificationCopy earliest;
-        // * empty for a program of one copy, and an empty array allocates nothing
-        INotificationCopy[] rest = [];
+        // * none for a program of one copy, which allocates nothing. ! By key, in their order: a serializer
+        // written in place is a copy for each callback, and a list searched for each grows with their square
+        OrderedDictionary<INotificationCopy, CopyReading>? others = null;
 
         // ! as its last callback leaves, none listens and the copy that subscribed reads: another may
         // never have been listened on
         lock (_gate)
         {
-            earliest = subscription.Callbacks is [var listening, ..] ? listening.Copy : subscription.Copy ?? _copies[0];
+            earliest = subscription.Callbacks is [var listening, ..] ? listening.Copy : subscription.Copy ?? Held.Copy;
 
             foreach (var callback in subscription.Callbacks)
             {
-                if (!ReferenceEquals(callback.Copy, earliest) && !rest.Contains(callback.Copy))
+                if (!ReferenceEquals(callback.Copy, earliest))
                 {
-                    rest = [.. rest, callback.Copy];
+                    (others ??= []).TryAdd(callback.Copy, default);
                 }
             }
         }
 
         var first = ReadBy(earliest, payload);
-        CopyReading[] others = [];
         var read = first.Read;
 
-        foreach (var copy in rest)
+        for (var at = 0; at < others?.Count; at += 1)
         {
-            var other = ReadBy(copy, payload);
+            var other = ReadBy(others.GetAt(at).Key, payload);
 
-            others = [.. others, other];
+            others.SetAt(at, other);
             read ??= other.Read;
         }
 
@@ -353,22 +371,14 @@ internal sealed class NotificationShared
                 return first;
             }
 
-            foreach (var other in others)
-            {
-                if (ReferenceEquals(other.Copy, asked))
-                {
-                    return other;
-                }
-            }
-
-            return null;
+            return others is not null && others.TryGetValue(asked, out var other) ? other : null;
         }
 
         void ReportOthers()
         {
-            foreach (var other in others)
+            for (var at = 0; at < others?.Count; at += 1)
             {
-                if (other.Refused is { } unread)
+                if (others.GetAt(at).Value.Refused is { } unread)
                 {
                     Router.Report(unread, null);
                 }

@@ -460,7 +460,7 @@ const VERSIONS = {
     node: '>=24.9',
   },
   CSHARP_VERSIONS: { framework: 'net10.0' },
-  RUST_VERSIONS: { rustVersion: '1.99.1', edition: '2024', tokio: '1', buffa: '=0.9.2' },
+  RUST_VERSIONS: { rustVersion: '1.99.1', edition: '2024', tokio: '1', buffa: '=0.10.0' },
 };
 
 const SOURCES = {
@@ -479,7 +479,7 @@ const SOURCES = {
     },
     engines: { node: '>=24.9' },
   }),
-  buffa: JSON.stringify({ buffa: '=0.9.2' }),
+  buffa: JSON.stringify({ buffa: '=0.10.0' }),
   dotnetProps:
     '<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
   cargo: [

@@ -52,19 +52,11 @@ impl<'a> ::buffa::MessageView<'a> for GreetingView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.name = ::buffa::types::borrow_str(&mut cur)?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (2u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
                 match view.at.as_mut() {
@@ -81,25 +73,19 @@ impl<'a> ::buffa::MessageView<'a> for GreetingView<'a> {
                     }
                 }
             }
-            6u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (6u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.nickname = Some(::buffa::types::borrow_str(&mut cur)?);
             }
-            5u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (5u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
                 let mut entry_cur: &'a [u8] = entry_bytes;
                 let mut key = "";
                 let mut val = ::core::default::Default::default();
                 ctx.register_element_memory(
-                    ::buffa::__private::element_footprint(&key)
-                        + ::buffa::__private::element_footprint(&val),
+                    ::buffa::__private::view_entry_footprint(
+                        &view.counts,
+                        |__owned: &super::super::Greeting| &__owned.counts,
+                    ),
                 )?;
                 while !entry_cur.is_empty() {
                     let entry_tag = ::buffa::encoding::Tag::decode(&mut entry_cur)?;
@@ -129,22 +115,14 @@ impl<'a> ::buffa::MessageView<'a> for GreetingView<'a> {
                 }
                 view.counts.push(key, val);
             }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (3u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.salutation = Some(
                     super::super::__buffa::view::oneof::greeting::Salutation::Formal(
                         ::buffa::types::borrow_str(&mut cur)?,
                     ),
                 );
             }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+            (4u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.salutation = Some(
                     super::super::__buffa::view::oneof::greeting::Salutation::Casual(
                         ::buffa::types::borrow_str(&mut cur)?,
@@ -218,9 +196,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GreetingView<'a> {
         if !self.name.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         }
-        if self.at.is_set() {
+        if let ::core::option::Option::Some(__v) = self.at.as_option() {
             let __slot = __cache.reserve();
-            let inner_size = self.at.compute_size(__cache);
+            let inner_size = __v.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -259,13 +237,13 @@ impl<'a> ::buffa::ViewEncode<'a> for GreetingView<'a> {
         if !self.name.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.name, buf);
         }
-        if self.at.is_set() {
+        if let ::core::option::Option::Some(__v) = self.at.as_option() {
             ::buffa::types::put_len_delimited_header(
                 2u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.at.write_to(__cache, buf);
+            __v.write_to(__cache, buf);
         }
         if let ::core::option::Option::Some(ref v) = self.salutation {
             match v {
@@ -310,6 +288,7 @@ impl<'a> ::buffa::MessageName for GreetingView<'a> {
 }
 ::buffa::impl_default_view_instance!(GreetingView);
 ::buffa::impl_view_reborrow!(GreetingView);
+::buffa::unsafe_impl_view_lifetime_parametric!(GreetingView);
 /** Self-contained, `'static` owned view of a `Greeting` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`GreetingView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -560,7 +539,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for GreetingView<'a> {
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for GreetingView<'a> {
@@ -629,12 +614,8 @@ pub mod greeting {
             #[allow(unused_variables)]
             let view = self;
             let mut cur = cur;
-            match tag.field_number() {
-                1u32 => {
-                    ::buffa::encoding::check_wire_type(
-                        tag,
-                        ::buffa::encoding::WireType::LengthDelimited,
-                    )?;
+            match (tag.field_number(), tag.wire_type()) {
+                (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                     view.text = ::buffa::types::borrow_str(&mut cur)?;
                 }
                 _ => {
@@ -705,6 +686,7 @@ pub mod greeting {
     }
     ::buffa::impl_default_view_instance!(ReplyView);
     ::buffa::impl_view_reborrow!(ReplyView);
+    ::buffa::unsafe_impl_view_lifetime_parametric!(ReplyView);
     /** Self-contained, `'static` owned view of a `Reply` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`ReplyView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -883,7 +865,13 @@ pub mod greeting {
                     &bytes,
                     &options,
                 )
-                .expect("view re-encodes to bytes decodable against its own descriptor")
+                .unwrap_or_else(|_| {
+                    ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                        super::super::super::__buffa::reflect::descriptor_pool(),
+                        Self::__buffa_reflect_message_index(),
+                        &bytes,
+                    )
+                })
         }
     }
     impl<'a> ::buffa_descriptor::reflect::ReflectElement for ReplyView<'a> {
@@ -948,12 +936,8 @@ impl<'a> ::buffa::MessageView<'a> for FarewellView<'a> {
         #[allow(unused_variables)]
         let view = self;
         let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
+        match (tag.field_number(), tag.wire_type()) {
+            (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                 view.name = ::buffa::types::borrow_str(&mut cur)?;
             }
             _ => {
@@ -1018,6 +1002,7 @@ impl<'a> ::buffa::MessageName for FarewellView<'a> {
 }
 ::buffa::impl_default_view_instance!(FarewellView);
 ::buffa::impl_view_reborrow!(FarewellView);
+::buffa::unsafe_impl_view_lifetime_parametric!(FarewellView);
 /** Self-contained, `'static` owned view of a `Farewell` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`FarewellView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -1190,7 +1175,13 @@ impl<'a> ::buffa_descriptor::reflect::ReflectMessage for FarewellView<'a> {
                 &bytes,
                 &options,
             )
-            .expect("view re-encodes to bytes decodable against its own descriptor")
+            .unwrap_or_else(|_| {
+                ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                    super::super::__buffa::reflect::descriptor_pool(),
+                    Self::__buffa_reflect_message_index(),
+                    &bytes,
+                )
+            })
     }
 }
 impl<'a> ::buffa_descriptor::reflect::ReflectElement for FarewellView<'a> {
@@ -1259,12 +1250,8 @@ pub mod farewell {
             #[allow(unused_variables)]
             let view = self;
             let mut cur = cur;
-            match tag.field_number() {
-                1u32 => {
-                    ::buffa::encoding::check_wire_type(
-                        tag,
-                        ::buffa::encoding::WireType::LengthDelimited,
-                    )?;
+            match (tag.field_number(), tag.wire_type()) {
+                (1u32, ::buffa::encoding::WireType::LengthDelimited) => {
                     view.text = ::buffa::types::borrow_str(&mut cur)?;
                 }
                 _ => {
@@ -1335,6 +1322,7 @@ pub mod farewell {
     }
     ::buffa::impl_default_view_instance!(ReplyView);
     ::buffa::impl_view_reborrow!(ReplyView);
+    ::buffa::unsafe_impl_view_lifetime_parametric!(ReplyView);
     /** Self-contained, `'static` owned view of a `Reply` message.
 
  Wraps [`::buffa::OwnedView`]`<`[`ReplyView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
@@ -1513,7 +1501,13 @@ pub mod farewell {
                     &bytes,
                     &options,
                 )
-                .expect("view re-encodes to bytes decodable against its own descriptor")
+                .unwrap_or_else(|_| {
+                    ::buffa_descriptor::reflect::DynamicMessage::bridge_decode_by_field(
+                        super::super::super::__buffa::reflect::descriptor_pool(),
+                        Self::__buffa_reflect_message_index(),
+                        &bytes,
+                    )
+                })
         }
     }
     impl<'a> ::buffa_descriptor::reflect::ReflectElement for ReplyView<'a> {

@@ -43,7 +43,7 @@ transport's key is `^[a-z][A-Za-z0-9]*$`, not folded.
 **What the Rust side holds to build on.** Its descriptors carry no service type, and `ServiceServer`
 refuses a descriptor that is not `Arc::ptr_eq` to its own (`crates/bead/src/service.rs`); a
 resolver is `ResolverCallback<Req, Res>`, an `Arc<dyn Fn(…) -> BoxFuture<…>>`
-(`service/manager.rs`). `bead-protobuf` holds the `proto` codec on Buffa 0.9.2, and
+(`service/manager.rs`). `bead-protobuf` holds the `proto` codec on Buffa 0.10.0, and
 `bead-protobuf-build`'s `config_of` sets Buffa's generator as the codec reads a message: views,
 vtable reflection, unknown fields, `MessageSet`, and each repeated or map field of a closed enum
 opened (`open_enums_in(opened_of(…))`).
@@ -53,7 +53,7 @@ opened (`open_enums_in(opened_of(…))`).
 - **The Cargo Book, "Build Scripts"**: a build script writes into `OUT_DIR` and runs on every
   machine that builds the crate, docs.rs and an offline build among them. A build script that ran
   beadc would need Node or a container at every `cargo build`; Bead's code is committed.
-- **Buffa's two modes** (`buffa-build` 0.9.2): a build script into `OUT_DIR`, or checked-in code,
+- **Buffa's two modes** (`buffa-build` 0.10.0): a build script into `OUT_DIR`, or checked-in code,
   which it prefers ("Prefer running `buf generate` with the `protoc-gen-buffa` plugin and checking
   in the generated code"), its tree rooted at the `include_file("mod.rs")` it names. Buffa's
   checked-in tree, mounted out of line as `pub mod messages;` under one `#[allow]`, is clean under
@@ -62,7 +62,7 @@ opened (`open_enums_in(opened_of(…))`).
 - **`buffa-codegen`'s `ALLOW_LINTS`**: Buffa allows on its own modules what its code trips,
   `dead_code` among them, written on each package's module with `use super::*;`.
 - **Buffa's `__private`**: "Not part of the public API. These items may change or disappear in any
-  release" (`buffa` 0.9.2), and the generated messages name it, so committed code and its runtime
+  release" (`buffa` 0.10.0), and the generated messages name it, so committed code and its runtime
   are held to one version.
 - **The protobuf plugin protocol** (`google/protobuf/compiler/plugin.proto`): a plugin reads one
   `CodeGeneratorRequest` and writes one `CodeGeneratorResponse`, so beadc can hand
@@ -80,15 +80,16 @@ opened (`open_enums_in(opened_of(…))`).
   `text_direction_codepoint_in_comment` (CVE-2021-42574).
 - **SemVer 2.0.0 §4**: before 1.0.0 a minor may break.
 
-**`protoc-gen-buffa` 0.9.2, run as beadc runs it.** Its release's binaries are listed with their
+**`protoc-gen-buffa` 0.10.0, run as beadc runs it.** Its release's binaries are listed with their
 sha256 in its `checksums-sha256.txt`, each signed keylessly (cosign, identity
-`https://github.com/anthropics/buffa/.github/workflows/release.yml@refs/tags/v0.9.2`, issuer
+`https://github.com/anthropics/buffa/.github/workflows/release.yml@refs/tags/v0.10.0`, issuer
 `https://token.actions.githubusercontent.com`) and attested by SLSA provenance. Handed a
 `CodeGeneratorRequest` over buf's set stripped as beadc strips it for protoc, with
 `views=true,reflect_mode=vtable,unknown_fields=true,allow_message_set=true`, it writes every file
-byte for byte as Buffa's checked-in mode through `config_of` writes it over the same set, for
-`examples/hello` and for `spec/validations.proto`: both start from `CodeGenConfig::default()`, no
-default differs, and `open_enums_in` holds on `bead-protobuf`'s own test set. It writes no module
+byte for byte as Buffa's checked-in mode through `config_of` writes it over the same set, as
+`bead-goldens`' parity test holds for each golden of `messages: generate`: both start from
+`CodeGenConfig::default()`, no default differs, and `open_enums_in` holds on `bead-protobuf`'s own
+test set. It writes no module
 root (`protoc-gen-buffa-packaging`, a second binary, writes one). Stripping leaves protovalidate's
 and `google.api`'s files in the set each message embeds, `FILE_DESCRIPTOR_SET_BYTES`, 74 KB of it
 for `hello`. A protoc run on the sources, or under `--descriptor_set_in`, embeds another set,
@@ -117,8 +118,8 @@ source-retention options or the import closure alone.
   rule in the same output.
 - **An owned `serde_json::Value` for a violation's value**: a deep copy of a peer's string or list
   at each violation, held or counted, and `serde_json` a dependency of every application.
-- **`#[expect(deprecated)]` item by item**: unfulfilled where Buffa marks nothing, and on any item
-  whose deprecated use a later change removes.
+- **`#[expect(deprecated)]` item by item**: unfulfilled on an item that names nothing marked, a
+  message Buffa never marks among them, and on any item whose deprecated use a later change removes.
 - **`HelloProcedures::new()` in each shell**: a descriptor of one shell refused at run time by a
   layer built over another, and a `procedures()` member neither other side has.
 - **The Rust runtime's counter from 1**: the two runtimes' numbers move together, each given a
@@ -168,7 +169,7 @@ pub mod messages; // generate: messages/mod.rs, Buffa's tree as committed
     unreachable_pub,
     clippy::struct_field_names,
     clippy::type_complexity,
-    reason = "an application uses the classes of its own side alone and mounts them where it will, beadc's code names what it marks deprecated, a record's fields are its procedures' names, and a descriptor's type names each of its codecs by its whole path"
+    reason = "an application uses the classes of its own side alone and mounts them where it will, beadc's code names what it or Buffa marks deprecated, a record's fields are its procedures' names, and a descriptor's type names each of its codecs by its whole path"
 )]
 pub mod services {
     //! Each package's services, a module a package.
@@ -222,7 +223,7 @@ pub mod bead_served {
   Buffa's files keep Buffa's `// @generated by buffa-codegen. DO NOT EDIT.`.
 - **The two `allow`s on Bead's roots** are the one exception beadc writes on its own code:
   `dead_code`, since a binary that serves one service never calls its client; `deprecated`, the
-  file's own uses of what it marks, a consumer's uses reported at the consumer's site;
+  file's own uses of what it or Buffa marks, a consumer's uses reported at the consumer's site;
   `unreachable_pub`, since an application mounts the tree privately or publicly as it will;
   `clippy::struct_field_names`, since a record's fields are its procedures' names, which may share a
   word; `clippy::type_complexity`, since a descriptor's type names each of its codecs by its whole
@@ -234,7 +235,7 @@ pub mod bead_served {
 - **Bead's code is beadc's, committed and golden-tested**, as on the other two sides: only beadc
   reads a blueprint ([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s
   one front end).
-- **`messages: generate`**, the default: beadc runs **`protoc-gen-buffa` 0.9.2, pinned** as protoc
+- **`messages: generate`**, the default: beadc runs **`protoc-gen-buffa` 0.10.0, pinned** as protoc
   is, handing it a `CodeGeneratorRequest` itself, no protoc run, over the set it hands protoc for
   the C# target, buf's set with protovalidate's options and `google.api.http` taken out unless the
   output keeps them, built once for both targets. **beadc prunes the request's files** to those the
@@ -251,8 +252,8 @@ pub mod bead_served {
   they stay in the set the external C# half compiles with its own protoc. beadc writes no
   binary set into an output.
 - **One Buffa**: `bead-protobuf` and `bead-protobuf-build` require Buffa's crates exactly,
-  `=0.9.2`, so an application's lock never moves Buffa apart from Bead; the header's line is
-  `// Messages: protoc-gen-buffa 0.9.2, for buffa =0.9.2.` The plugin's pin,
+  `=0.10.0`, so an application's lock never moves Buffa apart from Bead; the header's line is
+  `// Messages: protoc-gen-buffa 0.10.0, for buffa =0.10.0.` The plugin's pin,
   `builder/protoc-gen-buffa.json`, its version and each platform's sha256, which
   `builder/tools/fetch-protoc-gen-buffa.mjs` checks before it runs the binary, is held to that
   requirement by a test; an upgrade moves both in one change. `BEADC_PROTOC_GEN_BUFFA` names
@@ -358,9 +359,12 @@ parameters, and the core's `resolver_of` makes its callback
   `hello.v1.HelloServer` beside a service `Hello` of `hello.v1`), which would be one name of one
   module.
 - **Buffa's names, repeated in beadc** for the paths its shells write and for `messages/mod.rs`:
-  `escape_mod_ident`, `to_snake_case` for a nested type's module with its collision overrides,
-  `package_to_filename`, `generate_module_tree`. The goldens, compiled against Buffa's output, and
-  the parity test hold them.
+  `escape_mod_ident`; `escape_type_name`, a keyword's or a primitive's type with `_` after it,
+  `Self_`, `bool_`; `to_snake_case` for a nested type's module, deconflicted in its scope, a
+  package's or a message's, against the reserved names and the scope's own types
+  (`deconflict_modules`), its oneofs' enums under `__buffa::oneof` through the same modules;
+  `package_to_filename`; `generate_module_tree`. The goldens, compiled against Buffa's output, the
+  names fixture's among them, and the parity test hold them.
 - **Rules' names**: `rules_of_<message>`, a message's local name in snake case, numbered on a
   collision within its package's file (`_2`), as the TypeScript target numbers `$2` and the C# one
   `Rules2`; private to the module.
@@ -377,8 +381,12 @@ parameters, and the core's `resolver_of` makes its callback
   `HelloWindows`, a failure's constant; for a service, every type. The file's own uses are silenced
   by `services`' `allow(deprecated)`, as C#'s file-wide `#pragma` silences them, never by an
   `#[expect]`, which fails where nothing is met.
-- **protobuf's own deprecations**: Buffa 0.9.2 marks none, so beadc writes nothing for them, a row
-  of the matrix; and rustc's `deprecated` is one lint for every library, with no id of Bead's, a
+- **protobuf's own deprecations** are Buffa's to mark, and beadc writes nothing for them: Buffa marks
+  a field, a oneof's member and an enum value with `#[deprecated]`, as protoc-gen-es and protoc's C#
+  generator mark theirs, and allows the lint on its own code that names them; it never marks a
+  whole message or enum, a row of the matrix. A validator's use of a field Buffa marks is silenced
+  by `services`' `allow(deprecated)`, as beadc's own marks are; the validations fixture's rules on
+  such a field hold it. rustc's `deprecated` is one lint for every library, with no id of Bead's, a
   row.
 
 ### The validators' runtime
@@ -511,9 +519,9 @@ builds it. `generate --check` holds the files, as it holds the other sides'.
 
 ## Consequences
 
-- **One more pinned binary in beadc's image**, `protoc-gen-buffa`, about 4.8 MB on amd64 and 4.1 MB
+- **One more pinned binary in beadc's image**, `protoc-gen-buffa`, about 5.2 MB on amd64 and 4.4 MB
   on arm64, its sum checked before it runs, its licence beside protoc's.
-- **Buffa is required exactly**, `=0.9.2`: a Buffa patch release asks for a Bead release, which
+- **Buffa is required exactly**, `=0.10.0`: a Buffa patch release asks for a Bead release, which
   moves the plugin's pin and the requirement in one change.
 - **Committed messages**: about 240 KB for `hello`'s, about 0.9 MB for `spec/validations.proto`'s,
   which `crates/bead-protobuf/tests/generated/` holds as each side holds its validators of that

@@ -621,16 +621,11 @@ A request that breaks its rules never gets here. The server has already answered
 ### The host
 
 `WebSocketServer` is a Bead server and its WebSocket transport together. It runs its own Kestrel server on
-its own port, apart from any ASP.NET Core application you have. Three things to set up:
+its own port, apart from the ASP.NET Core app that serves `/metrics`. The app runs the Bead listener as an
+`IHostedService`. The host starts the listener and stops it on shutdown.
 
-- `Origins` lists the pages that may connect, besides those of the server's own origin. A browser from any
-  other origin gets a 403. A client outside a browser sends no origin and is not concerned.
-- Bead opens no port for its metrics, so this host serves them at `/metrics` from a small ASP.NET Core
-  application.
-- A signal is yours to hear. The program listens for SIGINT, which Ctrl-C sends, and SIGTERM from before the
-  start, and stops the server on either. Bead's server leaves signals alone: with no handler, one ends the
-  process at once and cuts its connections. ASP.NET Core's host takes both for itself, so the metrics'
-  application is given a `QuietLifetime`, which leaves them to the program.
+`Origins` lists the pages that may connect, besides those of the server's own origin. A browser from any
+other origin gets a 403. A client outside a browser sends no origin.
 
 `ErrorLine.Of` gives an error's message as one line, with nothing in it that acts on your terminal.
 
@@ -640,7 +635,6 @@ The transport also limits the size and the pace of what a connection sends. The 
 `dotnet/Program.cs`:
 
 ```csharp
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Bead;
 using Bead.Transport.WebSockets;
@@ -655,18 +649,13 @@ using Station.V1;
 using StationHost;
 using StationHost.Resolvers;
 
-// StationService over WebSocket on 127.0.0.1, and its metrics on /metrics, a port apart: its first
-// line on the standard output says both ports, {"port":n,"metrics":m}; it serves until SIGINT or
-// SIGTERM. `dotnet run -- 8080` serves on 8080, no argument on any free port.
-
-// * the run: its last error a line, and exit 1
 try
 {
     var port = args.Length > 0 ? ushort.Parse(args[0], System.Globalization.CultureInfo.InvariantCulture) : (ushort)0;
 
     var metrics = new MetricsRegistry();
 
-    var server = new WebSocketServer<string>(new WebSocketServerOptions
+    await using var server = new WebSocketServer<string>(new WebSocketServerOptions
     {
         Server = new ServerOptions { MetricsRegistry = metrics },
         Transport = new WebSocketTransportServerOptions
@@ -697,16 +686,21 @@ try
     station.On(StationResolversOf.Of(dependencies, station.Outbound));
     station.Offer(server);
 
-    // * Bead opens no port for its metrics: the application serves the registry's text where it likes
+    var listener = new StationSocket(server.Transport, new TransportServerStartOptions
+    {
+        Address = "127.0.0.1",
+        Port = port,
+        FindOpenPort = port == 0,
+    });
     var builder = WebApplication.CreateSlimBuilder();
-
     builder.WebHost.UseUrls("http://127.0.0.1:0");
-    // its first line on the standard output is the ports', not the host's log
     builder.Logging.ClearProviders();
-    builder.Services.AddSingleton<IHostLifetime, QuietLifetime>();
+    builder.Services.AddHostedService(_ =>
+    {
+        return listener;
+    });
 
-    var application = builder.Build();
-
+    await using var application = builder.Build();
     application.MapGet("/metrics", () =>
     {
         var exposition = metrics.Exposition();
@@ -714,70 +708,42 @@ try
         return Results.Text(exposition.Text, exposition.ContentType);
     });
 
-    // * SIGINT and SIGTERM, each heard from here on, the start among it
-    var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    void Hear(PosixSignalContext context)
+    try
     {
-        context.Cancel = true;
-        stopping.TrySetResult();
-    }
-
-    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Hear);
-    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Hear);
-
-    async Task Serve()
-    {
-        var address = await server.Transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", Port = port, FindOpenPort = port == 0 });
-
         await application.StartAsync();
-
-        var metricsPort = new Uri(application.Urls.First()).Port;
-
-        Console.Out.Write($"{JsonSerializer.Serialize(new Dictionary<string, int> { ["port"] = address.Port, ["metrics"] = metricsPort })}\n");
-        await stopping.Task;
     }
-
-    // the server is stopped even where the metrics' application fails to
-    async Task Stop()
+    catch (OperationCanceledException) when (application.Lifetime.ApplicationStopping.IsCancellationRequested)
     {
-        try
-        {
-            await application.StopAsync();
-        }
-        finally
-        {
-            await server.DisposeAsync();
-        }
+        return;
     }
 
-    // ! the first of the two: a signal amid the start waits for nothing
-    var ended = await Task.WhenAny(Serve(), stopping.Task);
-
-    // * stopped after a start that failed too, whose reason comes before the stop's
-    var stopped = Stop();
-
-    await Task.WhenAny(stopped);
-    await ended;
-    await stopped;
+    var metricsPort = new Uri(application.Urls.First()).Port;
+    Console.Out.WriteLine(JsonSerializer.Serialize(new { port = listener.Port, metrics = metricsPort }));
+    await application.WaitForShutdownAsync();
 }
 catch (Exception exception)
 {
-    Console.Error.Write($"server: {ErrorLine.Of(exception)}\n");
+    Console.Error.WriteLine($"server: {ErrorLine.Of(exception)}");
     Environment.ExitCode = 1;
 }
 
-// in place of the lifetime ASP.NET Core gives a host, which would take the program's signals
-internal sealed class QuietLifetime : IHostLifetime
+/// <summary>Runs the Bead listener with the ASP.NET Core host.</summary>
+internal sealed class StationSocket(WebSocketTransportServer transport, TransportServerStartOptions options) : IHostedService
 {
-    public Task WaitForStartAsync(CancellationToken cancellationToken)
+    /// <summary>The port assigned at startup.</summary>
+    public int Port { get; private set; }
+
+    /// <inheritdoc />
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
-        return Task.CompletedTask;
+        var address = await transport.Start(options with { CancellationToken = cancellationToken });
+        Port = address.Port;
     }
 
+    /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        return Task.CompletedTask;
+        return transport.Stop();
     }
 }
 ```
@@ -798,9 +764,11 @@ metrics port is any free one:
 {"port":8080,"metrics":49325}
 ```
 
-It runs until Ctrl-C or SIGTERM. It then closes each connection with 1001, going away, waits up to 5 seconds
-for a client that does not answer, and exits 0. If it cannot start, say because the port is taken, it prints
-why on its standard error and exits 1.
+The ASP.NET Core host handles Ctrl-C and, on Linux, SIGTERM. On shutdown it stops the Bead listener.
+The listener closes each connection with code 1001 (going away) and waits up to 5 seconds for a client
+to answer the close. A call still waiting for its answer when the connection closes fails on the client.
+The program exits 0 after shutdown. If it cannot start, for example because the port is taken, it prints
+the error on one line to standard error and exits 1.
 
 ## 7. Write the TypeScript client
 
