@@ -2389,8 +2389,7 @@ impl ServerInner {
         let writing = state
             .drawn
             .get(&connection)
-            .map(|drawn| Arc::clone(&drawn.writing))
-            .unwrap_or_default();
+            .map_or_else(Arc::default, |drawn| Arc::clone(&drawn.writing));
         let entered = Arc::clone(&writing);
         let pace = SendPace::new(
             SendPaceHooks {
