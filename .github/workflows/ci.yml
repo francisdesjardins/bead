@@ -501,7 +501,7 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # 1.99.1, its components, clippy, rustfmt and llvm-tools, and its target
+      # 1.101.0, its components, clippy, rustfmt and llvm-tools, and its target
       # wasm32-unknown-unknown, as rust-toolchain.toml names them
       - run: rustup toolchain install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -601,7 +601,7 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # 1.99.1, its components and its target wasm32-unknown-unknown, as rust-toolchain.toml names
+      # 1.101.0, its components and its target wasm32-unknown-unknown, as rust-toolchain.toml names
       # them
       - run: rustup toolchain install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -891,7 +891,7 @@ jobs:
         working-directory: implementations/typescript
       - name: Mosquitto 2.1.4 by its digest, a password drawn for this run
         run: node tools/mqtt-broker.mjs start --github-env
-      # 1.99.1 and its components, as rust-toolchain.toml names them
+      # 1.101.0 and its components, as rust-toolchain.toml names them
       - run: rustup toolchain install
         working-directory: implementations/rust
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1300,7 +1300,7 @@ jobs:
         working-directory: examples/hello/dotnet
         env:
           CI: true
-      # 1.99.1, hello's pin and the Rust side's, with the components the side's rust-toolchain.toml
+      # 1.101.0, hello's pin and the Rust side's, with the components the side's rust-toolchain.toml
       # names: the external half, under the side's folder, is built by that file
       - if: matrix.rust
         run: rustup toolchain install
@@ -1398,7 +1398,7 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: implementations/dotnet/global.json
-      # 1.99.1 and its clippy, as the Rust side's rust-toolchain.toml names them; the projects,
+      # 1.101.0 and its clippy, as the Rust side's rust-toolchain.toml names them; the projects,
       # outside the repository, take it by RUSTUP_TOOLCHAIN, which check-init sets from the same file
       - if: matrix.sides
         run: rustup toolchain install
@@ -1518,7 +1518,7 @@ jobs:
       - name: The C# testee's format
         working-directory: implementations/dotnet/tools/Bead.ProtobufConformance
         run: dotnet format Bead.ProtobufConformance.csproj --verify-no-changes --exclude Generated
-      # 1.99.1, as implementations/rust/rust-toolchain.toml names it
+      # 1.101.0, as implementations/rust/rust-toolchain.toml names it
       - run: rustup toolchain install
         working-directory: implementations/rust
       # the registry and the Rust testee's build, by its own lock and the toolchain
@@ -1602,7 +1602,7 @@ jobs:
       - name: The C# testee's format
         working-directory: implementations/dotnet/tools/Bead.ProtovalidateDifferential
         run: dotnet format Bead.ProtovalidateDifferential.csproj --verify-no-changes --exclude Generated
-      # 1.99.1, as implementations/rust/rust-toolchain.toml names it
+      # 1.101.0, as implementations/rust/rust-toolchain.toml names it
       - run: rustup toolchain install
         working-directory: implementations/rust
       # the registry and the Rust testee's build, by its own lock and the toolchain

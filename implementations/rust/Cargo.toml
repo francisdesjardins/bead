@@ -14,7 +14,7 @@ exclude = ["fuzz", "tools/protobuf-conformance"]
 version = "0.22.1"
 edition = "2024"
 # the floor is the pin, rust-toolchain.toml's
-rust-version = "1.99.1"
+rust-version = "1.101.0"
 license = "Apache-2.0"
 repository = "https://github.com/francisdesjardins/bead"
 readme = "README.md"
@@ -114,6 +114,9 @@ all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
 cargo = { level = "deny", priority = -1 }
+# pedantic lints allowed, each with its reason
+# A contract says that an item is deprecated without giving the version it was deprecated in.
+deprecated_attributes_without_since = { level = "allow", priority = 1 }
 # nursery lints allowed, each with its reason
 # rustc's unreachable_pub asks pub(crate) of an item a private module offers the crate; this one
 # asks pub of the same item, so no visibility passes both: rustc's form is kept

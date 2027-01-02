@@ -126,7 +126,7 @@ Each implementation keeps its own toolchain and runs from its own folder. All th
 
 ## Build it and run its tests
 
-With Node 24.9, the .NET 10 SDK or Rust 1.99.1, depending on the side:
+With Node 24.9, the .NET 10 SDK or Rust 1.101.0, depending on the side:
 
 ```sh
 (cd builder && yarn install --immutable)

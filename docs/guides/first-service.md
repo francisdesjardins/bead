@@ -176,7 +176,7 @@ The steps are the same, each project in a folder of its own, and its `BEADC-TODO
 - C#: `--language csharp`, with the .NET 10 SDK. NuGet cannot install from a release's address, so
   `BEADC-TODO.md` has you download three packages into `bead-release/` and check them first. Commit that
   folder and `packages.lock.json`.
-- Rust: `--language rust`, with Rust 1.99.1 or later. Cargo downloads Bead for you, by its release's Git tag.
+- Rust: `--language rust`, with Rust 1.101.0 or later. Cargo downloads Bead for you, by its release's Git tag.
   Commit `Cargo.lock`.
 
 ## Where to go next
