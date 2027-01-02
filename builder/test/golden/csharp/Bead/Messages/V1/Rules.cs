@@ -26,7 +26,7 @@ namespace Bead.Messages.V1 {
           string.Concat(
             "ChxiZWFkL21lc3NhZ2VzL3YxL3J1bGVzLnByb3RvEhBiZWFkLm1lc3NhZ2Vz",
             "LnYxGhJiZWFkL29wdGlvbnMucHJvdG8aHmdvb2dsZS9wcm90b2J1Zi93cmFw",
-            "cGVycy5wcm90byK2BAoGTWVtYmVyEhIKBG5hbWUYASABKAlSBG5hbWUSOAoI",
+            "cGVycy5wcm90byLwBAoGTWVtYmVyEhIKBG5hbWUYASABKAlSBG5hbWUSOAoI",
             "bmlja25hbWUYAiABKAsyHC5nb29nbGUucHJvdG9idWYuU3RyaW5nVmFsdWVS",
             "CG5pY2tuYW1lEhAKA2FnZRgDIAEoBVIDYWdlEhQKBXNjb3JlGAQgASgBUgVz",
             "Y29yZRItCgVsZXZlbBgFIAEoDjIXLmJlYWQubWVzc2FnZXMudjEuTGV2ZWxS",
@@ -35,19 +35,21 @@ namespace Bead.Messages.V1 {
             "CgVwaG90bxgIIAEoDFIFcGhvdG8SFAoFZW1haWwYCSABKAlSBWVtYWlsEhQK",
             "BXBob25lGAogASgJUgVwaG9uZRIzCgdhZGRyZXNzGAsgASgLMhkuYmVhZC5t",
             "ZXNzYWdlcy52MS5BZGRyZXNzUgdhZGRyZXNzEhQKBGNhcmQYDCABKAlIAFIE",
-            "Y2FyZBIaCgdhY2NvdW50GA0gASgESABSB2FjY291bnQSGQoFbW90dG8YDiAB",
-            "KAlIAVIFbW90dG+IAQEaIQoHUmVjZWlwdBIWCgZudW1iZXIYASABKANSBm51",
-            "bWJlcho5CgtMYWJlbHNFbnRyeRIQCgNrZXkYASABKAlSA2tleRIUCgV2YWx1",
-            "ZRgCIAEoA1IFdmFsdWU6AjgBQgkKB3BheW1lbnRCCAoGX21vdHRvIiMKB0Fk",
-            "ZHJlc3MSGAoHY291bnRyeRgBIAEoCVIHY291bnRyeSo/CgVMZXZlbBIVChFM",
-            "RVZFTF9VTlNQRUNJRklFRBAAEg8KC0xFVkVMX0JBU0lDEAESDgoKTEVWRUxf",
-            "R09MRBACMmsKD1JlZ2lzdHJ5U2VydmljZRJOCghSZWdpc3RlchIYLmJlYWQu",
-            "bWVzc2FnZXMudjEuTWVtYmVyGiAuYmVhZC5tZXNzYWdlcy52MS5NZW1iZXIu",
-            "UmVjZWlwdCIGosgcAggBGgiiyBwECAQQAUIIosgcBAoCCgBiBnByb3RvMw=="));
+            "Y2FyZBIaCgdhY2NvdW50GA0gASgESABSB2FjY291bnQSHAoGY2hlcXVlGBAg",
+            "ASgJQgIYAUgAUgZjaGVxdWUSGQoFbW90dG8YDiABKAlIAVIFbW90dG+IAQES",
+            "GgoGaGFuZGxlGA8gASgJQgIYAVIGaGFuZGxlGiEKB1JlY2VpcHQSFgoGbnVt",
+            "YmVyGAEgASgDUgZudW1iZXIaOQoLTGFiZWxzRW50cnkSEAoDa2V5GAEgASgJ",
+            "UgNrZXkSFAoFdmFsdWUYAiABKANSBXZhbHVlOgI4AUIJCgdwYXltZW50QggK",
+            "Bl9tb3R0byIjCgdBZGRyZXNzEhgKB2NvdW50cnkYASABKAlSB2NvdW50cnkq",
+            "VQoFTGV2ZWwSFQoRTEVWRUxfVU5TUEVDSUZJRUQQABIPCgtMRVZFTF9CQVNJ",
+            "QxABEg4KCkxFVkVMX0dPTEQQAhIUCgxMRVZFTF9TSUxWRVIQAxoCCAEyawoP",
+            "UmVnaXN0cnlTZXJ2aWNlEk4KCFJlZ2lzdGVyEhguYmVhZC5tZXNzYWdlcy52",
+            "MS5NZW1iZXIaIC5iZWFkLm1lc3NhZ2VzLnYxLk1lbWJlci5SZWNlaXB0Igai",
+            "yBwCCAEaCKLIHAQIBBABQgiiyBwECgIKAGIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.WrappersReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Bead.Messages.V1.Level), }, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Member), global::Bead.Messages.V1.Member.Parser, new[]{ "Name", "Nickname", "Age", "Score", "Level", "Tags", "Labels", "Photo", "Email", "Phone", "Address", "Card", "Account", "Motto" }, new[]{ "Payment", "Motto" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Member.Types.Receipt), global::Bead.Messages.V1.Member.Types.Receipt.Parser, new[]{ "Number" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Member), global::Bead.Messages.V1.Member.Parser, new[]{ "Name", "Nickname", "Age", "Score", "Level", "Tags", "Labels", "Photo", "Email", "Phone", "Address", "Card", "Account", "Cheque", "Motto", "Handle" }, new[]{ "Payment", "Motto" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Member.Types.Receipt), global::Bead.Messages.V1.Member.Types.Receipt.Parser, new[]{ "Number" }, null, null, null, null),
             null, }),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Messages.V1.Address), global::Bead.Messages.V1.Address.Parser, new[]{ "Country" }, null, null, null, null)
           }));
@@ -63,6 +65,11 @@ namespace Bead.Messages.V1 {
     [pbr::OriginalName("LEVEL_UNSPECIFIED")] Unspecified = 0,
     [pbr::OriginalName("LEVEL_BASIC")] Basic = 1,
     [pbr::OriginalName("LEVEL_GOLD")] Gold = 2,
+    /// <summary>
+    /// A level no longer given, which protobuf deprecates: the rule still takes it.
+    /// </summary>
+    [global::System.ObsoleteAttribute]
+    [pbr::OriginalName("LEVEL_SILVER")] Silver = 3,
   }
 
   #endregion
@@ -118,12 +125,16 @@ namespace Bead.Messages.V1 {
       phone_ = other.phone_;
       address_ = other.address_ != null ? other.address_.Clone() : null;
       motto_ = other.motto_;
+      handle_ = other.handle_;
       switch (other.PaymentCase) {
         case PaymentOneofCase.Card:
           Card = other.Card;
           break;
         case PaymentOneofCase.Account:
           Account = other.Account;
+          break;
+        case PaymentOneofCase.Cheque:
+          Cheque = other.Cheque;
           break;
       }
 
@@ -360,6 +371,38 @@ namespace Bead.Messages.V1 {
       }
     }
 
+    /// <summary>Field number for the "cheque" field.</summary>
+    public const int ChequeFieldNumber = 16;
+    /// <summary>
+    /// A cheque's number, which protobuf deprecates: its rule still judges it.
+    /// </summary>
+    [global::System.ObsoleteAttribute]
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public string Cheque {
+      get { return HasCheque ? (string) payment_ : ""; }
+      set {
+        payment_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+        paymentCase_ = PaymentOneofCase.Cheque;
+      }
+    }
+    /// <summary>Gets whether the "cheque" field is set</summary>
+    [global::System.ObsoleteAttribute]
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool HasCheque {
+      get { return paymentCase_ == PaymentOneofCase.Cheque; }
+    }
+    /// <summary> Clears the value of the oneof if it's currently set to "cheque" </summary>
+    [global::System.ObsoleteAttribute]
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void ClearCheque() {
+      if (HasCheque) {
+        ClearPayment();
+      }
+    }
+
     /// <summary>Field number for the "motto" field.</summary>
     public const int MottoFieldNumber = 14;
     private readonly static string MottoDefaultValue = "";
@@ -389,12 +432,29 @@ namespace Bead.Messages.V1 {
       motto_ = null;
     }
 
+    /// <summary>Field number for the "handle" field.</summary>
+    public const int HandleFieldNumber = 15;
+    private string handle_ = "";
+    /// <summary>
+    /// A handle it went by, which protobuf deprecates: its rule still judges it.
+    /// </summary>
+    [global::System.ObsoleteAttribute]
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public string Handle {
+      get { return handle_; }
+      set {
+        handle_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+      }
+    }
+
     private object payment_;
     /// <summary>Enum of possible cases for the "payment" oneof.</summary>
     public enum PaymentOneofCase {
       None = 0,
       Card = 12,
       Account = 13,
+      Cheque = 16,
     }
     private PaymentOneofCase paymentCase_ = PaymentOneofCase.None;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -438,7 +498,9 @@ namespace Bead.Messages.V1 {
       if (!object.Equals(Address, other.Address)) return false;
       if (Card != other.Card) return false;
       if (Account != other.Account) return false;
+      if (Cheque != other.Cheque) return false;
       if (Motto != other.Motto) return false;
+      if (Handle != other.Handle) return false;
       if (PaymentCase != other.PaymentCase) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
@@ -460,7 +522,9 @@ namespace Bead.Messages.V1 {
       if (address_ != null) hash ^= Address.GetHashCode();
       if (HasCard) hash ^= Card.GetHashCode();
       if (HasAccount) hash ^= Account.GetHashCode();
+      if (HasCheque) hash ^= Cheque.GetHashCode();
       if (HasMotto) hash ^= Motto.GetHashCode();
+      if (Handle.Length != 0) hash ^= Handle.GetHashCode();
       hash ^= (int) paymentCase_;
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
@@ -529,6 +593,14 @@ namespace Bead.Messages.V1 {
         output.WriteRawTag(114);
         output.WriteString(Motto);
       }
+      if (Handle.Length != 0) {
+        output.WriteRawTag(122);
+        output.WriteString(Handle);
+      }
+      if (HasCheque) {
+        output.WriteRawTag(130, 1);
+        output.WriteString(Cheque);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -588,6 +660,14 @@ namespace Bead.Messages.V1 {
         output.WriteRawTag(114);
         output.WriteString(Motto);
       }
+      if (Handle.Length != 0) {
+        output.WriteRawTag(122);
+        output.WriteString(Handle);
+      }
+      if (HasCheque) {
+        output.WriteRawTag(130, 1);
+        output.WriteString(Cheque);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -633,8 +713,14 @@ namespace Bead.Messages.V1 {
       if (HasAccount) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(Account);
       }
+      if (HasCheque) {
+        size += 2 + pb::CodedOutputStream.ComputeStringSize(Cheque);
+      }
       if (HasMotto) {
         size += 1 + pb::CodedOutputStream.ComputeStringSize(Motto);
+      }
+      if (Handle.Length != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeStringSize(Handle);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -685,12 +771,18 @@ namespace Bead.Messages.V1 {
       if (other.HasMotto) {
         Motto = other.Motto;
       }
+      if (other.Handle.Length != 0) {
+        Handle = other.Handle;
+      }
       switch (other.PaymentCase) {
         case PaymentOneofCase.Card:
           Card = other.Card;
           break;
         case PaymentOneofCase.Account:
           Account = other.Account;
+          break;
+        case PaymentOneofCase.Cheque:
+          Cheque = other.Cheque;
           break;
       }
 
@@ -775,6 +867,14 @@ namespace Bead.Messages.V1 {
             Motto = input.ReadString();
             break;
           }
+          case 122: {
+            Handle = input.ReadString();
+            break;
+          }
+          case 130: {
+            Cheque = input.ReadString();
+            break;
+          }
         }
       }
     #endif
@@ -854,6 +954,14 @@ namespace Bead.Messages.V1 {
           }
           case 114: {
             Motto = input.ReadString();
+            break;
+          }
+          case 122: {
+            Handle = input.ReadString();
+            break;
+          }
+          case 130: {
+            Cheque = input.ReadString();
             break;
           }
         }

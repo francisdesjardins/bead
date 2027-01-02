@@ -438,7 +438,7 @@ required walks have a twin each, bounded.
 ## Consequences
 
 **The tests of every side depend on a protobuf library**: on every side its stock one (spec 17.9):
-protobuf-es, Google.Protobuf, and Buffa 0.9.2, which meets the five criteria
+protobuf-es, Google.Protobuf, and Buffa 0.10.0, which meets the five criteria
 [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md) holds a library
 to. The TypeScript side's lockfile holds `@bufbuild/protobuf`, `@bufbuild/protoc-gen-es` and
 `@bufbuild/buf`, which carries a binary per platform and runs under the repository's Yarn with its

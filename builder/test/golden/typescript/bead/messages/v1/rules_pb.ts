@@ -12,7 +12,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file bead/messages/v1/rules.proto.
  */
 export const file_bead_messages_v1_rules: GenFile = /*@__PURE__*/
-  fileDesc("ChxiZWFkL21lc3NhZ2VzL3YxL3J1bGVzLnByb3RvEhBiZWFkLm1lc3NhZ2VzLnYxIr0DCgZNZW1iZXISDAoEbmFtZRgBIAEoCRIuCghuaWNrbmFtZRgCIAEoCzIcLmdvb2dsZS5wcm90b2J1Zi5TdHJpbmdWYWx1ZRILCgNhZ2UYAyABKAUSDQoFc2NvcmUYBCABKAESJgoFbGV2ZWwYBSABKA4yFy5iZWFkLm1lc3NhZ2VzLnYxLkxldmVsEgwKBHRhZ3MYBiADKAkSNAoGbGFiZWxzGAcgAygLMiQuYmVhZC5tZXNzYWdlcy52MS5NZW1iZXIuTGFiZWxzRW50cnkSDQoFcGhvdG8YCCABKAwSDQoFZW1haWwYCSABKAkSDQoFcGhvbmUYCiABKAkSKgoHYWRkcmVzcxgLIAEoCzIZLmJlYWQubWVzc2FnZXMudjEuQWRkcmVzcxIOCgRjYXJkGAwgASgJSAASEQoHYWNjb3VudBgNIAEoBEgAEhIKBW1vdHRvGA4gASgJSAGIAQEaGQoHUmVjZWlwdBIOCgZudW1iZXIYASABKAMaLQoLTGFiZWxzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4AUIJCgdwYXltZW50QggKBl9tb3R0byIaCgdBZGRyZXNzEg8KB2NvdW50cnkYASABKAkqPwoFTGV2ZWwSFQoRTEVWRUxfVU5TUEVDSUZJRUQQABIPCgtMRVZFTF9CQVNJQxABEg4KCkxFVkVMX0dPTEQQAjJrCg9SZWdpc3RyeVNlcnZpY2USTgoIUmVnaXN0ZXISGC5iZWFkLm1lc3NhZ2VzLnYxLk1lbWJlchogLmJlYWQubWVzc2FnZXMudjEuTWVtYmVyLlJlY2VpcHQiBqLIHAIIARoIosgcBAgEEAFCCKLIHAQKAgoAYgZwcm90bzM", [file_bead_options, file_google_protobuf_wrappers]);
+  fileDesc("ChxiZWFkL21lc3NhZ2VzL3YxL3J1bGVzLnByb3RvEhBiZWFkLm1lc3NhZ2VzLnYxIucDCgZNZW1iZXISDAoEbmFtZRgBIAEoCRIuCghuaWNrbmFtZRgCIAEoCzIcLmdvb2dsZS5wcm90b2J1Zi5TdHJpbmdWYWx1ZRILCgNhZ2UYAyABKAUSDQoFc2NvcmUYBCABKAESJgoFbGV2ZWwYBSABKA4yFy5iZWFkLm1lc3NhZ2VzLnYxLkxldmVsEgwKBHRhZ3MYBiADKAkSNAoGbGFiZWxzGAcgAygLMiQuYmVhZC5tZXNzYWdlcy52MS5NZW1iZXIuTGFiZWxzRW50cnkSDQoFcGhvdG8YCCABKAwSDQoFZW1haWwYCSABKAkSDQoFcGhvbmUYCiABKAkSKgoHYWRkcmVzcxgLIAEoCzIZLmJlYWQubWVzc2FnZXMudjEuQWRkcmVzcxIOCgRjYXJkGAwgASgJSAASEQoHYWNjb3VudBgNIAEoBEgAEhQKBmNoZXF1ZRgQIAEoCUICGAFIABISCgVtb3R0bxgOIAEoCUgBiAEBEhIKBmhhbmRsZRgPIAEoCUICGAEaGQoHUmVjZWlwdBIOCgZudW1iZXIYASABKAMaLQoLTGFiZWxzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4AUIJCgdwYXltZW50QggKBl9tb3R0byIaCgdBZGRyZXNzEg8KB2NvdW50cnkYASABKAkqVQoFTGV2ZWwSFQoRTEVWRUxfVU5TUEVDSUZJRUQQABIPCgtMRVZFTF9CQVNJQxABEg4KCkxFVkVMX0dPTEQQAhIUCgxMRVZFTF9TSUxWRVIQAxoCCAEyawoPUmVnaXN0cnlTZXJ2aWNlEk4KCFJlZ2lzdGVyEhguYmVhZC5tZXNzYWdlcy52MS5NZW1iZXIaIC5iZWFkLm1lc3NhZ2VzLnYxLk1lbWJlci5SZWNlaXB0IgaiyBwCCAEaCKLIHAQIBBABQgiiyBwECgIKAGIGcHJvdG8z", [file_bead_options, file_google_protobuf_wrappers]);
 
 /**
  * A member, each of its fields held to a rule of the first set.
@@ -119,6 +119,15 @@ export type Member = Message<"bead.messages.v1.Member"> & {
      */
     value: bigint;
     case: "account";
+  } | {
+    /**
+     * A cheque's number, which protobuf deprecates: its rule still judges it.
+     *
+     * @generated from field: string cheque = 16 [deprecated = true];
+     * @deprecated
+     */
+    value: string;
+    case: "cheque";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -127,6 +136,14 @@ export type Member = Message<"bead.messages.v1.Member"> & {
    * @generated from field: optional string motto = 14;
    */
   motto?: string | undefined;
+
+  /**
+   * A handle it went by, which protobuf deprecates: its rule still judges it.
+   *
+   * @generated from field: string handle = 15 [deprecated = true];
+   * @deprecated
+   */
+  handle: string;
 };
 
 /**
@@ -196,6 +213,14 @@ export const Level = {
    * @generated from enum value: LEVEL_GOLD = 2;
    */
   GOLD: 2,
+
+  /**
+   * A level no longer given, which protobuf deprecates: the rule still takes it.
+   *
+   * @generated from enum value: LEVEL_SILVER = 3 [deprecated = true];
+   * @deprecated
+   */
+  SILVER: 3,
 } as const;
 
 /**

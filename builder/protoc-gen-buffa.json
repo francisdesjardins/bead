@@ -1,11 +1,11 @@
 {
-  "version": "0.9.2",
-  "buffa": "=0.9.2",
+  "version": "0.10.0",
+  "buffa": "=0.10.0",
   "sha256": {
-    "darwin-aarch64": "654f4a5d58212afbdb3dec7475d99d6bc6cba2c10807c3751652cd3806cf5a5d",
-    "darwin-x86_64": "3d63f43f1a72797e2f5f120d09fe33d7b9e8dff59919b649bfe0dbb5d4a96903",
-    "linux-aarch64": "14f8285cc558f136aaa8a401e802f0e9e7a655e86dbf85ded7841f35fdf62b42",
-    "linux-x86_64": "e8d87b0cc34beb5524835888da694901deeeccaefd834fd5c03300375b629688",
-    "windows-x86_64": "d6346bda11fa0845f46e43935a2c17beb5dcfe56b96db9109a4db88ea0f47814"
+    "darwin-aarch64": "5efa8d512138fac71aac47e7e028d3b7412cd993431c1d3b1da65e7691fa6d1e",
+    "darwin-x86_64": "e575003d503b71d0c283952949bea923f55fcb6e4522ddcae3ceff4737848e80",
+    "linux-aarch64": "80956df6c03cb2fdbc296fdc9f0aa40209e78e4d32e6c80951ec17bba980c358",
+    "linux-x86_64": "6dbbb81c1810f4badd1bab9787c13b991bbde5ab7c136897a2c7a74ed9a8fe64",
+    "windows-x86_64": "c0918c80eee3b48539b62858f6639fa81b5bbd525842411a14c45de16f7b6698"
   }
 }

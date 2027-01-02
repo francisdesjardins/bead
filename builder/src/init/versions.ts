@@ -48,7 +48,7 @@ export const RUST_VERSIONS = Object.freeze({
   /** tokio's major, the workspace's. */
   tokio: '1',
   /** `protoc-gen-buffa.json`'s Buffa, for a message: `buffa`, `buffa-descriptor` and `buffa-types`. */
-  buffa: '=0.9.2',
+  buffa: '=0.10.0',
 });
 
 /** Where Bead's Rust crates come from, by their release's git tag. */

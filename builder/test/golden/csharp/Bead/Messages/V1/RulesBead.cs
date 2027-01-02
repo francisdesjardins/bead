@@ -301,7 +301,7 @@ file static class MemberRules
         Message = "value must be one of the defined enum values",
     };
 
-    private static readonly global::System.Collections.Generic.HashSet<int> LevelDefined = [0, 1, 2];
+    private static readonly global::System.Collections.Generic.HashSet<int> LevelDefined = [0, 1, 2, 3];
 
     private static readonly global::Bead.Protobuf.ViolationRule TagsRepeatedMinItems = new()
     {
@@ -386,6 +386,20 @@ file static class MemberRules
         RuleId = "string.max_len",
         Message = "must be at most 140 characters",
         Bounds = global::Bead.Protobuf.Validators.BoundsOf("{\"max_len\":\"140\"}"),
+    };
+
+    private static readonly global::Bead.Protobuf.ViolationRule HandleStringMaxLen = new()
+    {
+        RuleId = "string.max_len",
+        Message = "must be at most 32 characters",
+        Bounds = global::Bead.Protobuf.Validators.BoundsOf("{\"max_len\":\"32\"}"),
+    };
+
+    private static readonly global::Bead.Protobuf.ViolationRule ChequeStringMinLen = new()
+    {
+        RuleId = "string.min_len",
+        Message = "must be at least 6 characters",
+        Bounds = global::Bead.Protobuf.Validators.BoundsOf("{\"min_len\":\"6\"}"),
     };
 
     private static readonly global::Bead.Protobuf.ViolationRule Oneof0 = new()
@@ -598,6 +612,29 @@ file static class MemberRules
             sink.Enter("motto");
 
             if ((ulong)global::Bead.Protobuf.Validators.CodePointLength(message.Motto) > 140UL && sink.Add(MottoStringMaxLen, message.Motto))
+            {
+                return true;
+            }
+
+            sink.Leave();
+        }
+
+        // handle, 15
+        sink.Enter("handle");
+
+        if ((ulong)global::Bead.Protobuf.Validators.CodePointLength(message.Handle) > 32UL && sink.Add(HandleStringMaxLen, message.Handle))
+        {
+            return true;
+        }
+
+        sink.Leave();
+
+        // cheque, 16
+        if (message.PaymentCase == global::Bead.Messages.V1.Member.PaymentOneofCase.Cheque)
+        {
+            sink.Enter("cheque");
+
+            if ((ulong)global::Bead.Protobuf.Validators.CodePointLength(message.Cheque) < 6UL && sink.Add(ChequeStringMinLen, message.Cheque))
             {
                 return true;
             }

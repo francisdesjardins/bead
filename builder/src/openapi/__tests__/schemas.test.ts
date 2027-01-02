@@ -199,7 +199,7 @@ test("a message's rules in JSON Schema's words, and what no keyword holds in its
   expect(member.properties['photo']?.['description']).toContain('does not have prefix');
   // * its oneof required, one of its members there
   expect(member.allOf).toContainEqual({
-    anyOf: [{ required: ['card'] }, { required: ['account'] }],
+    anyOf: [{ required: ['card'] }, { required: ['account'] }, { required: ['cheque'] }],
   });
 });
 

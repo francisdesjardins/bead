@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package bead.names.v1;
+
+import "bead/options.proto";
+import "buf/validate/validate.proto";
+
+option (bead.file) = {
+  admission: {
+    none: {}
+  }
+};
+
+// Takes and answers messages whose Rust names Buffa escapes or deconflicts: a type named by a
+// keyword, nested types whose module a reserved name takes, and a oneof whose enum is a keyword.
+service NamesService {
+  option (bead.service) = {
+    id: 5
+    revision: 1
+  };
+
+  // Takes and answers a message named by a keyword.
+  rpc Name(Self) returns (Self) {
+    option (bead.procedure) = {id: 1};
+  }
+
+  // Takes a message nested in a message named Oneof.
+  rpc Inner(Oneof.Inner) returns (Self) {
+    option (bead.procedure) = {id: 2};
+  }
+
+  // Takes a message nested two deep under reserved modules.
+  rpc Nest(Arbitrary.Arbitrary.Leaf) returns (Self) {
+    option (bead.procedure) = {id: 3};
+  }
+}
+
+// A message named by a keyword, its type `Self_`.
+message Self {
+  // A oneof named by a keyword, its enum `Self_`, a rule on one of its members.
+  oneof self {
+    string text = 1 [(buf.validate.field).string.min_len = 1];
+    int32 number = 2;
+  }
+}
+
+// A message whose nested types' module would be `oneof`, the root of the package's view tree: it
+// is `oneof_`.
+message Oneof {
+  // Nested in it.
+  message Inner {
+    // A oneof under `__buffa::oneof::oneof_`, a rule on one of its members.
+    oneof kind {
+      string text = 1 [(buf.validate.field).string.min_len = 1];
+      int32 number = 2;
+    }
+  }
+}
+
+// A message whose nested types' module, `arbitrary`, is reserved in every scope: `arbitrary_`.
+message Arbitrary {
+  // Nested in it, its own nested types' module reserved in its scope too.
+  message Arbitrary {
+    // Nested two deep.
+    message Leaf {
+      // A oneof under `__buffa::oneof::arbitrary_::arbitrary_`, a rule on one of its members.
+      oneof kind {
+        string text = 1 [(buf.validate.field).string.min_len = 1];
+        int32 number = 2;
+      }
+    }
+  }
+}

@@ -26,6 +26,11 @@ modules:
       use: [STANDARD]
       # as test/fixtures: bead.Raw, bead.Text and bead.Json serve many rpcs
       except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]
+  - path: test/message-names
+    lint:
+      use: [STANDARD]
+      # its messages are named for the Rust names Buffa gives them, and serve its rpcs as they are
+      except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]
   - path: test/message-selection
     lint:
       use: [STANDARD]

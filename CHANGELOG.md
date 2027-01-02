@@ -53,6 +53,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   github.com. An older project builds as before. When you add a choice to it, `beadc init` shows the edits
   for its `.csproj`.
 - The `Program.cs` from `beadc init` writes each option as `new()`, where it wrote the type's full name.
+- **Breaking:** the Rust side moves to Buffa 0.10.0, which its crates and the messages beadc writes require
+  exactly. Set `buffa`, `buffa-descriptor` and `buffa-types` to `=0.10.0` in your `Cargo.toml`, then run
+  `beadc generate` again with protoc-gen-buffa 0.10.0; a build script that writes its messages gets them at its
+  next build. Your uses of a field, a oneof's member or an enum value that protobuf deprecates now warn, as on the
+  other sides. An unset message field no longer equals one set to its default. A message or an enum named by a
+  keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
+  refuses every payload as before.
 
 ### Fixed
 
