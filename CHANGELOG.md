@@ -17,9 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   notification that one side's codec refuses now reaches the other, its failure reported once a codec. The
   first callback of a second side, registered while a notification is read, hears the next one, where it
   heard that one.
-- **Breaking:** on the TypeScript side, `getNotification` gives the same notification for the same serializer,
-  `validate`, `failFast` and `unsubscribe`, and another for any other. It gave one a procedure, whatever you
-  asked with. The options of the client side that subscribes now decide whether its request is judged, where
+- **Breaking:** on the TypeScript side, `getNotification` gives the same notification for the same serializer
+  object or an equivalent plain serializer, with the same `validate` and `unsubscribe`. An omitted `failFast`
+  matches `false`. Other asks get another handle. The options of the client side that subscribes decide whether
+  its request is judged, where
   those of the side built first did. A side that joins a subscription sends no request, so nothing is judged.
   Move a serializer, a `validate` or an `unsubscribe` you write in place out of what asks. Otherwise each
   ask gives another notification: code that asks again, and subscribes again when what it is given changes,
@@ -74,9 +75,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A registration that a drop finds waiting for the last callback to leave no longer subscribes either: it
   failed, and its subscription stayed at the server with nobody to hear it. On the TypeScript side, a callback
   that the `unsubscribe` of its notification registers before it waits for anything hears it as well. That
-  registration now waits for the leave, as on the C# and Rust sides, so an `unsubscribe` that awaits it never
-  settles, and neither does any registration made after. That wait is outside of a registration's timeout and
-  its signal, and a new connection does not end it.
+  registration waits for the leave, as on the C# and Rust sides. If `unsubscribe` awaits that registration,
+  the leave and all later registrations for the same notification stay pending. The wait outlasts a registration's
+  timeout, its signal and a new connection.
 - On the three sides, a callback registered while the last one leaves hears nothing of the subscription left. It
   heard what came until the leave ended, which another callback had asked for, before it was told that it was
   registered. A program that leaves and registers again for the same thing no longer hears what comes meanwhile.
@@ -90,10 +91,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and Rust sides, a notification that comes as the last callback leaves is dropped in silence. The router
   could report it on its `Error` or `on_error` as one that `should not have been triggered`, a programmer's error
   that the program had not made.
-- On the C# and Rust sides, a registration whose connection goes as it is about to ask fails as disconnected, with
-  a `DisconnectException` or a `CallError::Disconnected`. It could fail with a programmer's error, which says that
-  its router does not hold the notification. On the Rust side, its request also went on the next connection once
-  the notification was dropped, and the server kept a subscription that nobody held. It no longer goes.
+- On the C# and Rust sides, a service notification registration whose connection goes as it is about to ask fails
+  with `DisconnectException` or `CallError::Disconnected`. When you make the subscribing call directly on
+  the router and its turn comes after the close, C# still reports `InvalidOperationException`. Rust reports
+  `CallError::Disconnected` and sends nothing for the dropped registration on the next connection.
 - On every side, an HTTP gateway answers a stream 502 when its connection closes as it subscribes. It could answer
   500, and report a programmer's error that the program had not made.
 - The Mosquitto configuration from `beadc init` advertises a Receive Maximum of 65,534 and avoids
