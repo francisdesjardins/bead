@@ -20,11 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   notification that one side's codec refuses now reaches the other, its failure reported once a codec. The
   first callback of a second side, registered while a notification is read, hears the next one, where it
   heard that one.
-- **Breaking:** on the TypeScript side, `getNotification` gives the same notification for the same serializer
-  object or an equivalent plain serializer, with the same `validate` and `unsubscribe`. An omitted `failFast`
-  matches `false`. Other asks get another handle. The options of the client side that subscribes decide whether
-  its request is judged, where
-  those of the side built first did. A side that joins a subscription sends no request, so nothing is judged.
+- **Breaking:** on the TypeScript side, `getNotification` reuses a handle when the serializer object is the
+  same or both serializers are plain objects with matching members, and `validate`, `failFast` and
+  `unsubscribe` match. An omitted `failFast` matches `false`. The options of the subscribing side govern
+  request validation. A side that joins a subscription sends no request to validate.
   Move a serializer, a `validate` or an `unsubscribe` you write in place out of what asks. Otherwise each
   ask gives another notification: code that asks again, and subscribes again when what it is given changes,
   does so each time, and can miss what is sent meanwhile. Each serializer written in place also reads every
@@ -61,8 +60,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** the Rust side moves to Buffa 0.10.0, which its crates and the messages beadc writes require
   exactly. Set each Buffa dependency you declare (`buffa`, `buffa-descriptor` or `buffa-types`) to
   `=0.10.0` in `Cargo.toml`. Run `beadc generate` with protoc-gen-buffa 0.10.0 to rewrite checked-in
-  messages. A build script that generates its messages rewrites them at its next build. Your uses of a field, a oneof's member or an enum value that protobuf deprecates now warn, as on the
-  other sides. An unset message field no longer equals one set to its default. A message or an enum named by a
+  messages. A build script that generates its messages rewrites them at its next build. Uses of a deprecated
+  protobuf field, oneof member or enum value warn on all three sides. An unset message field no longer equals one set to its default. A message or an enum named by a
   keyword takes `_`, `Self_`, and so does the module of a message named `Oneof` or `Arbitrary`. Bead reads and
   refuses every payload as before.
 
